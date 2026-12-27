@@ -1,6 +1,7 @@
 /* 整页译制：Tesseract OCR（本地）+ 多引擎翻译 → 悬浮中文气泡 */
 import { fitText } from './ui.js';
 import { prefs } from './prefs.js';
+import { t, tf } from './i18n.js';
 
 /* ---------- OCR ---------- */
 const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
@@ -15,7 +16,7 @@ function loadTesseract() {
     s.src = TESSERACT_CDN;
     s.async = true;
     s.onload = () => resolve();
-    s.onerror = () => reject(new Error('OCR 引擎加载失败，请检查网络（需要访问 cdn.jsdelivr.net）'));
+    s.onerror = () => reject(new Error(t('tr.engineLoadFail')));
     document.head.appendChild(s);
   });
 }
@@ -113,9 +114,9 @@ async function googleTranslate(texts) {
     const got = await Promise.all(batch.map(async (t) => {
       const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=zh-CN&dt=t&q=${encodeURIComponent(t)}`;
       const res = await fetch(url);
-      if (!res.ok) throw new Error(`翻译失败 ${res.status}`);
+      if (!res.ok) throw new Error(tf('tr.fail', { n: res.status }));
       const data = await res.json();
-      if (!Array.isArray(data) || !Array.isArray(data[0])) throw new Error('翻译返回异常');
+      if (!Array.isArray(data) || !Array.isArray(data[0])) throw new Error(t('tr.badResponse'));
       return data[0].map((seg) => (seg && seg[0]) || '').join('').trim();
     }));
     out.push(...got);
@@ -129,10 +130,10 @@ async function myMemoryTranslate(texts) {
   for (const t of texts) {
     const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(t)}&langpair=${encodeURIComponent(pair)}`;
     const res = await fetch(url);
-    if (!res.ok) throw new Error(`翻译失败 ${res.status}`);
+    if (!res.ok) throw new Error(tf('tr.fail', { n: res.status }));
     const data = await res.json();
     const dst = data && data.responseData && data.responseData.translatedText;
-    if (!dst) throw new Error('翻译返回为空');
+    if (!dst) throw new Error(t('tr.emptyResponse'));
     out.push(dst);
   }
   return out;
@@ -140,7 +141,7 @@ async function myMemoryTranslate(texts) {
 
 async function aiTranslate(texts) {
   const p = prefs();
-  if (!p.aiBase || !p.aiKey) throw new Error('尚未配置 AI 接口（设置 → 译文）');
+  if (!p.aiBase || !p.aiKey) throw new Error(t('tr.needAi'));
   const base = p.aiBase.replace(/\/+$/, '');
   const res = await fetch(`${base}/chat/completions`, {
     method: 'POST',
@@ -159,44 +160,44 @@ async function aiTranslate(texts) {
   });
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    throw new Error(`AI 接口返回 ${res.status}${body ? '：' + body.slice(0, 80) : ''}`);
+    throw new Error(`${tf('tr.aiStatus', { n: res.status })}${body ? '：' + body.slice(0, 80) : ''}`);
   }
   const data = await res.json();
   const content = data?.choices?.[0]?.message?.content || '';
   const start = content.indexOf('[');
   const end = content.lastIndexOf(']');
-  if (start < 0 || end < 0) throw new Error('AI 返回内容无法解析');
+  if (start < 0 || end < 0) throw new Error(t('tr.aiParse'));
   const arr = JSON.parse(content.slice(start, end + 1));
-  if (!Array.isArray(arr)) throw new Error('AI 返回内容不是数组');
+  if (!Array.isArray(arr)) throw new Error(t('tr.aiNotArray'));
   return texts.map((_, i) => String(arr[i] || '').trim());
 }
 
 async function translateTexts(texts, onStatus) {
   const provider = prefs().mtProvider || 'auto';
-  if (onStatus) onStatus({ step: 'translate', pct: 64, msg: '正在翻译……' });
+  if (onStatus) onStatus({ step: 'translate', pct: 64, msg: t('tr.translating') });
   if (provider === 'offline') return offlineTranslate(texts);
   if (provider === 'ai') return aiTranslate(texts);
 
   const errors = [];
-  if (onStatus) onStatus({ step: 'translate', pct: 62, msg: '正在翻译（公共接口）……' });
+  if (onStatus) onStatus({ step: 'translate', pct: 62, msg: t('tr.translatingPublic') });
   try { return await googleTranslate(texts); } catch (e) { errors.push(e.message); }
-  if (onStatus) onStatus({ step: 'translate', pct: 70, msg: '公共接口不可用，尝试备用……' });
+  if (onStatus) onStatus({ step: 'translate', pct: 70, msg: t('tr.fallback') });
   try { return await myMemoryTranslate(texts); } catch (e) { errors.push(e.message); }
   const local = offlineTranslate(texts);
   if (local.some(Boolean)) return local;
-  throw new Error(errors[0] || '翻译服务不可达');
+  throw new Error(errors[0] || t('tr.unreachable'));
 }
 
 /* ---------- 主流程 ---------- */
 export async function translatePage(comicId, pageIndex, blob, { onStatus } = {}) {
   const status = (s) => onStatus && onStatus(s);
   const lang = prefs().ocrLang || 'jpn+eng';
-  status({ step: 'ocr', pct: 4, msg: '准备识别引擎……' });
+  status({ step: 'ocr', pct: 4, msg: t('tr.prepare') });
   const w = await getWorker(lang, onStatus);
-  status({ step: 'ocr', pct: 14, msg: '正在识别本页原文……' });
+  status({ step: 'ocr', pct: 14, msg: t('tr.recognizing') });
   const { data } = await w.recognize(blob);
   const raw = extractLines(data);
-  status({ step: 'ocr', pct: 58, msg: `识别到 ${raw.length} 行文字` });
+  status({ step: 'ocr', pct: 58, msg: tf('tr.found', { n: raw.length }) });
 
   if (!raw.length) {
     const empty = { lines: [], engine: 'none', at: Date.now() };
@@ -212,14 +213,14 @@ export async function translatePage(comicId, pageIndex, blob, { onStatus } = {})
     translated = offlineTranslate(raw.map((l) => l.text));
     engine = 'offline';
     if (!translated.some(Boolean)) {
-      const err = new Error(`翻译失败：${e.message}。可在「设置 → 译文」配置 AI 接口。`);
+      const err = new Error(tf('tr.failHint', { msg: e.message }));
       err.partial = { lines: raw.map((l) => ({ ...l, dst: '' })), engine: 'none', at: Date.now() };
       throw err;
     }
   }
 
   const lines = raw.map((l, i) => ({ src: l.text, dst: translated[i] || '', bbox: l.bbox }));
-  status({ step: 'done', pct: 100, msg: '译制完成' });
+  status({ step: 'done', pct: 100, msg: t('tr.done') });
   return { lines, engine, at: Date.now() };
 }
 

@@ -31,7 +31,7 @@
           <path d="M11.1 9.4h1.8M11.1 12h1.8M11.1 14.6h1.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
         </svg>
       </span>
-      <span class="tb-name">漫匣</span>
+      <span class="tb-name" data-i18n="brand.name">漫匣</span>
       <span class="tb-div"></span>
       <span class="tb-page" id="tb-page">书架</span>
     </div>
@@ -95,7 +95,7 @@
         <header class="page-head">
           <div class="page-head-txt">
             <h1 data-i18n="page.library">书架</h1>
-            <p class="sub" id="stats">还没有漫画，导入一个 ZIP 开始</p>
+            <p class="sub" id="stats" data-i18n="library.statsEmpty">还没有漫画，导入一个 ZIP 开始</p>
           </div>
           <div class="page-actions">
             <label class="searchbox">
@@ -104,8 +104,8 @@
             </label>
             <div class="selector" id="view-seg" role="tablist" aria-label="书架视图">
               <span class="selector-pill" aria-hidden="true"></span>
-              <button class="is-on" data-view="grid" role="tab">书封</button>
-              <button data-view="shelf" role="tab">书脊</button>
+              <button class="is-on" data-view="grid" role="tab" data-i18n="view.grid">书封</button>
+              <button data-view="shelf" role="tab" data-i18n="view.shelf">书脊</button>
             </div>
             <button class="btn accent btn-import" id="btn-import">
               <svg viewBox="0 0 24 24" fill="none"><path d="M12 4.6v9m0 0 3.2-3.2M12 13.6 8.8 10.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.8 15.4V18a1.6 1.6 0 0 0 1.6 1.6h11.2a1.6 1.6 0 0 0 1.6-1.6v-2.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
@@ -116,24 +116,38 @@
 
         <div class="lib-tools">
           <label class="sortbox">
-            <span>排序</span>
-            <select id="lib-sort" aria-label="书架排序方式">
-              <option value="created">最近添加</option>
-              <option value="serial">序列号</option>
-              <option value="published">出版日期</option>
-              <option value="title">作品名</option>
-              <option value="author">作者</option>
+            <span data-i18n="filter.sort">排序</span>
+            <select id="lib-sort" data-i18n-aria="filter.sort" aria-label="书架排序方式">
+              <option value="created" data-i18n="sort.created">最近添加</option>
+              <option value="serial" data-i18n="sort.serial">序列号</option>
+              <option value="published" data-i18n="sort.published">出版日期</option>
+              <option value="title" data-i18n="sort.title">作品名</option>
+              <option value="author" data-i18n="sort.author">作者</option>
             </select>
           </label>
           <button class="sort-dir" id="lib-sort-dir" type="button" aria-label="切换升序或降序" title="升序 / 降序">↓</button>
-          <div class="tag-filter" id="tag-filter" aria-label="按标签筛选"></div>
+          <div class="tag-picker" id="tag-picker" hidden>
+            <button class="tag-trigger" id="tag-trigger" type="button" aria-haspopup="true" aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.6 6.2h9.2M4.6 10.6h6.4M4.6 15h11.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M16.8 16.2v4.2M14.7 18.3h4.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              <span data-i18n="filter.tags">标签</span>
+              <em class="tag-count" id="tag-count" hidden>0</em>
+              <svg class="tag-caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m8 10 4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="tag-pop" id="tag-pop" hidden>
+              <div class="tag-pop-head">
+                <span data-i18n="filter.title">按标签筛选</span>
+                <button class="tag-clear" id="tag-clear" type="button" data-i18n="filter.clear">清空</button>
+              </div>
+              <div class="tag-list" id="tag-list" role="listbox" aria-multiselectable="true"></div>
+            </div>
+          </div>
         </div>
 
         <section class="hero" id="continue-wrap" hidden>
           <div class="hero-head">
             <h2 data-i18n="library.hero">继续阅读</h2>
             <span class="hero-line"></span>
-            <span class="hero-note" id="hero-note">上次停在这里</span>
+            <span class="hero-note" id="hero-note" data-i18n="library.heroStatic">上次停在这里</span>
           </div>
           <div class="hero-row" id="continue-row"></div>
         </section>
@@ -160,18 +174,18 @@
                 <path d="M196 24v12M190 30h12" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round"/>
               </svg>
             </div>
-            <h3 class="empty-title">书架还是空的</h3>
-            <p class="empty-text">把 .zip 漫画拖到窗口里，或者点「导入」。扫描版、汉化组打包、文件夹压缩包都可以。</p>
+            <h3 class="empty-title" data-i18n="library.emptyTitle">书架还是空的</h3>
+            <p class="empty-text" data-i18n="library.emptyText">把 .zip 漫画拖到窗口里，或者点「导入」。扫描版、汉化组打包、文件夹压缩包都可以。</p>
             <div class="empty-actions">
-              <button class="btn accent" id="btn-empty-import">导入 ZIP 漫画</button>
-              <button class="btn" id="btn-demo">先放两本样书试试</button>
+              <button class="btn accent" id="btn-empty-import" data-i18n="library.emptyImport">导入 ZIP 漫画</button>
+              <button class="btn" id="btn-demo" data-i18n="library.demo">先放两本样书试试</button>
             </div>
           </div>
         </section>
 
         <footer class="page-foot">
-          <span>漫匣 1.2.4 · 本地优先</span>
-          <span>左滑 / 右滑 / 滚动 · 三种阅读手感</span>
+          <span id="foot-brand">漫匣 1.2.5 · 本地优先</span>
+          <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
 
@@ -183,7 +197,7 @@
             <p class="sub" data-i18n="sync.sub">同一 Wi-Fi 下两台设备直接收发，不用账号，也没有同步码。</p>
           </div>
           <div class="page-actions">
-            <span class="lan-hub" id="lan-hub" data-on="0">未连接电脑</span>
+            <span class="lan-hub" id="lan-hub" data-on="0" data-i18n="sync.hubNone">未连接电脑</span>
           </div>
         </header>
 
@@ -234,7 +248,7 @@
               </span>
               <span class="lan-me-txt">
                 <input id="lan-me-name" class="lan-name" type="text" maxlength="32" spellcheck="false" aria-label="设备名字" />
-                <i id="lan-me-sub">这台设备</i>
+                <i id="lan-me-sub" data-i18n="sync.thisDeviceName">这台设备</i>
               </span>
               <span class="lan-me-tag" data-i18n="sync.thisDevice">本机</span>
             </div>
@@ -257,7 +271,7 @@
                 <span class="lan-radar-core"></span>
                 <div class="lan-radar-blips" id="lan-radar-blips"></div>
               </div>
-              <p class="lan-radar-label" id="lan-radar-label">等待搜索</p>
+              <p class="lan-radar-label" id="lan-radar-label" data-i18n="sync.radarIdle">点「搜索设备」开始</p>
             </div>
 
             <p class="hint" id="lan-scan-hint"></p>
@@ -326,7 +340,7 @@
             <p id="lan-live-sub" data-i18n="sync.progressHint">传输中可以切到书架，不会中断。</p>
           </div>
           <div class="lan-tasks" id="lan-tasks"></div>
-          <pre class="sync-log" id="lan-log">// 等待指令</pre>
+          <pre class="sync-log" id="lan-log" data-i18n="sync.leaveHint">// 等待指令</pre>
         </section>
       </section>
 
@@ -366,20 +380,24 @@
 
           <section class="card">
             <div class="card-head">
-              <h2>隐私</h2>
-              <p>公共场合用：遮住封面和书名，书架只留序号。</p>
+              <h2 data-i18n="privacy.title">隐私</h2>
+              <p data-i18n="privacy.hint">公共场合用：遮住封面和书名，书架只留序号。</p>
             </div>
             <div class="row">
-              <span class="row-txt"><b>模糊封面</b><i>书架、详情里的封面变模糊。</i></span>
+              <span class="row-txt"><b data-i18n="privacy.cover">模糊封面</b><i data-i18n="privacy.coverHint">书架、详情里的封面变模糊。</i></span>
               <input type="checkbox" id="pref-privacy-cover" class="switch" />
             </div>
             <div class="row">
-              <span class="row-txt"><b>模糊书名</b><i>书名与标题文字模糊显示。</i></span>
+              <span class="row-txt"><b data-i18n="privacy.blurTitle">模糊书名</b><i data-i18n="privacy.blurTitleHint">书名与标题文字模糊显示。</i></span>
               <input type="checkbox" id="pref-privacy-title" class="switch" />
             </div>
             <div class="row">
-              <span class="row-txt"><b>书名用序号代替</b><i>书架显示序列号，原名只在编辑里出现。</i></span>
+              <span class="row-txt"><b data-i18n="privacy.serial">书名用序号代替</b><i data-i18n="privacy.serialHint">书架显示序列号，原名只在编辑里出现。</i></span>
               <input type="checkbox" id="pref-serial-title" class="switch" />
+            </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="privacy.tags">隐藏标签</b><i data-i18n="privacy.tagsHint">隐藏标签筛选，以及书架、详情里的标签。</i></span>
+              <input type="checkbox" id="pref-privacy-tags" class="switch" />
             </div>
           </section>
 
@@ -392,17 +410,17 @@
               <span class="row-txt"><b data-i18n="settings.mode">默认翻页方式</b><i data-i18n="settings.modeHint">左滑 / 右滑对应西文与日漫习惯。</i></span>
               <div class="selector sm" id="pref-mode">
                 <span class="selector-pill" aria-hidden="true"></span>
-                <button data-mode="ltr" class="is-on">左滑</button>
-                <button data-mode="rtl">右滑</button>
-                <button data-mode="vertical">滚动</button>
+                <button data-mode="ltr" class="is-on" data-i18n="settings.modeLtr">左滑</button>
+                <button data-mode="rtl" data-i18n="settings.modeRtl">右滑</button>
+                <button data-mode="vertical" data-i18n="settings.modeVertical">滚动</button>
               </div>
             </div>
             <div class="row">
               <span class="row-txt"><b data-i18n="settings.fit">默认适配</b><i data-i18n="settings.fitHint">整页显示不裁切；适应宽度更适合条漫。</i></span>
               <div class="selector sm" id="pref-fit">
                 <span class="selector-pill" aria-hidden="true"></span>
-                <button data-fit="contain" class="is-on">整页</button>
-                <button data-fit="width">适宽</button>
+                <button data-fit="contain" class="is-on" data-i18n="settings.fitContain">整页</button>
+                <button data-fit="width" data-i18n="settings.fitWidth">适宽</button>
               </div>
             </div>
             <div class="row">
@@ -419,24 +437,24 @@
             <div class="field">
               <label for="ocr-lang" data-i18n="settings.ocr">原文语言</label>
               <select id="ocr-lang">
-                <option value="jpn+eng">日文 + 英文</option>
-                <option value="jpn">日文</option>
-                <option value="eng">英文</option>
-                <option value="kor">韩文</option>
-                <option value="chi_sim">中文（仅识别）</option>
+                <option value="jpn+eng" data-i18n="settings.ocrJpnEng">日文 + 英文</option>
+                <option value="jpn" data-i18n="settings.ocrJpn">日文</option>
+                <option value="eng" data-i18n="settings.ocrEng">英文</option>
+                <option value="kor" data-i18n="settings.ocrKor">韩文</option>
+                <option value="chi_sim" data-i18n="settings.ocrChi">中文（仅识别）</option>
               </select>
             </div>
             <div class="field">
               <label for="mt-provider" data-i18n="settings.engine">翻译引擎</label>
               <select id="mt-provider">
-                <option value="auto">自动（公共接口，失败回退）</option>
-                <option value="ai">自定义 AI 接口（OpenAI 兼容）</option>
-                <option value="offline">离线词表（不联网）</option>
+                <option value="auto" data-i18n="settings.engineAuto">自动（公共接口，失败回退）</option>
+                <option value="ai" data-i18n="settings.engineAi">自定义 AI 接口（OpenAI 兼容）</option>
+                <option value="offline" data-i18n="settings.engineOffline">离线词表（不联网）</option>
               </select>
             </div>
             <div id="ai-fields" hidden>
               <div class="field">
-                <label for="ai-base">接口地址</label>
+                <label for="ai-base" data-i18n="settings.apiBase">接口地址</label>
                 <input id="ai-base" type="url" placeholder="https://api.deepseek.com/v1" spellcheck="false" />
               </div>
               <div class="field-row gap">
@@ -445,11 +463,11 @@
                   <input id="ai-key" type="password" placeholder="sk-..." spellcheck="false" autocomplete="off" />
                 </div>
                 <div class="field">
-                  <label for="ai-model">模型</label>
+                  <label for="ai-model" data-i18n="settings.apiModel">模型</label>
                   <input id="ai-model" type="text" placeholder="deepseek-chat" spellcheck="false" />
                 </div>
               </div>
-              <p class="hint">图片与识别文字会发送到你填写的接口，译文仅缓存在本机。</p>
+              <p class="hint" data-i18n="settings.apiHint">图片与识别文字会发送到你填写的接口，译文仅缓存在本机。</p>
             </div>
           </section>
 
@@ -459,37 +477,37 @@
               <p data-i18n="settings.coreHint">桌面版内置的译制流水线：检测、识别、抹字、翻译、嵌字一次完成。不用另装任何软件，也不会多出第二个窗口。</p>
             </div>
             <div class="row">
-              <span class="row-txt"><b>核心状态</b><i id="core-state">检测中……</i></span>
-              <button class="btn sm" id="core-check">重新检测</button>
+              <span class="row-txt"><b data-i18n="settings.coreState">核心状态</b><i id="core-state">检测中……</i></span>
+              <button class="btn sm" id="core-check" data-i18n="settings.coreRecheck">重新检测</button>
             </div>
             <div class="row">
-              <span class="row-txt"><b>翻译引擎</b><i>「AI 接口」复用上面填的地址与 Key；「本地模型」全离线。</i></span>
+              <span class="row-txt"><b data-i18n="settings.coreEngine">翻译引擎</b><i data-i18n="settings.coreEngineHint">「AI 接口」复用上面填的地址与 Key；「本地模型」全离线。</i></span>
               <div class="selector sm" id="core-translator">
                 <span class="selector-pill" aria-hidden="true"></span>
-                <button data-value="ai" class="is-on">AI 接口</button>
-                <button data-value="local">本地模型</button>
+                <button data-value="ai" class="is-on" data-i18n="settings.coreAi">AI 接口</button>
+                <button data-value="local" data-i18n="settings.coreLocal">本地模型</button>
               </div>
             </div>
             <div class="field" id="core-local-field" hidden>
-              <label for="core-local-model">本地翻译模型</label>
+              <label for="core-local-model" data-i18n="settings.coreModel">本地翻译模型</label>
               <select id="core-local-model">
-                <option value="koharu/index-translate-2b">Index Translate 2B（约 2GB，更快）</option>
-                <option value="koharu/index-translate-9b">Index Translate 9B（约 7GB，更准）</option>
+                <option value="koharu/index-translate-2b" data-i18n="settings.model2b">Index Translate 2B（约 2GB，更快）</option>
+                <option value="koharu/index-translate-9b" data-i18n="settings.model9b">Index Translate 9B（约 7GB，更准）</option>
               </select>
             </div>
             <div class="field">
-              <label for="core-target">目标语言</label>
+              <label for="core-target" data-i18n="settings.coreTarget">目标语言</label>
               <select id="core-target">
-                <option value="zh-Hans">简体中文</option>
-                <option value="zh-Hant">繁體中文</option>
+                <option value="zh-Hans" data-i18n="settings.targetHans">简体中文</option>
+                <option value="zh-Hant" data-i18n="settings.targetHant">繁體中文</option>
                 <option value="en">English</option>
               </select>
             </div>
             <div class="row">
-              <span class="row-txt"><b>只抹字不翻译</b><i>想自己嵌字时用：输出一张没有原文的干净图。</i></span>
+              <span class="row-txt"><b data-i18n="settings.coreClearOnly">只抹字不翻译</b><i data-i18n="settings.coreClearHint">想自己嵌字时用：输出一张没有原文的干净图。</i></span>
               <input type="checkbox" id="core-clear-only" class="switch" />
             </div>
-            <p class="hint">模型与配置放在独立的 userData/core 目录，不会碰你装的其它软件。首次使用会自动下载检测 / 识别 / 修复模型。</p>
+            <p class="hint" data-i18n="settings.coreFoot">模型与配置放在独立的 userData/core 目录，不会碰你装的其它软件。首次使用会自动下载检测 / 识别 / 修复模型。</p>
           </section>
 
           <section class="card">
@@ -498,9 +516,9 @@
               <p data-i18n="settings.dataHint">漫画保存在 IndexedDB，不会上传到任何地方，除非你自己开了同步。</p>
             </div>
             <div class="data-grid">
-              <div><b id="data-size">0 MB</b><i>本地占用</i></div>
-              <div><b id="data-books">0</b><i>藏书</i></div>
-              <div><b id="data-pages">0</b><i>页数</i></div>
+              <div><b id="data-size">0 MB</b><i data-i18n="settings.dataSize">本地占用</i></div>
+              <div><b id="data-books">0</b><i data-i18n="settings.dataBooks">藏书</i></div>
+              <div><b id="data-pages">0</b><i data-i18n="settings.dataPages">页数</i></div>
             </div>
             <div class="btn-row">
               <button class="btn" id="btn-export" data-i18n="settings.export">导出备份</button>
@@ -511,14 +529,14 @@
           <section class="card">
             <div class="card-head">
               <h2 data-i18n="settings.about">关于漫匣</h2>
-              <p>一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
+              <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b>版本</b><span id="app-version">1.2.4</span></li>
-              <li><b>三端</b><span>Windows 安装包 / Android APK / iOS IPA，共用一套书库格式</span></li>
-              <li><b>导入</b><span>零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
-              <li><b>译制</b><span>Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
-              <li><b>同步</b><span>同一 Wi-Fi 直接对传，发送 / 接收 / 完全同步，不用账号也没有同步码</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.2.5</span></li>
+              <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
+              <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
+              <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
+              <li><b data-i18n="about.sync">同步</b><span data-i18n="about.syncText">同一 Wi-Fi 直接对传，发送 / 接收 / 完全同步，不用账号也没有同步码</span></li>
             </ul>
           </section>
         </div>
@@ -544,7 +562,7 @@
   </nav>
 
   <!-- 竖屏模式下没有标题栏，这里给一个退出入口 -->
-  <button class="portrait-exit" id="portrait-exit" type="button" aria-label="退出竖屏模式">退出竖屏</button>
+  <button class="portrait-exit" id="portrait-exit" type="button" aria-label="退出竖屏模式" data-i18n="portrait.exit">退出竖屏</button>
 
   <!-- 详情抽屉 -->
   <div class="scrim" id="scrim" hidden></div>
@@ -560,14 +578,14 @@
     <div class="rd-progress"><i id="rd-progress-bar"></i></div>
 
     <header class="rd-bar rd-top" id="rd-top">
-      <button class="rd-icon" id="rd-back" aria-label="返回书架">
+      <button class="rd-icon" id="rd-back" aria-label="返回书架" data-i18n-aria="reader.back">
         <svg viewBox="0 0 24 24" fill="none"><path d="M15 5 8 12l7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
       <div class="rd-title">
         <b id="rd-name">—</b>
         <i id="rd-sub">—</i>
       </div>
-      <button class="rd-icon" id="rd-sheet" aria-label="漫画信息">
+      <button class="rd-icon" id="rd-sheet" aria-label="漫画信息" data-i18n-aria="reader.info">
         <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="5.6" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="18.4" r="1.5" fill="currentColor"/></svg>
       </button>
     </header>
@@ -584,16 +602,16 @@
       <div class="rd-count"><b id="rd-page">1</b><span>/</span><i id="rd-total">1</i></div>
       <div class="selector dark sm" id="rd-modes">
         <span class="selector-pill" aria-hidden="true"></span>
-        <button data-mode="ltr" class="is-on">左滑</button>
-        <button data-mode="rtl">右滑</button>
-        <button data-mode="vertical">滚动</button>
+        <button data-mode="ltr" class="is-on" data-i18n="settings.modeLtr">左滑</button>
+        <button data-mode="rtl" data-i18n="settings.modeRtl">右滑</button>
+        <button data-mode="vertical" data-i18n="settings.modeVertical">滚动</button>
       </div>
       <div class="rd-tools">
-        <button class="rd-tool" id="rd-trtoggle" title="切换原图 / 本地译图" disabled>原图</button>
-        <button class="rd-tool" id="rd-fit" title="切换整页 / 适宽">整页</button>
+        <button class="rd-tool" id="rd-trtoggle" title="切换原图 / 本地译图" disabled data-i18n="reader.original">原图</button>
+        <button class="rd-tool" id="rd-fit" title="切换整页 / 适宽" data-i18n="reader.fitContain">整页</button>
         <button class="rd-tool accent" id="rd-trans" title="翻译本页">
           <svg viewBox="0 0 24 24" fill="none"><path d="M4 6h9M8.5 6c0 4.6-1.6 8.2-4.5 10.5M11 6c-.6 5-3.7 9.5-7 11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="m13 19 3.4-8.4L19.8 19M14.1 16.4h4.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <span>译</span>
+          <span data-i18n="trans.badge">译</span>
         </button>
       </div>
     </footer>
@@ -601,19 +619,19 @@
     <section class="trans" id="trans" hidden>
       <div class="trans-head">
         <div class="trans-title">
-          <span class="trans-badge">译</span>
-          <div><b>整页译制</b><i id="trans-meta">识别 → 翻译 → 悬浮显示</i></div>
+          <span class="trans-badge" data-i18n="trans.badge">译</span>
+          <div><b data-i18n="trans.title">整页译制</b><i id="trans-meta" data-i18n="trans.sub">识别 → 翻译 → 悬浮显示</i></div>
         </div>
         <div class="trans-actions">
-          <button class="btn sm" id="trans-local" title="用内置核心抹字、翻译并嵌字，输出整页成品图">本地精修（核心）</button>
-          <button class="btn accent sm" id="trans-run">识别并翻译本页</button>
-          <button class="rd-icon sm" id="trans-close" aria-label="关闭">
+          <button class="btn sm" id="trans-local" title="用内置核心抹字、翻译并嵌字，输出整页成品图" data-i18n="trans.local" data-i18n-title="trans.localTitle">本地精修（核心）</button>
+          <button class="btn accent sm" id="trans-run" data-i18n="trans.run">识别并翻译本页</button>
+          <button class="rd-icon sm" id="trans-close" aria-label="关闭" data-i18n-aria="reader.close">
             <svg viewBox="0 0 24 24" fill="none"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           </button>
         </div>
       </div>
       <div class="trans-body" id="trans-body">
-        <p class="trans-empty">「本地精修」把整页交给内置核心：检测气泡、识别原文、抹掉原文、翻译、嵌字，回来一张成品图（会缓存，可切回原图）。「识别并翻译本页」则只做轻量 OCR 与译文气泡，不改变原图。</p>
+        <p class="trans-empty" data-i18n="trans.emptyIntro">「本地精修」把整页交给内置核心：检测气泡、识别原文、抹掉原文、翻译、嵌字，回来一张成品图（会缓存，可切回原图）。「识别并翻译本页」则只做轻量 OCR 与译文气泡，不改变原图。</p>
       </div>
     </section>
   </section>
@@ -627,8 +645,8 @@
         <circle class="track" cx="24" cy="24" r="19"/>
         <circle class="arc" cx="24" cy="24" r="19"/>
       </svg>
-      <b id="busy-title">正在解包</b>
-      <p id="busy-text">请稍候</p>
+      <b id="busy-title" data-i18n="busy.title">正在处理</b>
+      <p id="busy-text" data-i18n="busy.wait">请稍候</p>
       <div class="busy-bar"><i id="busy-bar"></i></div>
     </div>
   </div>

@@ -16,6 +16,7 @@ export const PREFS_DEFAULT = {
   tagFilter: [],
   privacyCover: false,
   privacyTitle: false,
+  privacyTags: false,
   serialAsTitle: false,
   ocrLang: 'jpn+eng',
   mtProvider: 'auto',

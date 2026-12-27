@@ -1,12 +1,13 @@
 /* 本地译制核心：桌面版内置的 manbox-core，整页译制并缓存成品图 */
 import { getPage, putTrPage } from './db.js';
 import { prefs } from './prefs.js';
+import { t } from './i18n.js';
 
-const STAGE_NAMES = {
-  detect: '检测气泡',
-  recognize: '识别原文',
-  inpaint: '抹除原文',
-  translate: '翻译',
+const STAGE_KEYS = {
+  detect: 'core.stageDetect',
+  recognize: 'core.stageRecognize',
+  inpaint: 'core.stageInpaint',
+  translate: 'core.stageTranslate',
 };
 
 const listeners = new Set();
@@ -34,7 +35,7 @@ export function onCoreProgress(fn) {
 
 export async function detectCore() {
   if (!coreAvailable()) {
-    return { available: false, running: false, reason: '本地核心只在桌面版运行' };
+    return { available: false, running: false, reason: t('core.desktopOnly') };
   }
   try {
     return await window.manbox.core.detect();
@@ -62,21 +63,21 @@ export function coreStages() {
  * 成品图按页缓存进 IndexedDB 的 trpages。
  */
 export async function translatePageLocal(comicId, idx, { onStatus } = {}) {
-  if (!coreAvailable()) throw new Error('本地译制核心只在桌面版可用');
+  if (!coreAvailable()) throw new Error(t('core.localOnly'));
 
   const p = prefs();
   const local = p.coreTranslator === 'local';
   if (!local && (!p.aiBase || !p.aiKey)) {
-    throw new Error('翻译这一步走 AI 接口：请先在「设置 → 译文」填接口地址与 Key，或把本地核心的翻译引擎切成「内置本地模型」');
+    throw new Error(t('core.needAi'));
   }
 
   const blob = await getPage(comicId, idx);
-  if (!blob) throw new Error('这一页的图片还没有同步到本机');
+  if (!blob) throw new Error(t('core.noPage'));
 
   const off = onCoreProgress((message) => {
     if (!onStatus || !message || message.kind !== 'stage') return;
-    const name = STAGE_NAMES[message.stage] || message.stage;
-    const state = message.state === 'started' ? '正在' : message.state === 'failed' ? '失败' : '完成';
+    const name = t(STAGE_KEYS[message.stage] || message.stage);
+    const state = message.state === 'started' ? t('core.started') : message.state === 'failed' ? t('core.failed') : t('core.finished');
     onStatus({
       stage: message.stage,
       state: message.state,
@@ -94,7 +95,7 @@ export async function translatePageLocal(comicId, idx, { onStatus } = {}) {
       apiKey: local ? '' : (p.aiKey || ''),
       stages: coreStages(),
     });
-    if (!result || !result.ok) throw new Error((result && result.error) || '本地译制失败');
+    if (!result || !result.ok) throw new Error((result && result.error) || t('core.fail'));
 
     const out = new Blob([result.data], { type: 'image/png' });
     await putTrPage(comicId, idx, out, {

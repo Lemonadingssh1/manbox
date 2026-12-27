@@ -1,4 +1,5 @@
 /* 通用 UI 工具 */
+import { t, currentLang } from './i18n.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -24,7 +25,7 @@ export function toast(msg, ms = 2600) {
 }
 
 const busyEls = {};
-export function busyStart(title = '正在处理', text = '') {
+export function busyStart(title = t('busy.title'), text = '') {
   const wrap = $('#busy');
   $('#busy-title').textContent = title;
   $('#busy-text').textContent = text;
@@ -42,7 +43,7 @@ export function busyEnd() {
 }
 
 export function fmtNum(n) {
-  return (n || 0).toLocaleString('zh-CN');
+  return (n || 0).toLocaleString(currentLang() === 'en' ? 'en-US' : 'zh-CN');
 }
 export function fmtBytes(n) {
   if (!n) return '0 MB';

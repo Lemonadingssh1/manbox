@@ -5,7 +5,7 @@ import {
   getTrPage, putTrPage, countTrPages,
 } from './db.js';
 import { prefs, savePrefs } from './prefs.js';
-import { t } from './i18n.js';
+import { t, tf, currentLang } from './i18n.js';
 
 const PORT = 8123;
 
@@ -114,14 +114,14 @@ function localIdentity() {
     if (saved && saved.id) return saved;
   } catch (e) { /* 忽略 */ }
   const id = `d${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
-  const device = { id, name: `${isNative() ? '手机' : '浏览器'}-${id.slice(-4).toUpperCase()}` };
+  const device = { id, name: `${isNative() ? t('sync.phone') : t('sync.browser')}-${id.slice(-4).toUpperCase()}` };
   try { localStorage.setItem('manbox:lan-device', JSON.stringify(device)); } catch (e) { /* 忽略 */ }
   return device;
 }
 
 /* ---------- 日志 ---------- */
 function log(line) {
-  const time = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  const time = new Date().toLocaleTimeString(currentLang() === 'en' ? 'en-GB' : 'zh-CN', { hour12: false });
   S.logs.push(`[${time}] ${line}`);
   if (S.logs.length > 60) S.logs.shift();
   const box = $('#lan-log');
@@ -157,8 +157,8 @@ async function identify() {
       S.base = `http://127.0.0.1:${PORT}`;
       S.hostId = body.deviceId;
       S.hostLan = Array.isArray(body.lan) ? body.lan : [];
-      S.hubName = body.deviceName || '电脑';
-      return { id: body.deviceId, name: body.deviceName || '电脑', kind: 'desktop' };
+      S.hubName = body.deviceName || t('sync.computer');
+      return { id: body.deviceId, name: body.deviceName || t('sync.computer'), kind: 'desktop' };
     }
   } catch (e) { /* 服务还没起来 */ }
   return { id: local.id, name: local.name, kind: 'desktop' };
@@ -175,11 +175,11 @@ async function resolveBase() {
 async function tryConnect(base, { quiet = false } = {}) {
   try {
     const body = await hello(base);
-    if (!body) throw new Error('这里没有漫匣同步服务');
+    if (!body) throw new Error(t('sync.noService'));
     S.base = base;
     S.hostId = body.deviceId;
     S.hostLan = Array.isArray(body.lan) ? body.lan : [];
-    S.hubName = body.deviceName || '电脑';
+    S.hubName = body.deviceName || t('sync.computer');
     // 服务端在这台电脑上，它的局域网地址就是最靠谱的网段
     const lanIp = S.hostLan.find((ip) => !ip.startsWith('127.'));
     const baseHost = hostOf(base);
@@ -191,10 +191,10 @@ async function tryConnect(base, { quiet = false } = {}) {
     renderDevices(true);
     setHub(true);
     await refresh(false);
-    if (!quiet) toast(`已连上 ${S.hubName}`);
+    if (!quiet) toast(tf('sync.connected', { name: S.hubName }));
     return true;
   } catch (e) {
-    if (!quiet) toast(`连不上 ${base}：${e.message}`, 4200);
+    if (!quiet) toast(tf('sync.connectFail', { base, msg: e.message }), 4200);
     return false;
   }
 }
@@ -204,7 +204,7 @@ function ensureHubDevice() {
   if (S.devices.some((d) => d.id === S.hostId)) return;
   S.devices.push({
     id: S.hostId,
-    name: S.hubName || '电脑',
+    name: S.hubName || t('sync.computer'),
     kind: 'desktop',
     ip: hostOf(S.base),
     base: S.base,
@@ -234,7 +234,7 @@ function mergePeer(peer) {
   }
   S.devices.push({
     id: peer.id,
-    name: peer.name || '设备',
+    name: peer.name || t('sync.device'),
     kind: peer.kind || 'phone',
     base: S.base,
     online: true,
@@ -284,12 +284,12 @@ function renderDevices(force = false) {
       <span class="lan-device-tag"></span>`;
     row.querySelector('b').textContent = dev.name;
     const meta = [];
-    meta.push(dev.kind === 'desktop' ? '电脑' : '手机');
+    meta.push(dev.kind === 'desktop' ? t('sync.computer') : t('sync.phone'));
     if (dev.ip) meta.push(dev.ip);
-    if (dev.source === 'peer' && dev.online) meta.push('刚刚在线');
+    if (dev.source === 'peer' && dev.online) meta.push(t('sync.justNow'));
     row.querySelector('i').textContent = meta.join(' · ');
     const tag = row.querySelector('.lan-device-tag');
-    tag.textContent = dev.online ? '在线' : '离线';
+    tag.textContent = dev.online ? t('sync.online') : t('sync.offline');
     tag.classList.toggle('is-off', !dev.online);
     const box = row.querySelector('input');
     box.addEventListener('change', () => {
@@ -433,7 +433,7 @@ async function scan() {
   if (btn) btn.disabled = true;
   clearBlips();
   setRadar('scanning', t('sync.scanning'));
-  log(`> 搜索 ${subnet}.1-254`);
+  log(tf('sync.searchLog', { range: `${subnet}.1-254` }));
 
   const found = [];
   const paint = () => {
@@ -447,7 +447,7 @@ async function scan() {
     if (body && body.deviceId !== S.me.id) {
       found.push({
         id: body.deviceId,
-        name: body.deviceName || S.hubName || '电脑',
+        name: body.deviceName || S.hubName || t('sync.computer'),
         kind: 'desktop',
         ip: hostOf(S.base),
         base: S.base,
@@ -499,9 +499,9 @@ async function scan() {
   renderDevices(true);
   radarBlips(S.devices);
   setRadar(S.devices.length ? 'done' : 'idle', S.devices.length
-    ? `${S.devices.length} 台设备`
+    ? tf('sync.deviceCount', { n: S.devices.length })
     : t('sync.radarNone'));
-  log(S.devices.length ? `· 找到 ${S.devices.length} 台设备` : '· 没找到设备');
+  log(S.devices.length ? tf('sync.foundLog', { n: S.devices.length }) : t('sync.noneLog'));
   if (!S.devices.length) toast(t('sync.radarNone'), 3600);
 
   // 手机第一次搜到电脑：直接连上，之后就能收到对方推过来的包
@@ -602,8 +602,8 @@ function setHub(ok, name) {
   const el = $('#lan-hub');
   if (!el) return;
   el.dataset.on = ok ? '1' : '0';
-  if (ok) el.textContent = `已连接${name ? ` ${name}` : ''}`;
-  else el.textContent = isDesktop() ? '本机服务未响应' : '未连接电脑';
+  if (ok) el.textContent = tf('sync.hubOn', { name: name ? ` ${name}` : '' });
+  else el.textContent = isDesktop() ? t('sync.hubDown') : t('sync.hubNone');
 }
 
 /* ---------- 收件箱 ---------- */
@@ -630,8 +630,11 @@ function renderInbox(force = false) {
         <button class="btn sm" type="button" data-ignore>${t('sync.ignore')}</button>
         <button class="btn sm accent" type="button" data-import>${t('sync.import')}</button>
       </span>`;
-    row.querySelector('b').textContent = `${packet.from.name} 发来 ${packet.comics.length} 本`;
-    row.querySelector('i').textContent = `${pages} 页 · ${new Date(packet.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+    row.querySelector('b').textContent = tf('sync.fromPacket', { name: packet.from.name, n: packet.comics.length });
+    row.querySelector('i').textContent = tf('sync.packetMeta', {
+      pages,
+      time: new Date(packet.at).toLocaleTimeString(currentLang() === 'en' ? 'en-GB' : 'zh-CN', { hour: '2-digit', minute: '2-digit' }),
+    });
     row.querySelector('[data-ignore]').addEventListener('click', async () => {
       row.style.opacity = '.45';
       await fetch(`${packet._base || S.base}/api/air/inbox/${packet.id}`, { method: 'DELETE' }).catch(() => {});
@@ -642,16 +645,16 @@ function renderInbox(force = false) {
     row.querySelector('[data-import]').addEventListener('click', async () => {
       const btn = row.querySelector('[data-import]');
       btn.disabled = true;
-      btn.textContent = '导入中…';
+      btn.textContent = t('sync.importing');
       try {
         await importPacket(packet, `recv:${packet.from.id}`);
         S.inbox = S.inbox.filter((p) => p.id !== packet.id);
         renderInbox();
         updateNavDot();
         await loadBooks();
-        toast(`已导入 ${packet.comics.length} 本`);
+        toast(tf('sync.imported', { n: packet.comics.length }));
       } catch (e) {
-        toast(`导入失败：${e.message}`, 4200);
+        toast(tf('sync.importFail', { msg: e.message }), 4200);
         btn.disabled = false;
         btn.textContent = t('sync.import');
       }
@@ -675,8 +678,8 @@ async function consumeInbox() {
     await loadBooks();
     window.dispatchEvent(new CustomEvent('manbox:library-changed'));
   } catch (e) {
-    log(`✗ 导入失败：${e.message}`);
-    toast(`导入失败：${e.message}`, 4200);
+    log(tf('sync.logImportFail', { msg: e.message }));
+    toast(tf('sync.importFail', { msg: e.message }), 4200);
   } finally {
     S.importing.delete(packet.id);
     consuming = false;
@@ -708,7 +711,7 @@ async function importPacket(packet, key) {
       }
       const meta = {
         id: comic.id,
-        title: comic.title || '未命名',
+        title: comic.title || t('common.untitled'),
         author: comic.author || '',
         tags: comic.tags || [],
         serial: comic.serial || '',
@@ -771,9 +774,9 @@ async function importPacket(packet, key) {
       state: 'done',
       done: total,
       bytes,
-      note: `${packet.comics.length} 本 · ${fmtBytes(bytes)}`,
+      note: `${tf('common.books', { n: packet.comics.length })} · ${fmtBytes(bytes)}`,
     });
-    log(`✓ 收到 ${packet.comics.length} 本（${fmtBytes(bytes)}）`);
+    log(tf('sync.logSent', { n: packet.comics.length, size: fmtBytes(bytes) }));
     window.dispatchEvent(new CustomEvent('manbox:library-changed'));
   } catch (e) {
     taskSet(key, { state: 'fail', note: e.message });
@@ -802,7 +805,7 @@ function renderRequests(force = false) {
         <button class="btn sm accent" type="button" data-yes>${t('sync.accept')}</button>
       </span>`;
     row.querySelector('b').textContent = `${req.from.name} ${req.want === 'both' ? t('sync.requestBoth') : t('sync.requestPull')}`;
-    row.querySelector('i').textContent = `对方书架 ${req.manifest ? req.manifest.length : 0} 本`;
+    row.querySelector('i').textContent = tf('sync.peerShelf', { n: req.manifest ? req.manifest.length : 0 });
     row.querySelector('[data-no]').addEventListener('click', () => replyRequest(req, false));
     row.querySelector('[data-yes]').addEventListener('click', () => replyRequest(req, true));
     box.appendChild(row);
@@ -821,10 +824,10 @@ async function replyRequest(req, accept) {
     renderRequests();
     updateNavDot();
     if (!accept) {
-      toast('已忽略这次同步');
+      toast(t('sync.dismissed'));
       return;
     }
-    toast(`已同意 ${dev.name} 的同步请求`);
+    toast(tf('sync.acceptedToast', { name: dev.name }));
     beginRun();
     if (req.want === 'both') {
       S.autoImport.add(dev.id);
@@ -832,7 +835,7 @@ async function replyRequest(req, accept) {
     }
     await sendMissing(dev, req.manifest, `send:${dev.id}`);
   } catch (e) {
-    toast(`处理失败：${e.message}`, 4200);
+    toast(tf('sync.replyFail', { msg: e.message }), 4200);
   } finally {
     endRun();
     refresh(false);
@@ -846,7 +849,7 @@ function finishExpect(deviceId) {
   const key = `req:${item.requestId}`;
   const task = S.tasks.get(key);
   if (task && task.state !== 'done') {
-    taskSet(key, { state: 'done', note: '已完成' });
+    taskSet(key, { state: 'done', note: t('sync.taskDone') });
   }
 }
 
@@ -859,22 +862,22 @@ async function advanceOutgoing() {
       const stamp = `${req.id}:${req.reply ? req.reply.at : 0}`;
       if (!req.reply || S.handled.has(stamp)) continue;
       S.handled.add(stamp);
-      const dev = deviceById(req.to) || { id: req.to, name: '对方' };
+      const dev = deviceById(req.to) || { id: req.to, name: t('sync.peer') };
       if (!req.reply.accept) {
         taskSet(`req:${req.id}`, { state: 'fail', note: t('sync.peerDenied') });
         S.autoImport.delete(dev.id);
         S.expect.delete(dev.id);
-        toast(`${dev.name} 拒绝了这次同步`, 4200);
+        toast(tf('sync.declinedToast', { name: dev.name }), 4200);
         continue;
       }
       taskSet(`req:${req.id}`, { state: 'run', note: t('sync.peerAccepted') });
-      log(`✓ ${dev.name} 同意同步`);
+      log(tf('sync.acceptedLog', { name: dev.name }));
       if (req.want === 'both') {
         try {
           await sendMissing(dev, req.reply.manifest || [], `send:${dev.id}`);
         } catch (e) {
-          taskSet(`send:${dev.id}`, { name: dev.name, action: '发送', state: 'fail', note: e.message });
-          log(`✗ 补发失败：${e.message}`);
+          taskSet(`send:${dev.id}`, { name: dev.name, action: t('sync.sendAction'), state: 'fail', note: e.message });
+          log(tf('sync.logResendFail', { msg: e.message }));
         }
       } else {
         setRadar('scanning', t('sync.recvWaiting'));
@@ -891,7 +894,7 @@ async function buildManifest(books) {
   for (const comic of books) {
     out.push({
       id: comic.id,
-      title: comic.title || '未命名',
+      title: comic.title || t('common.untitled'),
       author: comic.author || '',
       tags: comic.tags || [],
       serial: comic.serial || '',
@@ -916,7 +919,7 @@ async function buildManifest(books) {
 async function sendPacket(dev, books, key, action) {
   const base = (dev && dev.base) || S.base;
   if (!books.length) {
-    taskSet(key, { name: dev.name, action, state: 'done', note: '没有要补的书' });
+    taskSet(key, { name: dev.name, action, state: 'done', note: t('sync.noBooksToSend') });
     return;
   }
   const manifest = await buildManifest(books);
@@ -926,7 +929,7 @@ async function sendPacket(dev, books, key, action) {
     toId: dev.id,
     comics: manifest,
   }, 20000);
-  if (!created || !created.id) throw new Error('对方没有建包');
+  if (!created || !created.id) throw new Error(t('sync.noPacket'));
 
   const total = books.reduce(
     (sum, c) => sum + (S.withPages ? (c.pageCount || 0) : 0) + (S.withTr ? (c.trPages || 0) : 0) + (c.cover ? 1 : 0),
@@ -955,7 +958,7 @@ async function sendPacket(dev, books, key, action) {
           `${base}/api/air/packet/${created.id}/page/${encodeURIComponent(comic.id)}/${i}`,
           blob,
         );
-        if (!ok) log(`! 《${comic.title}》第 ${i + 1} 页没传上去`);
+        if (!ok) log(tf('sync.pageFail', { t: comic.title, n: i + 1 }));
         done++;
         bytes += blob.size;
         if (done % 2 === 0 || done === total) taskSet(key, { done, bytes });
@@ -981,9 +984,9 @@ async function sendPacket(dev, books, key, action) {
     state: 'done',
     done: total,
     bytes,
-    note: `${books.length} 本 · ${fmtBytes(bytes)}`,
+    note: `${tf('common.books', { n: books.length })} · ${fmtBytes(bytes)}`,
   });
-  log(`✓ 已发给 ${dev.name}：${books.length} 本（${fmtBytes(bytes)}）`);
+  log(tf('sync.sentLog', { name: dev.name, n: books.length, size: fmtBytes(bytes) }));
 }
 
 async function sendMissing(dev, peerManifest, key) {
@@ -1006,7 +1009,7 @@ async function requestSync(dev, want) {
     want,
     manifest,
   });
-  if (!created || !created.id) throw new Error('握手失败');
+  if (!created || !created.id) throw new Error(t('sync.handshakeFail'));
   S.autoImport.add(dev.id);
   S.expect.set(dev.id, { requestId: created.id, want });
   if (base !== S.base) S.watch.set(dev.id, base);
@@ -1017,7 +1020,7 @@ async function requestSync(dev, want) {
     note: t('sync.waitPeer'),
     at: Date.now(),
   });
-  log(`→ 已向 ${dev.name} 发出${want === 'both' ? '完全同步' : '接收'}请求`);
+  log(tf('sync.requestLog', { name: dev.name, kind: want === 'both' ? t('sync.kindBoth') : t('sync.kindPull') }));
 }
 
 /* ---------- 进度 ---------- */
@@ -1054,7 +1057,7 @@ function renderTasks() {
       <div class="lan-task-top"><b></b><em></em></div>
       <div class="lan-bar"><span></span></div>
       <p class="lan-task-note"></p>`;
-    row.querySelector('b').textContent = `${task.action || '同步'} · ${task.name || ''}`;
+    row.querySelector('b').textContent = `${task.action || t('sync.taskSync')} · ${task.name || ''}`;
     row.querySelector('em').textContent = task.state === 'done'
       ? '✓'
       : task.state === 'fail'
@@ -1070,7 +1073,7 @@ function renderTasks() {
   const sub = $('#lan-live-sub');
   if (sub) {
     const running = rows.filter((r) => r.state === 'run' || r.state === 'wait').length;
-    sub.textContent = running ? `${running} 个任务进行中` : '全部完成';
+    sub.textContent = running ? tf('sync.tasksRunning', { n: running }) : t('sync.allDone');
   }
 }
 
@@ -1081,7 +1084,7 @@ function beginRun() {
   S.logs = [];
   const logBox = $('#lan-log');
   if (logBox) logBox.textContent = '';
-  log('—— 开始 ——');
+  log(t('sync.logStart'));
   setRadar('scanning', S.mode === 'receive' ? t('sync.recvWaiting') : t('sync.working'));
 }
 
@@ -1143,7 +1146,7 @@ function renderBooks() {
   if (!S.books.length) {
     const empty = document.createElement('p');
     empty.className = 'lan-empty';
-    empty.textContent = '书架是空的，先导入 ZIP。';
+    empty.textContent = t('sync.booksEmpty');
     list.appendChild(empty);
   }
   S.books.forEach((comic) => {
@@ -1151,8 +1154,8 @@ function renderBooks() {
     const row = document.createElement('label');
     row.className = `lan-book${on ? ' is-on' : ''}`;
     row.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''} /><span class="lan-book-txt"><b></b><i></i></span>`;
-    row.querySelector('b').textContent = comic.title || '未命名';
-    row.querySelector('i').textContent = `${comic.pageCount || 0} 页${comic.trPages ? ` · 译图 ${comic.trPages}` : ''}`;
+    row.querySelector('b').textContent = comic.title || t('common.untitled');
+    row.querySelector('i').textContent = `${tf('common.pages', { n: comic.pageCount || 0 })}${comic.trPages ? ` · ${tf('sync.trPages', { n: comic.trPages })}` : ''}`;
     const box = row.querySelector('input');
     box.addEventListener('change', () => {
       if (box.checked) S.pickedBooks.add(comic.id);
@@ -1193,7 +1196,7 @@ function setMeUI() {
   if (name && document.activeElement !== name) name.value = S.me.name;
   const sub = $('#lan-me-sub');
   if (sub) {
-    sub.textContent = isNative() ? '这台手机' : isDesktop() ? '这台电脑' : '这台设备';
+    sub.textContent = isNative() ? t('sync.thisPhone') : isDesktop() ? t('sync.thisComputer') : t('sync.thisDeviceName');
   }
   const ic = $('#lan-me-ic');
   if (ic) {
@@ -1221,10 +1224,10 @@ async function renameMe(value) {
     }
     S.me.name = name;
     setMeUI();
-    toast('名字已更新');
+    toast(t('sync.nameUpdated'));
     refresh(true);
   } catch (e) {
-    toast(`改名失败：${e.message}`, 4200);
+    toast(tf('sync.renameFail', { msg: e.message }), 4200);
     setMeUI();
   }
 }
@@ -1242,10 +1245,10 @@ async function goSend() {
       await sendPacket(dev, books, `send:${dev.id}`, t('sync.modeSend'));
     }
     await savePrefs({ lastSyncAt: Date.now() });
-    toast(`已发送 ${books.length} 本给 ${targets.length} 台设备`);
+    toast(tf('sync.sentToast', { n: books.length, m: targets.length }));
   } catch (e) {
-    log(`✗ 发送失败：${e.message}`);
-    toast(`发送失败：${e.message}`, 4600);
+    log(tf('sync.sendFail', { msg: e.message }));
+    toast(tf('sync.sendFail', { msg: e.message }), 4600);
   } finally {
     endRun();
     refresh(false);
@@ -1261,10 +1264,10 @@ async function goBoth() {
   try {
     for (const dev of targets) await requestSync(dev, 'both');
     setRadar('waiting', t('sync.waitPeer'));
-    toast('请求已发出，等对方点「同意」');
+    toast(t('sync.requestSent'));
   } catch (e) {
-    log(`✗ 同步失败：${e.message}`);
-    toast(`同步失败：${e.message}`, 4600);
+    log(tf('sync.syncFail', { msg: e.message }));
+    toast(tf('sync.syncFail', { msg: e.message }), 4600);
   } finally {
     // 请求发出后由轮询接手，这里不结束 busy
     S.busy = false;
@@ -1281,10 +1284,10 @@ async function goRecv() {
   try {
     for (const dev of targets) await requestSync(dev, 'pull');
     setRadar('waiting', t('sync.waitPeer'));
-    toast('请求已发出，等对方点「同意」');
+    toast(t('sync.requestSent'));
   } catch (e) {
-    log(`✗ 接收失败：${e.message}`);
-    toast(`接收失败：${e.message}`, 4600);
+    log(tf('sync.recvFail', { msg: e.message }));
+    toast(tf('sync.recvFail', { msg: e.message }), 4600);
   } finally {
     S.busy = false;
     refresh(false);
@@ -1343,6 +1346,23 @@ function bind() {
   window.addEventListener('manbox:nav', (e) => {
     if (e.detail && e.detail.view === 'sync') reload();
   });
+
+  // 切换语言：静态文案由 applyI18n 负责，这里重画设备、收件箱和进度
+  window.addEventListener('manbox:lang', () => {
+    S.deviceSig = '';
+    inboxSig = '';
+    requestSig = '';
+    setMeUI();
+    renderDevices(true);
+    renderInbox(true);
+    renderRequests(true);
+    renderTasks();
+    renderBooks();
+    renderBothStat();
+    setHub(!!S.base, S.hubName);
+    const hint = $('#lan-scan-hint');
+    if (hint) hint.textContent = isNative() ? t('sync.hintPhone') : t('sync.hintDesktop');
+  });
 }
 
 export function initSync() {
@@ -1365,7 +1385,7 @@ export function initSync() {
     setHub(!!S.base);
     refresh(false);
   })().catch((e) => {
-    log(`! 启动失败：${e.message}`);
+    log(tf('sync.bootFail', { msg: e.message }));
   });
 
   clearInterval(S.timer);

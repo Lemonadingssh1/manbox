@@ -11,7 +11,8 @@ import { readZipImages } from './zip.js';
 import { demoComics } from './demo.js';
 import { openReader, isReaderOpen } from './reader.js';
 import { prefs, savePrefs } from './prefs.js';
-import { fetchAlbumMeta } from './album.js';
+import { fetchAlbumMeta, parseAlbumFile } from './album.js';
+import { t, tf } from './i18n.js';
 
 let comics = [];
 let filtered = [];
@@ -40,7 +41,7 @@ function bookTitle(c, index = 0) {
     const s = String(c.serial || '').trim();
     return s || String(index + 1).padStart(2, '0');
   }
-  return c.title || '未命名';
+  return c.title || t('common.untitled');
 }
 
 function sortKey(c, key) {
@@ -157,16 +158,17 @@ function renderNavCount() {
     const pages = comics.reduce((s, c) => s + (c.pageCount || 0), 0);
     const read = comics.reduce((s, c) => s + (c.readAt ? Math.min((c.lastPage || 0) + 1, c.pageCount || 0) : 0), 0);
     stats.textContent = comics.length
-      ? `共 ${comics.length} 本 · ${fmtNum(pages)} 页 · 已读 ${pages ? Math.round((read / pages) * 100) : 0}%`
-      : '还没有漫画，导入一个 ZIP 开始';
+      ? tf('library.stats', { n: comics.length, p: fmtNum(pages), r: pages ? Math.round((read / pages) * 100) : 0 })
+      : t('library.statsEmpty');
   }
   const note = $('#shelf-note');
-  if (note) note.textContent = `${filtered.length} 本`;
+  if (note) note.textContent = tf('common.books', { n: filtered.length });
 }
 
 function applyFilter() {
   const q = ($('#search')?.value || '').trim().toLowerCase();
-  const picked = (prefs().tagFilter || []).filter(Boolean);
+  // 隐私模式隐藏标签时，筛选也一并停用，避免书架莫名其妙变空
+  const picked = prefs().privacyTags ? [] : (prefs().tagFilter || []).filter(Boolean);
   const base = comics.filter((c) => {
     if (picked.length && !picked.some((t) => (c.tags || []).includes(t))) return false;
     if (!q) return true;
@@ -177,28 +179,70 @@ function applyFilter() {
   renderBooks();
   renderContinue();
   renderEmpty();
-  renderTagFilter();
+  renderTagPicker();
   updateSortUi();
 }
 
-/* 标签筛选条：按使用次数取前几个，选中的一定保留 */
-function renderTagFilter() {
-  const box = $('#tag-filter');
-  if (!box) return;
+/* 标签下拉：列出书库里所有标签，多选；选中的按使用次数排前面 */
+function tagStats() {
   const counts = new Map();
-  comics.forEach((c) => (c.tags || []).forEach((t) => {
-    const name = String(t || '').trim();
+  comics.forEach((c) => (c.tags || []).forEach((tag) => {
+    const name = String(tag || '').trim();
     if (name) counts.set(name, (counts.get(name) || 0) + 1);
   }));
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]));
+}
+
+function renderTagPicker() {
+  const picker = $('#tag-picker');
+  const list = $('#tag-list');
+  if (!picker || !list) return;
+  const stats = tagStats();
   const selected = new Set(prefs().tagFilter || []);
-  const tags = [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]))
-    .slice(0, 14)
-    .map(([t]) => t);
-  selected.forEach((t) => { if (!tags.includes(t)) tags.push(t); });
-  box.hidden = !tags.length;
-  box.innerHTML = `<button class="tag-chip ${selected.size ? '' : 'is-on'}" data-tag="" type="button">全部</button>`
-    + tags.map((t) => `<button class="tag-chip ${selected.has(t) ? 'is-on' : ''}" data-tag="${esc(t)}" type="button">${esc(t)}</button>`).join('');
+  const visible = !prefs().privacyTags && stats.length > 0;
+  picker.hidden = !visible;
+  if (!visible) closeTagPop();
+  const count = $('#tag-count');
+  if (count) {
+    count.hidden = !selected.size;
+    count.textContent = String(selected.size);
+  }
+  const trigger = $('#tag-trigger');
+  if (trigger) {
+    trigger.classList.toggle('is-on', selected.size > 0);
+    trigger.setAttribute('aria-label', selected.size ? tf('filter.selected', { n: selected.size }) : t('filter.tags'));
+  }
+  list.innerHTML = stats.length
+    ? stats.map(([name, n]) => `
+      <label class="tag-opt ${selected.has(name) ? 'is-on' : ''}" data-tag="${esc(name)}" role="option" tabindex="0" aria-selected="${selected.has(name)}">
+        <span class="tag-box" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none"><path d="m2.2 6.3 2.4 2.4 5-5.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="tag-name">${esc(name)}</span>
+        <em class="tag-num">${n}</em>
+      </label>`).join('')
+    : `<p class="tag-empty">${esc(t('filter.empty'))}</p>`;
+}
+
+function openTagPop(open) {
+  const pop = $('#tag-pop');
+  const trigger = $('#tag-trigger');
+  if (!pop || !trigger) return;
+  if (open) renderTagPicker();
+  pop.hidden = !open;
+  trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function closeTagPop() {
+  const pop = $('#tag-pop');
+  const trigger = $('#tag-trigger');
+  if (pop) pop.hidden = true;
+  if (trigger) trigger.setAttribute('aria-expanded', 'false');
+}
+
+function toggleTag(name) {
+  const cur = [...(prefs().tagFilter || [])];
+  const next = cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name];
+  savePrefs({ tagFilter: next });
+  applyFilter();
 }
 
 function updateSortUi() {
@@ -208,7 +252,7 @@ function updateSortUi() {
   if (dir) {
     const asc = prefs().sortDir === 'asc';
     dir.textContent = asc ? '↑' : '↓';
-    dir.setAttribute('aria-label', asc ? '当前升序，点按切换为降序' : '当前降序，点按切换为升序');
+    dir.setAttribute('aria-label', t(asc ? 'filter.asc' : 'filter.desc'));
   }
 }
 
@@ -220,10 +264,8 @@ function renderEmpty() {
   const none = !filtered.length;
   empty.hidden = !none;
   if (none) {
-    empty.querySelector('.empty-title').textContent = comics.length ? '没有找到匹配的书' : '书架还是空的';
-    empty.querySelector('.empty-text').innerHTML = comics.length
-      ? '换个关键词试试，或者清空搜索框。'
-      : '把 .zip 漫画拖到窗口里，或者点「导入」。扫描版、汉化组打包、文件夹压缩包都可以。';
+    empty.querySelector('.empty-title').textContent = t(comics.length ? 'library.emptyTitleFiltered' : 'library.emptyTitle');
+    empty.querySelector('.empty-text').innerHTML = esc(t(comics.length ? 'library.emptyTextFiltered' : 'library.emptyText'));
     const demoBtn = $('#btn-demo');
     if (demoBtn) demoBtn.hidden = !!comics.length;
   }
@@ -252,20 +294,20 @@ function renderBooks() {
           ${progress > 0.001 ? `<span class="book-progress"><i style="width:${Math.min(100, progress * 100)}%"></i></span>` : ''}
           <button class="book-read" data-read="${c.id}" type="button">
             <svg viewBox="0 0 24 24" fill="none"><path d="M8 5.5v13l10-6.5z" fill="currentColor"/></svg>
-            ${progress > 0.001 ? '继续' : '阅读'}
+            ${progress > 0.001 ? t('library.continue') : t('library.read')}
           </button>
         </div>
         <div class="book-meta">
           <h3 title="${esc(shown)}">${esc(shown)}</h3>
-          <p class="author">${esc(c.author || '佚名')}${c.pageCount ? ` · ${c.pageCount} 页` : ''}</p>
-          ${tags.length ? `<div class="tags">${tags.map((t, idx) => `<span class="tag ${idx ? 'neutral' : ''}">${esc(t)}</span>`).join('')}</div>` : ''}
+          <p class="author">${esc(c.author || t('common.anonymous'))}${c.pageCount ? ` · ${tf('common.pages', { n: c.pageCount })}` : ''}</p>
+          ${tags.length ? `<div class="tags">${tags.map((tag, idx) => `<span class="tag ${idx ? 'neutral' : ''}">${esc(tag)}</span>`).join('')}</div>` : ''}
         </div>
       </article>`;
   }).join('') + (($('#search')?.value || '').trim() ? '' : `
     <button class="book-add" type="button" data-add style="--d:${Math.min(filtered.length, 12) * 26}ms">
       <svg viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-      <b>导入 ZIP</b>
-      <i>也可以直接拖进来</i>
+      <b>${esc(t('library.addTitle'))}</b>
+      <i>${esc(t('library.addHint'))}</i>
     </button>`);
 
   shelf.innerHTML = filtered.map((c, i) => {
@@ -295,7 +337,7 @@ function renderContinue() {
     .slice(0, continueLimit);
   wrap.hidden = !list.length;
   if (!list.length) { row.innerHTML = ''; return; }
-  $('#hero-note').textContent = `${list.length} 本在等`;
+  $('#hero-note').textContent = tf('library.heroNote', { n: list.length });
   row.innerHTML = list.map((c) => {
     const raw = c.progress || ((c.lastPage || 0) + 1) / (c.pageCount || 1);
     const pct = Math.round(clamp(raw, 0, 1) * 100);
@@ -304,7 +346,7 @@ function renderContinue() {
         ${c.cover ? `<img src="${coverURL(c.cover)}" alt="" />` : ''}
         <span class="cont-txt">
           <b>${esc(bookTitle(c))}</b>
-          <i>第 ${(c.lastPage || 0) + 1} 页 · ${pct}%</i>
+          <i>${esc(tf('library.continueMeta', { p: (c.lastPage || 0) + 1, r: pct }))}</i>
           <span class="cont-bar"><span class="cont-fill" style="width:${pct}%"></span></span>
         </span>
         <span class="cont-go">
@@ -331,7 +373,7 @@ export async function importFiles(fileList) {
   const zips = files.filter((f) => /\.(zip|cbz)$/i.test(f.name));
   const images = files.filter((f) => /^image\//.test(f.type));
   if (!zips.length && !images.length) {
-    toast('请选择 .zip / .cbz 漫画，或图片文件');
+    toast(t('import.pick'));
     return;
   }
   try {
@@ -344,17 +386,17 @@ export async function importFiles(fileList) {
     await refresh();
   } catch (err) {
     busyEnd();
-    toast(err.message || '导入失败', 4000);
+    toast(err.message || t('import.fail'), 4000);
   }
 }
 
 export async function importZipBlob(blob, meta = {}) {
-  const title = meta.title || cleanTitle(meta.name || '未命名漫画');
-  busyStart('正在解包', title);
+  const title = meta.title || cleanTitle(meta.name || t('import.untitled'));
+  busyStart(t('import.unzip'), title);
   const { images } = await readZipImages(blob, (done, total, name) => {
     busyProgress((done / Math.max(total, 1)) * 55, `${done} / ${total} · ${name}`);
   });
-  busyProgress(56, `共 ${images.length} 页，正在放入书架…`);
+  busyProgress(56, tf('import.unzipNote', { n: images.length }));
 
   const id = (crypto.randomUUID && crypto.randomUUID()) || `c_${Date.now()}_${Math.random().toString(36).slice(2)}`;
   const cover = await makeCover(images[0].blob);
@@ -364,7 +406,7 @@ export async function importZipBlob(blob, meta = {}) {
     await putPage(id, i, images[i].blob);
     bytes += images[i].size || 0;
     if (i % 8 === 0 || i === images.length - 1) {
-      busyProgress(56 + ((i + 1) / images.length) * 42, `写入第 ${i + 1} / ${images.length} 页`);
+      busyProgress(56 + ((i + 1) / images.length) * 42, tf('import.write', { i: i + 1, n: images.length }));
     }
   }
 
@@ -388,16 +430,16 @@ export async function importZipBlob(blob, meta = {}) {
     fit: prefs().fit || 'contain',
   };
   await putComic(comic);
-  busyProgress(100, '完成');
+  busyProgress(100, t('import.done'));
   setTimeout(busyEnd, 220);
-  toast(`《${title}》已上架 · ${images.length} 页`);
+  toast(tf('import.added', { t: title, n: images.length }));
   return comic;
 }
 
 async function importImageSet(files) {
   files.sort((a, b) => naturalCompare(a.name, b.name));
-  const title = cleanTitle(files[0].name).replace(/\s*\d+$/, '') || '未命名漫画';
-  busyStart('正在导入图片', `${files.length} 张`);
+  const title = cleanTitle(files[0].name).replace(/\s*\d+$/, '') || t('import.untitled');
+  busyStart(t('import.images'), tf('common.pages', { n: files.length }));
   const id = (crypto.randomUUID && crypto.randomUUID()) || `c_${Date.now()}`;
   const cover = await makeCover(files[0]);
   let bytes = 0;
@@ -413,22 +455,22 @@ async function importImageSet(files) {
     readAt: 0, lastPage: 0, progress: 0, mode: prefs().mode, fit: prefs().fit,
   });
   busyEnd();
-  toast(`《${title}》已上架 · ${files.length} 页`);
+  toast(tf('import.added', { t: title, n: files.length }));
 }
 
 export async function importDemo() {
   try {
-    busyStart('正在画样书', '生成两本示例漫画…');
+    busyStart(t('import.demo'), t('import.demoNote'));
     const list = await demoComics();
     for (let i = 0; i < list.length; i++) {
       busyProgress((i / list.length) * 100, list[i].meta.title);
       await importZipBlob(list[i].blob, { name: list[i].meta.title, ...list[i].meta });
     }
     await refresh();
-    toast('两本样书已上架，试试「译」按钮');
+    toast(t('import.demoDone'));
   } catch (e) {
     busyEnd();
-    toast(e.message || '样书生成失败');
+    toast(e.message || t('import.demoFail'));
   }
 }
 
@@ -467,81 +509,86 @@ export function closeDetail() {
 
 function renderDetail(c) {
   const pct = Math.round((c.progress || 0) * 100);
-  const tags = (c.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
+  const tags = (c.tags || []).map((tag) => `<span class="tag">${esc(tag)}</span>`).join('');
   const shown = bookTitle(c);
   $('#sheet-body').innerHTML = `
     ${detailCoverURL ? `<img class="dt-cover" src="${detailCoverURL}" alt="${esc(shown)}" />` : ''}
-    <p class="dt-kicker">VOL ${esc(c.serial || '—')}${c.publishedAt ? ` · 出版 ${esc(c.publishedAt)}` : ''} · ${fmtDate(c.createdAt)}</p>
+    <p class="dt-kicker">${esc(tf('detail.vol', { n: c.serial || '—' }))}${c.publishedAt ? ` · ${esc(tf('detail.published', { d: c.publishedAt }))}` : ''} · ${fmtDate(c.createdAt)}</p>
     <h2 class="dt-title">${esc(shown)}</h2>
-    <p class="dt-author">${esc(c.author || '佚名')}</p>
+    <p class="dt-author">${esc(c.author || t('common.anonymous'))}</p>
     ${tags ? `<div class="dt-tags">${tags}</div>` : ''}
     <div class="dt-stats">
-      <div><b>${c.pageCount || 0}</b><i>页数</i></div>
-      <div><b>${pct}%</b><i>已读</i></div>
-      <div><b>${c.readAt ? (c.lastPage || 0) + 1 : '—'}</b><i>上次页码</i></div>
+      <div><b>${c.pageCount || 0}</b><i>${esc(t('detail.pages'))}</i></div>
+      <div><b>${pct}%</b><i>${esc(t('detail.readPct'))}</i></div>
+      <div><b>${c.readAt ? (c.lastPage || 0) + 1 : '—'}</b><i>${esc(t('detail.lastPage'))}</i></div>
     </div>
     ${c.desc ? `<p class="dt-desc">${esc(c.desc)}</p>` : ''}
     <div class="dt-actions">
       <button class="btn accent" data-act="read">
         <svg viewBox="0 0 24 24" fill="none"><path d="M8 5.5v13l10-6.5z" fill="currentColor"/></svg>
-        ${(c.progress || 0) > 0.001 ? '继续阅读' : '开始阅读'}
+        ${esc(t((c.progress || 0) > 0.001 ? 'detail.continue' : 'detail.read'))}
       </button>
-      <button class="btn" data-act="edit">编辑信息</button>
+      <button class="btn" data-act="edit">${esc(t('detail.edit'))}</button>
     </div>
-    <div class="dt-sub">书籍信息</div>
-    <p class="hint">${fmtBytes(c.bytes)} · 导入于 ${fmtDate(c.createdAt)} · ${c.pageCount || 0} 页</p>
-    <div class="dt-sub">危险操作</div>
-    <button class="btn danger" data-act="delete">从书架删除这本书</button>
+    <div class="dt-sub">${esc(t('detail.info'))}</div>
+    <p class="hint">${fmtBytes(c.bytes)} · ${esc(tf('detail.importedAt', { d: fmtDate(c.createdAt) }))} · ${esc(tf('common.pages', { n: c.pageCount || 0 }))}</p>
+    <div class="dt-sub">${esc(t('detail.danger'))}</div>
+    <button class="btn danger" data-act="delete">${esc(t('detail.delete'))}</button>
   `;
 }
 
 function renderEdit(c) {
   editTags = [...(c.tags || [])];
   $('#sheet-body').innerHTML = `
-    <p class="dt-kicker">EDIT · 编辑元数据</p>
-    <h2 class="dt-title">编辑信息</h2>
+    <p class="dt-kicker">${esc(t('edit.kicker'))}</p>
+    <h2 class="dt-title">${esc(t('edit.title'))}</h2>
     <div class="form-grid" style="margin-top:18px">
       <div class="field album-fill">
-        <label for="ed-album">一键填写信息</label>
+        <label for="ed-album">${esc(t('edit.album'))}</label>
         <div class="album-row">
-          <input id="ed-album" type="url" placeholder="粘贴 18comic 相册链接" spellcheck="false" />
-          <button class="btn sm" type="button" data-act="album-fill">识别</button>
+          <input id="ed-album" type="url" placeholder="${esc(t('edit.albumPh'))}" spellcheck="false" />
+          <button class="btn sm" type="button" data-act="album-fill">${esc(t('edit.recognize'))}</button>
         </div>
-        <p class="album-hint" id="ed-album-hint">粘贴 18comic 相册链接，自动填作者、标签、出版日期和序列号。</p>
+        <div class="album-row file-row">
+          <button class="btn sm" type="button" data-act="album-file">${esc(t('edit.albumFile'))}</button>
+          <span class="album-file-name" id="ed-album-file-name">${esc(t('edit.noFile'))}</span>
+          <input id="ed-album-file" type="file" accept=".htm,.html,text/html" hidden />
+        </div>
+        <p class="album-hint" id="ed-album-hint">${esc(t('edit.albumHint'))}</p>
       </div>
       <div class="field">
-        <label for="ed-title">书名</label>
+        <label for="ed-title">${esc(t('edit.bookTitle'))}</label>
         <input id="ed-title" type="text" value="${esc(c.title)}" maxlength="80" />
       </div>
       <div class="field-row gap">
         <div class="field">
-          <label for="ed-author">作者</label>
+          <label for="ed-author">${esc(t('edit.author'))}</label>
           <input id="ed-author" type="text" value="${esc(c.author || '')}" maxlength="40" />
         </div>
         <div class="field">
-          <label for="ed-serial">序列号 / 卷</label>
+          <label for="ed-serial">${esc(t('edit.serial'))}</label>
           <input id="ed-serial" type="text" value="${esc(c.serial || '')}" placeholder="03" maxlength="16" />
         </div>
       </div>
       <div class="field">
-        <label for="ed-pub">出版日期</label>
+        <label for="ed-pub">${esc(t('edit.published'))}</label>
         <input id="ed-pub" type="text" inputmode="numeric" maxlength="10" placeholder="YYYY-MM-DD" value="${esc(c.publishedAt || '')}" spellcheck="false" />
       </div>
       <div class="field">
-        <label>标签</label>
+        <label>${esc(t('edit.tags'))}</label>
         <div class="tag-editor" id="ed-tags">
-          ${editTags.map((t, i) => `<span class="tag-pill">${esc(t)}<button type="button" data-tag-remove="${i}" aria-label="移除">×</button></span>`).join('')}
-          <input id="ed-tag-input" type="text" placeholder="输入后回车添加" maxlength="16" />
+          ${editTags.map((tag, i) => `<span class="tag-pill">${esc(tag)}<button type="button" data-tag-remove="${i}" aria-label="${esc(t('edit.remove'))}">×</button></span>`).join('')}
+          <input id="ed-tag-input" type="text" placeholder="${esc(t('edit.tagPh'))}" maxlength="16" />
         </div>
       </div>
       <div class="field">
-        <label for="ed-desc">简介</label>
-        <textarea id="ed-desc" maxlength="500" placeholder="写点什么，比如读这本书时的心情">${esc(c.desc || '')}</textarea>
+        <label for="ed-desc">${esc(t('edit.desc'))}</label>
+        <textarea id="ed-desc" maxlength="500" placeholder="${esc(t('edit.descPh'))}">${esc(c.desc || '')}</textarea>
       </div>
     </div>
     <div class="dt-actions">
-      <button class="btn accent" data-act="save">保存</button>
-      <button class="btn" data-act="cancel">取消</button>
+      <button class="btn accent" data-act="save">${esc(t('edit.save'))}</button>
+      <button class="btn" data-act="cancel">${esc(t('edit.cancel'))}</button>
     </div>
   `;
 
@@ -567,6 +614,27 @@ function renderEdit(c) {
     renderTagPills();
   });
   setTimeout(() => $('#ed-title')?.focus(), 60);
+
+  // 网页文件：选择或拖进来都能识别
+  const fileInput = $('#ed-album-file');
+  fileInput?.addEventListener('change', () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (file) fillAlbumFile(file);
+    fileInput.value = '';
+  });
+  const albumBox = $('.album-fill');
+  if (albumBox) {
+    albumBox.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    albumBox.addEventListener('drop', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const file = e.dataTransfer?.files && e.dataTransfer.files[0];
+      if (file) fillAlbumFile(file);
+    });
+  }
   // 出版日期只允许 YYYY-MM-DD，年份最多 4 位，输入时自动补横线
   const pub = $('#ed-pub');
   if (pub) {
@@ -585,11 +653,33 @@ function renderTagPills() {
   if (!wrap) return;
   const input = $('#ed-tag-input');
   wrap.querySelectorAll('.tag-pill').forEach((n) => n.remove());
-  editTags.forEach((t, i) => {
+  editTags.forEach((tag, i) => {
     const pill = document.createElement('span');
     pill.className = 'tag-pill';
-    pill.innerHTML = `${esc(t)}<button type="button" data-tag-remove="${i}" aria-label="移除">×</button>`;
+    pill.innerHTML = `${esc(tag)}<button type="button" data-tag-remove="${i}" aria-label="${esc(t('edit.remove'))}">×</button>`;
     wrap.insertBefore(pill, input);
+  });
+}
+
+function applyAlbumMeta(meta) {
+  if (meta.title && $('#ed-title')) $('#ed-title').value = meta.title;
+  if (meta.serial && $('#ed-serial')) $('#ed-serial').value = meta.serial;
+  if (meta.author && $('#ed-author')) $('#ed-author').value = meta.author;
+  if (meta.publishedAt && $('#ed-pub')) $('#ed-pub').value = meta.publishedAt;
+  if (meta.tags && meta.tags.length) {
+    meta.tags.forEach((tag) => {
+      if (tag && !editTags.includes(tag) && editTags.length < 12) editTags.push(tag);
+    });
+    renderTagPills();
+  }
+}
+
+function albumMetaLine(meta) {
+  return tf('edit.albumOk', {
+    title: meta.title || '—',
+    author: meta.author || '—',
+    n: meta.tags.length,
+    date: meta.publishedAt || '—',
   });
 }
 
@@ -599,33 +689,39 @@ async function fillAlbumMeta() {
   const btn = document.querySelector('[data-act="album-fill"]');
   const url = input ? input.value.trim() : '';
   if (!url) {
-    toast('先粘贴 18comic 相册链接');
+    toast(t('edit.needUrl'));
     input?.focus();
     return;
   }
-  if (btn) { btn.disabled = true; btn.textContent = '识别中…'; }
-  if (hint) { hint.classList.remove('is-error'); hint.textContent = '正在读取相册页……'; }
+  if (btn) { btn.disabled = true; btn.textContent = t('edit.recognizing'); }
+  if (hint) { hint.classList.remove('is-error'); hint.textContent = t('edit.reading'); }
   try {
     const meta = await fetchAlbumMeta(url);
-    if (meta.title && $('#ed-title')) $('#ed-title').value = meta.title;
-    if (meta.serial && $('#ed-serial')) $('#ed-serial').value = meta.serial;
-    if (meta.author && $('#ed-author')) $('#ed-author').value = meta.author;
-    if (meta.publishedAt && $('#ed-pub')) $('#ed-pub').value = meta.publishedAt;
-    if (meta.tags.length) {
-      meta.tags.forEach((t) => {
-        if (t && !editTags.includes(t) && editTags.length < 12) editTags.push(t);
-      });
-      renderTagPills();
-    }
-    if (hint) {
-      hint.textContent = `已识别：${meta.title || '—'} · 作者 ${meta.author || '—'} · 标签 ${meta.tags.length} 个 · 出版 ${meta.publishedAt || '—'}`;
-    }
-    toast('信息已填入，确认后点保存');
+    applyAlbumMeta(meta);
+    if (hint) hint.textContent = albumMetaLine(meta);
+    toast(t('edit.albumDone'));
   } catch (err) {
-    if (hint) { hint.classList.add('is-error'); hint.textContent = `识别失败：${err.message}`; }
+    if (hint) { hint.classList.add('is-error'); hint.textContent = tf('edit.albumFail', { msg: err.message }); }
     toast(err.message, 4200);
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '识别'; }
+    if (btn) { btn.disabled = false; btn.textContent = t('edit.recognize'); }
+  }
+}
+
+/* 本地网页文件：完全不联网，直接读另存下来的相册页 */
+async function fillAlbumFile(file) {
+  const hint = $('#ed-album-hint');
+  const nameEl = $('#ed-album-file-name');
+  if (nameEl) nameEl.textContent = file.name;
+  if (hint) { hint.classList.remove('is-error'); hint.textContent = t('edit.fileParsing'); }
+  try {
+    const meta = await parseAlbumFile(file);
+    applyAlbumMeta(meta);
+    if (hint) hint.textContent = albumMetaLine(meta);
+    toast(t('edit.albumDone'));
+  } catch (err) {
+    if (hint) { hint.classList.add('is-error'); hint.textContent = tf('edit.fileFail', { msg: err.message }); }
+    toast(err.message, 4200);
   }
 }
 
@@ -639,19 +735,19 @@ async function saveDetail(id) {
   const desc = $('#ed-desc')?.value.trim() || '';
   if (publishedAt) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(publishedAt)) {
-      toast('出版日期写成 2022-11-05 这种格式');
+      toast(t('edit.dateFormat'));
       return;
     }
     const [, mm, dd] = publishedAt.split('-').map(Number);
     if (mm < 1 || mm > 12 || dd < 1 || dd > 31) {
-      toast('出版日期不太对，检查一下月份和日期');
+      toast(t('edit.dateInvalid'));
       return;
     }
   }
   Object.assign(c, { title, author, serial, publishedAt, desc, tags: [...editTags], updatedAt: Date.now() });
   await putComic(c);
   await refresh();
-  toast('已保存');
+  toast(t('edit.saved'));
   const fresh = await getComic(id);
   if (fresh) renderDetail(fresh);
 }
@@ -659,15 +755,15 @@ async function saveDetail(id) {
 async function removeComic(id) {
   const c = await getComic(id);
   if (!c) return;
-  if (!window.confirm(`确定把《${c.title}》从书架删除吗？本机图片会被清除。`)) return;
+  if (!window.confirm(tf('detail.deleteConfirm', { t: c.title }))) return;
   await deleteComic(id);
   const p = prefs();
-  const tombstones = [...(p.tombstones || []).filter((t) => Date.now() - t.updatedAt < 90 * 864e5), { id, updatedAt: Date.now() }];
+  const tombstones = [...(p.tombstones || []).filter((tm) => Date.now() - tm.updatedAt < 90 * 864e5), { id, updatedAt: Date.now() }];
   await savePrefs({ tombstones });
   closeDetail();
   await refresh();
   window.dispatchEvent(new CustomEvent('manbox:comic-deleted', { detail: { id } }));
-  toast('已删除');
+  toast(t('detail.deleted'));
 }
 
 /* ---------- 事件 ---------- */
@@ -691,6 +787,8 @@ function bindSheet() {
       if (c) renderEdit(c);
     } else if (act === 'album-fill') {
       await fillAlbumMeta();
+    } else if (act === 'album-file') {
+      $('#ed-album-file')?.click();
     } else if (act === 'cancel') {
       const c = await getComic(id);
       if (c) renderDetail(c);
@@ -765,15 +863,34 @@ function bindToolbar() {
     savePrefs({ sortDir: prefs().sortDir === 'asc' ? 'desc' : 'asc' });
     applyFilter();
   });
-  $('#tag-filter')?.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-tag]');
-    if (!btn) return;
-    const tag = btn.dataset.tag || '';
-    const cur = [...(prefs().tagFilter || [])];
-    if (!tag) savePrefs({ tagFilter: [] });
-    else if (cur.includes(tag)) savePrefs({ tagFilter: cur.filter((t) => t !== tag) });
-    else savePrefs({ tagFilter: [...cur, tag] });
+  $('#tag-trigger')?.addEventListener('click', () => {
+    const pop = $('#tag-pop');
+    openTagPop(!!(pop && pop.hidden));
+  });
+  $('#tag-list')?.addEventListener('click', (e) => {
+    const row = e.target.closest('.tag-opt');
+    if (!row) return;
+    toggleTag(row.dataset.tag);
+  });
+  $('#tag-list')?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const row = e.target.closest('.tag-opt');
+    if (!row) return;
+    e.preventDefault();
+    toggleTag(row.dataset.tag);
+  });
+  $('#tag-clear')?.addEventListener('click', () => {
+    savePrefs({ tagFilter: [] });
     applyFilter();
+  });
+  document.addEventListener('pointerdown', (e) => {
+    const pop = $('#tag-pop');
+    if (!pop || pop.hidden) return;
+    if (!e.target.closest('#tag-picker')) closeTagPop();
+  });
+  document.addEventListener('keydown', (e) => {
+    const pop = $('#tag-pop');
+    if (e.key === 'Escape' && pop && !pop.hidden) closeTagPop();
   });
 
   $('#view-seg').addEventListener('click', (e) => {
@@ -827,4 +944,14 @@ export async function initLibrary() {
   if (!comics.length) {
     $('#empty').hidden = false;
   }
+
+  // 切换语言：静态文案由 applyI18n 负责，这里补动态部分
+  window.addEventListener('manbox:lang', async () => {
+    applyFilter();
+    renderNavCount();
+    renderSettingsData();
+    if (!currentDetailId || $('#ed-title')) return;
+    const c = await getComic(currentDetailId).catch(() => null);
+    if (c && currentDetailId) renderDetail(c);
+  });
 }

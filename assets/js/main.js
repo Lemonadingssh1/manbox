@@ -6,16 +6,17 @@ import { initReader, isReaderOpen, closeReader } from './reader.js';
 import { initSync } from './sync.js';
 import { listComics, clearAll } from './db.js';
 import { detectCore } from './core.js';
-import { setLang, t } from './i18n.js';
+import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.2.4';
+const APP_VERSION = '1.2.5';
 let currentView = 'library';
 
-/* 隐私模式：模糊封面 / 标题 */
+/* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
 function applyPrivacy() {
   document.body.classList.toggle('privacy-cover', !!prefs().privacyCover);
   document.body.classList.toggle('privacy-title', !!prefs().privacyTitle);
+  document.body.classList.toggle('privacy-tags', !!prefs().privacyTags);
 }
 
 function systemTheme() {
@@ -89,6 +90,7 @@ function bindSettings() {
       await savePrefs({ lang: btn.dataset.value });
       setLang(btn.dataset.value);
       $('#tb-page').textContent = PAGE_NAMES()[currentView] || '';
+      window.dispatchEvent(new CustomEvent('manbox:lang'));
     });
   }
 
@@ -137,6 +139,15 @@ function bindSettings() {
     serialTitle.checked = !!prefs().serialAsTitle;
     serialTitle.addEventListener('change', async () => {
       await savePrefs({ serialAsTitle: serialTitle.checked });
+      await refresh();
+    });
+  }
+  const privacyTags = $('#pref-privacy-tags');
+  if (privacyTags) {
+    privacyTags.checked = !!prefs().privacyTags;
+    privacyTags.addEventListener('change', async () => {
+      await savePrefs({ privacyTags: privacyTags.checked });
+      applyPrivacy();
       await refresh();
     });
   }
@@ -204,19 +215,20 @@ function bindCore() {
   const check = async () => {
     const label = $('#core-state');
     if (!label) return;
-    label.textContent = '检测中……';
+    label.textContent = t('settings.coreChecking');
     if (!window.manbox?.core) {
-      label.textContent = '当前平台没有核心（本地核心只在桌面版运行）';
+      label.textContent = t('settings.coreNoCore');
       return;
     }
     const info = await detectCore();
     if (info.available) {
-      label.textContent = info.running ? '运行中' : '已就绪（第一次译制时启动）';
+      label.textContent = t(info.running ? 'settings.coreRunning' : 'settings.coreReady');
     } else {
-      label.textContent = info.reason || '核心还没构建好（native/target/release/manbox-core.exe）';
+      label.textContent = info.reason || t('settings.coreMissing');
     }
   };
   $('#core-check')?.addEventListener('click', check);
+  window.addEventListener('manbox:lang', check);
   check();
 }
 
@@ -237,15 +249,15 @@ function bindData() {
       const payload = { app: 'manbox', version: 1, exportedAt: Date.now(), comics: out };
       download(`manbox-index-${fmtDate(Date.now()).replace(/\./g, '')}.json`,
         new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
-      toast('已导出书库清单（不含漫画图片，图片请用同步服务）', 3600);
+      toast(t('main.exportDone'), 3600);
     } catch (e) {
-      toast('导出失败：' + e.message);
+      toast(tf('main.exportFail', { msg: e.message }));
     }
   });
 
   $('#btn-clear').addEventListener('click', async () => {
-    if (!window.confirm('清空后本机所有漫画、进度与译文缓存都会消失。确定吗？')) return;
-    if (!window.confirm('再确认一次：这个操作无法撤销。')) return;
+    if (!window.confirm(t('main.clearConfirm'))) return;
+    if (!window.confirm(t('main.clearConfirm2'))) return;
     await clearAll();
     try { localStorage.removeItem('manbox:view'); } catch (e) { /* 忽略 */ }
     location.reload();
@@ -314,6 +326,12 @@ async function boot() {
   applyPrivacy();
   const versionEl = $('#app-version');
   if (versionEl) versionEl.textContent = APP_VERSION;
+  const paintFoot = () => {
+    const foot = $('#foot-brand');
+    if (foot) foot.textContent = tf('library.footer', { v: APP_VERSION });
+  };
+  paintFoot();
+  window.addEventListener('manbox:lang', paintFoot);
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
     if ((prefs().themeMode || 'system') === 'system') applyTheme(systemTheme());
   });
@@ -350,5 +368,5 @@ async function boot() {
 
 boot().catch((e) => {
   console.error(e);
-  toast('启动失败：' + e.message, 5000);
+  toast(tf('main.bootFail', { msg: e.message }), 5000);
 });

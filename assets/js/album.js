@@ -1,5 +1,6 @@
 /* 18comic 相册信息：桌面走主进程 / 本机服务，手机原生端直连抓取 */
 import { t2s } from './t2s.js';
+import { t, tf } from './i18n.js';
 import { prefs } from './prefs.js';
 
 const HOST_RE = /(^|\.)18comic\.[a-z.]+$/i;
@@ -28,10 +29,14 @@ export function parseAlbumHTML(html, url) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const tags = [];
   doc.querySelectorAll('[itemprop="genre"] a').forEach((a) => {
-    const t = textOf(a);
-    if (t && !tags.includes(t)) tags.push(t);
+    const tag = textOf(a);
+    if (tag && !tags.includes(tag)) tags.push(tag);
   });
-  const authorNode = doc.querySelector('[itemprop="author"] a') || doc.querySelector('[itemprop="author"]');
+  // 页面上「作品」「登場人物」也用 itemprop=author，作者优先取 data-type=author
+  const authorNode = doc.querySelector('[itemprop="author"][data-type="author"] a')
+    || doc.querySelector('[itemprop="author"][data-type="author"]')
+    || doc.querySelector('[itemprop="author"] a')
+    || doc.querySelector('[itemprop="author"]');
   const titleNode = doc.querySelector('#book-name') || doc.querySelector('h1.book-name') || doc.querySelector('h1');
   let publishedAt = '';
   const dateNode = doc.querySelector('[itemprop="datePublished"]');
@@ -58,12 +63,12 @@ async function fromLocalServer(url) {
   });
   const ct = res.headers.get('content-type') || '';
   if (res.status === 404 || !ct.includes('application/json')) {
-    const err = new Error('本机没有提供抓取接口');
+    const err = new Error(t('album.noApi'));
     err.noApi = true;
     throw err;
   }
   if (!res.ok) {
-    let msg = `本机服务返回 ${res.status}`;
+    let msg = tf('album.localFail', { n: res.status });
     try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (e) { /* 非 JSON */ }
     throw new Error(msg);
   }
@@ -75,9 +80,9 @@ async function fromHost(base, url) {
     headers: { accept: 'application/json' },
   });
   const ct = res.headers.get('content-type') || '';
-  if (!ct.includes('application/json')) throw new Error('这台电脑的漫匣版本还不支持识别');
+  if (!ct.includes('application/json')) throw new Error(t('album.oldVersion'));
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `电脑返回 ${res.status}`);
+  if (!res.ok) throw new Error(data.error || tf('album.hostFail', { n: res.status }));
   return data;
 }
 
@@ -86,10 +91,10 @@ async function fetchDirect(url) {
     headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' },
     redirect: 'follow',
   });
-  if (!res.ok) throw new Error(`站点返回 ${res.status}，可能被防盗链或 Cloudflare 拦住了`);
+  if (!res.ok) throw new Error(tf('album.blocked', { n: res.status }));
   const html = await res.text();
   if (!/itemprop=["'](?:genre|author|datePublished)["']/i.test(html)) {
-    throw new Error('没找到书籍信息，确认是相册页，或稍后再试');
+    throw new Error(t('album.noInfo'));
   }
   return parseAlbumHTML(html, url);
 }
@@ -117,13 +122,13 @@ function normalize(data, info) {
 
 export async function fetchAlbumMeta(raw) {
   const info = parseAlbumUrl(raw);
-  if (!info) throw new Error('请填写 18comic 的相册链接，例如 https://18comic.vip/album/394020');
+  if (!info) throw new Error(t('album.needUrl'));
 
   let data = null;
   try {
     if (window.manbox && typeof window.manbox.albumMeta === 'function') {
       const res = await window.manbox.albumMeta(info.url);
-      if (!res || !res.ok) throw new Error((res && res.error) || '抓取失败');
+      if (!res || !res.ok) throw new Error((res && res.error) || t('album.fetchFail'));
       data = res.data;
     } else if (!isNative() && /^https?:$/.test(location.protocol)) {
       data = await fromLocalServer(info.url);
@@ -138,4 +143,26 @@ export async function fetchAlbumMeta(raw) {
     else throw err;
   }
   return normalize(data || {}, info);
+}
+
+/* 网络不通时的备用路线：读浏览器另存下来的相册网页（.htm / .html） */
+export async function parseAlbumFile(file) {
+  const html = await file.text();
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const hasMeta = doc.querySelector('#book-name, h1.book-name, [itemprop="genre"], [itemprop="author"], [itemprop="datePublished"]');
+  if (!hasMeta) throw new Error(t('album.fileNoInfo'));
+
+  const canonical = doc.querySelector('link[rel="canonical"]')?.getAttribute('href')
+    || doc.querySelector('meta[property="og:url"]')?.getAttribute('content')
+    || '';
+  let info = parseAlbumUrl(canonical);
+  if (!info) {
+    const m = html.match(/https?:\/\/(?:[a-z0-9-]+\.)*18comic\.[a-z.]+\/album\/(\d+)/i);
+    info = m ? parseAlbumUrl(m[0]) : null;
+  }
+  if (!info) {
+    const idm = html.match(/favorite_album_(\d+)/i) || html.match(/album_download\/(\d+)/i);
+    info = { url: '', serial: idm ? idm[1] : '' };
+  }
+  return normalize(parseAlbumHTML(html, info.url || ''), info);
 }

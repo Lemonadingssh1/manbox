@@ -4,6 +4,7 @@ import { getComic, getPage, putComic, getTr, putTr, getTrPage } from './db.js';
 import { prefs } from './prefs.js';
 import { paintOverlay, clearOverlay, translatePage } from './translate.js';
 import { translatePageLocal, coreAvailable } from './core.js';
+import { t, tf } from './i18n.js';
 
 const S = {
   comic: null,
@@ -50,11 +51,11 @@ export function isReaderOpen() {
 /* ---------- 打开 / 关闭 ---------- */
 export async function openReader(comicId, startPage) {
   const comic = await getComic(comicId);
-  if (!comic) { toast('这本漫画不在了'); return; }
+  if (!comic) { toast(t('reader.gone')); return; }
   S.comic = comic;
   S.pages = comic.pageCount || 0;
   S.aspects = { ...(comic.aspects || {}) };
-  if (!S.pages) { toast('这本书没有可读的页面'); return; }
+  if (!S.pages) { toast(t('reader.noPages')); return; }
   S.mode = comic.mode || prefs().mode || 'ltr';
   S.fit = comic.fit || prefs().fit || 'contain';
   S.index = clamp(startPage != null ? startPage : (comic.lastPage || 0), 0, S.pages - 1);
@@ -68,13 +69,13 @@ export async function openReader(comicId, startPage) {
 
   el.reader.hidden = false;
   document.body.classList.add('is-locked', 'reader-open');
-  el.name.textContent = comic.title || '未命名';
-  el.sub.textContent = [comic.author || '佚名', comic.serial ? `第 ${comic.serial} 卷` : `${S.pages} 页`].join(' · ');
+  el.name.textContent = comic.title || t('common.untitled');
+  el.sub.textContent = [comic.author || t('common.anonymous'), comic.serial ? tf('common.volume', { n: comic.serial }) : tf('common.pages', { n: S.pages })].join(' · ');
   el.total.textContent = S.pages;
   setSelector(el.modes, S.mode);
   updateFitLabel();
   el.trans.hidden = true;
-  el.hint.textContent = S.mode === 'vertical' ? '上下滚动 · 轻点中间呼出工具栏' : (S.mode === 'rtl' ? '向右滑 · 翻到下一页' : '向左滑 · 翻到下一页');
+  el.hint.textContent = hintText();
 
   await renderMode(true);
   updateHud();
@@ -204,9 +205,9 @@ function makePage(idx, { lazy = false } = {}) {
 function renderMissing(page, idx) {
   page.classList.add('is-missing');
   page.innerHTML = `<div class="rd-missing">
-    <b>第 ${idx + 1} 页还没有到手</b>
-    <p>开启「同步漫画文件」后再同步一次，或重新导入这本书。</p>
-    <button type="button">重试</button>
+    <b>${escapeHtml(tf('reader.missingTitle', { n: idx + 1 }))}</b>
+    <p>${escapeHtml(t('reader.missingText'))}</p>
+    <button type="button">${escapeHtml(t('reader.retry'))}</button>
   </div>`;
   page.querySelector('button').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -530,13 +531,13 @@ function updateTrToggle() {
   const has = S.trPages.has(S.index);
   el.trToggle.disabled = !has;
   el.trToggle.classList.toggle('is-on', has && S.showTr);
-  el.trToggle.textContent = has && S.showTr ? '译图' : '原图';
-  el.trToggle.title = has ? '切换原图 / 本地译图' : '这一页还没有本地译图';
+  el.trToggle.textContent = has && S.showTr ? t('reader.translated') : t('reader.original');
+  el.trToggle.title = has ? t('reader.toggleTr') : t('reader.noTr');
 }
 
 function toggleShowTr() {
   if (!S.trPages.has(S.index)) {
-    toast('这一页还没有本地译图，先在「译」面板里点「本地精修」');
+    toast(t('reader.noTrToast'));
     return;
   }
   S.showTr = !S.showTr;
@@ -563,7 +564,12 @@ function updateProgressOnly() {
 }
 
 function updateFitLabel() {
-  el.fit.textContent = S.fit === 'width' ? '适宽' : '整页';
+  el.fit.textContent = S.fit === 'width' ? t('reader.fitWidth') : t('reader.fitContain');
+}
+
+function hintText() {
+  if (S.mode === 'vertical') return t('reader.hintScroll');
+  return S.mode === 'rtl' ? t('reader.hintRtl') : t('reader.hintLtr');
 }
 
 function afterIndexChange() {
@@ -605,9 +611,7 @@ function toggleChrome() {
 }
 
 function showHint() {
-  el.hint.textContent = S.mode === 'vertical'
-    ? '上下滚动'
-    : (S.mode === 'rtl' ? '向右滑 · 下一页' : '向左滑 · 下一页');
+  el.hint.textContent = hintText();
   el.hint.classList.add('is-on');
   setTimeout(() => el.hint.classList.remove('is-on'), 1400);
 }
@@ -833,8 +837,8 @@ function maybeCachedTranslation() {
       S.tr = null;
       S.trIdx = -1;
       if (S.transOpen) {
-        el.transMeta.textContent = '识别 → 翻译 → 悬浮显示';
-        el.transBody.innerHTML = '<p class="trans-empty">这一页还没有译文。点「识别并翻译本页」，结果会缓存在本机。</p>';
+        el.transMeta.textContent = t('trans.sub');
+        el.transBody.innerHTML = `<p class="trans-empty">${escapeHtml(t('trans.noTr'))}</p>`;
       }
       return;
     }
@@ -853,17 +857,22 @@ function setTransStatus(html) {
 function renderTransBody(tr, cached = false) {
   const body = el.transBody;
   if (!tr || !tr.lines || !tr.lines.length) {
-    body.innerHTML = '<p class="trans-empty">这一页没有识别到文字。换个语言设置，或换一页试试。</p>';
+    body.innerHTML = `<p class="trans-empty">${escapeHtml(t('trans.noLines'))}</p>`;
     return;
   }
-  const engineName = { online: '在线引擎', ai: 'AI 接口', offline: '离线词表', none: '未翻译' }[tr.engine] || '自动';
-  el.transMeta.textContent = `${tr.lines.length} 句 · ${engineName}${cached ? ' · 来自缓存' : ''}`;
+  const engineName = {
+    online: t('trans.engineOnline'),
+    ai: t('trans.engineAi'),
+    offline: t('trans.engineOffline'),
+    none: t('trans.engineNone'),
+  }[tr.engine] || t('trans.engineAuto');
+  el.transMeta.textContent = `${tf('trans.sentences', { n: tr.lines.length })} · ${engineName}${cached ? t('trans.cached') : ''}`;
   const rows = tr.lines.map((l, i) => `
     <div class="trans-item">
       <span class="ti-index">${String(i + 1).padStart(2, '0')}</span>
       <div class="ti-txt">
         <div class="ti-src">${escapeHtml(l.src)}</div>
-        <div class="ti-dst" style="${l.dst ? '' : 'opacity:.5'}">${escapeHtml(l.dst || '（未译）')}</div>
+        <div class="ti-dst" style="${l.dst ? '' : 'opacity:.5'}">${escapeHtml(l.dst || t('trans.untranslated'))}</div>
       </div>
     </div>`).join('');
   body.innerHTML = rows;
@@ -882,16 +891,16 @@ async function runTranslate() {
   if (!S.comic) return;
   S.translating = true;
   el.transRun.disabled = true;
-  el.transRun.textContent = '译制中…';
-  setTransStatus('<span class="spinner"></span> 正在准备……');
+  el.transRun.textContent = t('trans.working');
+  setTransStatus(`<span class="spinner"></span> ${escapeHtml(t('trans.preparing'))}`);
 
   const idx = S.index;
   try {
     const blob = await getPage(S.comic.id, idx);
-    if (!blob) throw new Error('这一页的图片还没有同步到本机');
+    if (!blob) throw new Error(t('core.noPage'));
     const tr = await translatePage(S.comic.id, idx, blob, {
       onStatus: (s) => {
-        if (s.msg) setTransStatus(`<span class="spinner"></span> ${s.msg}`);
+        if (s.msg) setTransStatus(`<span class="spinner"></span> ${escapeHtml(s.msg)}`);
       },
     });
     await putTr(S.comic.id, idx, tr);
@@ -899,7 +908,7 @@ async function runTranslate() {
     S.trIdx = idx;
     if (S.index !== idx) return;
     renderTransBody(tr);
-    toast(tr.lines.length ? `译制完成 · ${tr.lines.length} 句` : '这一页没有识别到文字');
+    toast(tr.lines.length ? tf('trans.doneToast', { n: tr.lines.length }) : t('trans.noTextToast'));
   } catch (err) {
     if (err.partial) {
       await putTr(S.comic.id, idx, err.partial);
@@ -912,7 +921,7 @@ async function runTranslate() {
   } finally {
     S.translating = false;
     el.transRun.disabled = false;
-    el.transRun.textContent = '识别并翻译本页';
+    el.transRun.textContent = t('trans.run');
   }
 }
 
@@ -921,8 +930,8 @@ async function runLocal() {
   if (S.localRunning || !S.comic) return;
   S.localRunning = true;
   el.localRun.disabled = true;
-  el.localRun.textContent = '本地译制中…';
-  setTransStatus('<span class="spinner"></span> 正在唤醒本地核心（首次会加载模型）……');
+  el.localRun.textContent = t('trans.localWorking');
+  setTransStatus(`<span class="spinner"></span> ${escapeHtml(t('trans.waking'))}`);
 
   const idx = S.index;
   try {
@@ -949,16 +958,16 @@ async function runLocal() {
       updateHud();
     }
     setTransStatus(result.translated
-      ? `成品图已缓存 · ${result.translated} 句嵌字完成。底部工具栏可切换原图 / 译图。`
-      : '本地核心完成：这一页没有识别到文字。');
-    toast(result.translated ? `本地译制完成 · ${result.translated} 句` : '本地核心完成，这一页没有文字');
+      ? escapeHtml(tf('trans.localDone', { n: result.translated }))
+      : escapeHtml(t('trans.localNoText')));
+    toast(result.translated ? tf('trans.localDoneToast', { n: result.translated }) : t('trans.localNoTextToast'));
   } catch (err) {
     setTransStatus(`<span style="color:#ff8f7a">⚠</span> ${escapeHtml(err.message)}`);
     toast(err.message, 4600);
   } finally {
     S.localRunning = false;
     el.localRun.disabled = false;
-    el.localRun.textContent = '本地精修（核心）';
+    el.localRun.textContent = t('trans.local');
   }
 }
 
@@ -975,8 +984,8 @@ function openTrans(open) {
         const page = currentPageEl();
         if (page) paintOverlay(page, tr);
       } else if (S.transOpen) {
-        el.transMeta.textContent = '识别 → 翻译 → 悬浮显示';
-        el.transBody.innerHTML = '<p class="trans-empty">点「识别并翻译本页」，漫匣会识别这一页的外语原文，再把中文气泡浮在原图上。结果缓存在本机，再翻回来就不必重算。</p>';
+        el.transMeta.textContent = t('trans.sub');
+        el.transBody.innerHTML = `<p class="trans-empty">${escapeHtml(t('trans.openEmpty'))}</p>`;
       }
     });
   } else {
@@ -994,7 +1003,7 @@ async function changeMode(mode) {
   anchor = null;
   S.index = keep;
   setSelector(el.modes, mode);
-  el.hint.textContent = mode === 'vertical' ? '上下滚动' : (mode === 'rtl' ? '向右滑 · 下一页' : '向左滑 · 下一页');
+  el.hint.textContent = hintText();
   showHint();
   await renderMode(true);
   showChrome();
@@ -1109,6 +1118,21 @@ function bind() {
 
   window.addEventListener('manbox:comic-deleted', (e) => {
     if (S.active && S.comic && e.detail.id === S.comic.id) closeReader();
+  });
+
+  // 切换语言时更新阅读器里的动态文案
+  window.addEventListener('manbox:lang', () => {
+    if (!S.active || !S.comic) return;
+    el.name.textContent = S.comic.title || t('common.untitled');
+    el.sub.textContent = [S.comic.author || t('common.anonymous'), S.comic.serial ? tf('common.volume', { n: S.comic.serial }) : tf('common.pages', { n: S.pages })].join(' · ');
+    updateHud();
+    if (S.transOpen) {
+      if (S.tr && S.trIdx === S.index) renderTransBody(S.tr, true);
+      else {
+        el.transMeta.textContent = t('trans.sub');
+        el.transBody.innerHTML = `<p class="trans-empty">${escapeHtml(t('trans.noTr'))}</p>`;
+      }
+    }
   });
 }
 
