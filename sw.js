@@ -1,5 +1,5 @@
-/* 漫匣 Service Worker —— 应用外壳缓存，离线可用 */
-const VERSION = 'manbox-v1.1.0';
+/* 漫匣 Service Worker —— 外壳缓存，离线可用；优先取新版本，避免升级后还跑旧界面 */
+const VERSION = 'manbox-v2.0.0';
 const SHELL = [
   './',
   './index.html',
@@ -16,7 +16,6 @@ const SHELL = [
   './assets/js/reader.js',
   './assets/js/translate.js',
   './assets/js/core.js',
-  './assets/js/air.js',
   './assets/js/sync.js',
   './icons/icon.svg',
   './icons/icon-192.png',
@@ -37,30 +36,29 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+/* 先走网络，拿到新文件就顺手更新缓存；断网时退回缓存 */
+async function freshThenCache(req) {
+  const cache = await caches.open(VERSION);
+  try {
+    const res = await fetch(req, { cache: 'no-store' });
+    if (res && res.ok && res.type === 'basic') cache.put(req, res.clone());
+    return res;
+  } catch (e) {
+    const hit = await cache.match(req, { ignoreSearch: true });
+    if (hit) return hit;
+    if (req.mode === 'navigate') {
+      const shell = await cache.match('./index.html');
+      if (shell) return shell;
+    }
+    throw e;
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
-
-  if (req.mode === 'navigate') {
-    event.respondWith(
-      fetch(req).catch(() => caches.match('./index.html'))
-    );
-    return;
-  }
-
-  event.respondWith(
-    caches.match(req).then((hit) => {
-      if (hit) return hit;
-      return fetch(req).then((res) => {
-        if (res.ok && res.type === 'basic') {
-          const copy = res.clone();
-          caches.open(VERSION).then((cache) => cache.put(req, copy));
-        }
-        return res;
-      }).catch(() => hit);
-    })
-  );
+  event.respondWith(freshThenCache(req));
 });

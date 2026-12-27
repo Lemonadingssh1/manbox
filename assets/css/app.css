@@ -886,41 +886,19 @@ textarea:focus { padding-bottom: 7px; }
 .about b { flex: 0 0 40px; font-size: 11.5px; color: var(--accent); font-weight: 600; }
 .about span { color: var(--text-2); }
 
-/* 同步状态 */
-.sync-meter { display: flex; align-items: center; gap: 16px; margin: 2px 0 16px; }
-.sync-ring { position: relative; width: 66px; height: 66px; flex: 0 0 auto; display: grid; place-items: center; }
-.sync-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
-.sync-ring circle { fill: none; stroke-width: 2.5; }
-.sync-ring .track { stroke: rgba(255, 255, 255, .14); }
-.sync-ring .fill {
-  stroke: #60cdff;
-  stroke-linecap: round;
-  stroke-dasharray: 113;
-  stroke-dashoffset: 113;
-  transition: stroke-dashoffset .6s var(--ease);
-}
-.sync-ring span {
-  position: relative;
-  font-size: 14px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, .9);
-  font-variant-numeric: tabular-nums;
-}
-.sync-ring.is-live span { color: #60cdff; }
-.sync-meter-txt b { display: block; font-size: 15px; font-weight: 600; }
-.sync-meter-txt i { display: block; font-style: normal; font-size: 11.5px; color: rgba(255, 255, 255, .55); margin-top: 3px; }
+/* 同步日志 */
 .sync-log {
-  margin: 0;
-  padding: 12px 14px;
-  max-height: 186px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  max-height: 150px;
   overflow: auto;
   border-radius: 6px;
-  background: rgba(0, 0, 0, .32);
-  border: 1px solid rgba(255, 255, 255, .07);
+  background: var(--surface-sunken);
+  border: 1px solid var(--stroke);
   font-family: var(--mono);
   font-size: 10.5px;
-  line-height: 1.9;
-  color: rgba(255, 255, 255, .66);
+  line-height: 1.85;
+  color: var(--text-3);
   white-space: pre-wrap;
 }
 
@@ -1431,34 +1409,394 @@ body[data-motion="off"] *, body[data-motion="off"] *::before, body[data-motion="
   scroll-behavior: auto !important;
 }
 
-/* ---------- 设备互传 ---------- */
-.air-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.air-empty { margin: 4px 0; font-size: 11.5px; line-height: 1.7; color: var(--text-3); }
-.air-device {
+/* ---------- 局域网同步 ---------- */
+.lan-hub {
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 28px; padding: 0 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  white-space: nowrap;
+}
+.lan-hub::before {
+  content: "";
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+  transition: background-color .2s, box-shadow .2s;
+}
+.lan-hub[data-on="1"] { color: var(--text-2); }
+.lan-hub[data-on="1"]::before {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* 三种方式 */
+.lan-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.lan-mode {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 15px;
+  border-radius: var(--r);
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--shadow-1);
+  text-align: left;
+  transition: border-color .16s var(--ease), background-color .16s var(--ease), transform .12s var(--ease), box-shadow .16s var(--ease);
+}
+.lan-mode:hover { background: var(--surface-hover); border-color: var(--stroke-strong); }
+.lan-mode:active { transform: scale(.994); }
+.lan-mode.is-on {
+  border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-solid));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent), var(--shadow-2);
+}
+.lan-mode-ic {
+  width: 36px; height: 36px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  transition: background-color .16s, color .16s;
+}
+.lan-mode-ic svg { width: 19px; height: 19px; }
+.lan-mode.is-on .lan-mode-ic { background: var(--accent); color: var(--accent-text); }
+.lan-mode-txt { min-width: 0; display: flex; flex-direction: column; }
+.lan-mode-txt b { font-size: 13.5px; font-weight: 600; }
+.lan-mode-txt i { margin-top: 1px; font-style: normal; font-size: 11px; line-height: 1.45; color: var(--text-3); }
+.lan-mode-check {
+  position: absolute; top: 10px; right: 10px;
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  border: 1.4px solid var(--stroke-strong);
+  transition: border-color .16s, background-color .16s;
+}
+.lan-mode.is-on .lan-mode-check { border-color: var(--accent); background: var(--accent); }
+.lan-mode.is-on .lan-mode-check::after {
+  content: "";
+  position: absolute; left: 3.6px; top: 1.2px;
+  width: 4px; height: 7px;
+  border: solid var(--accent-text);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(42deg);
+}
+
+/* 本机 */
+.lan-me {
+  display: flex; align-items: center; gap: 11px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--stroke);
+}
+.lan-me-ic {
+  width: 32px; height: 32px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.lan-me-ic svg { width: 17px; height: 17px; }
+.lan-me-txt { flex: 1; min-width: 0; }
+.lan-me-txt i { display: block; margin-top: 1px; font-style: normal; font-size: 10.5px; color: var(--text-3); }
+input.lan-name {
+  width: calc(100% + 12px);
+  height: 22px;
+  margin: 0 0 0 -6px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background-color .14s, border-color .14s;
+}
+input.lan-name:hover { background: var(--surface-hover); }
+input.lan-name:focus {
+  background: var(--surface-solid);
+  border-color: var(--stroke-strong);
+  border-bottom: 2px solid var(--accent);
+  padding-bottom: 0;
+}
+.lan-me-tag {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-sunken);
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+/* 网段 */
+.lan-scanbar { display: flex; align-items: flex-end; gap: 8px; margin-top: 12px; }
+.lan-subnet { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: var(--text-3); }
+.lan-subnet input { height: 32px; font-variant-numeric: tabular-nums; letter-spacing: .03em; }
+
+/* 雷达 */
+.lan-radar-wrap { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 0 4px; }
+.lan-radar {
+  position: relative;
+  width: 168px; height: 168px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%);
+}
+.lan-radar-rings i { position: absolute; inset: 0; border-radius: 50%; border: 1px solid var(--stroke); }
+.lan-radar-rings i:nth-child(2) { inset: 21%; }
+.lan-radar-rings i:nth-child(3) { inset: 42%; }
+.lan-radar-rings i:nth-child(4) { inset: 63%; }
+.lan-radar-sweep {
+  position: absolute; inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg,
+    color-mix(in srgb, var(--accent) 34%, transparent),
+    color-mix(in srgb, var(--accent) 7%, transparent) 44deg,
+    transparent 80deg);
+  opacity: 0;
+  transition: opacity .35s var(--ease);
+  pointer-events: none;
+}
+.lan-radar[data-state="scanning"] .lan-radar-sweep { opacity: 1; animation: lanSpin 2.1s linear infinite; }
+.lan-radar[data-state="waiting"] .lan-radar-sweep { opacity: .55; animation: lanSpin 3.6s linear infinite; }
+.lan-radar[data-state="scanning"] .lan-radar-rings i { animation: lanPing 2.1s var(--ease-out) infinite; }
+.lan-radar[data-state="scanning"] .lan-radar-rings i:nth-child(2) { animation-delay: .35s; }
+.lan-radar[data-state="scanning"] .lan-radar-rings i:nth-child(3) { animation-delay: .7s; }
+.lan-radar[data-state="scanning"] .lan-radar-rings i:nth-child(4) { animation-delay: 1.05s; }
+.lan-radar-core {
+  position: absolute; left: 50%; top: 50%;
+  width: 9px; height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 6px var(--accent-soft);
+}
+.lan-radar[data-state="scanning"] .lan-radar-core { animation: lanBreath 1.5s ease-in-out infinite; }
+.lan-radar-blips i {
+  position: absolute;
+  width: 8px; height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+  animation: lanBlip .44s var(--ease-out) backwards;
+}
+.lan-radar-label { margin: 0; font-size: 11.5px; color: var(--text-3); text-align: center; }
+.lan-radar[data-state="done"] + .lan-radar-label { color: var(--text-2); }
+@keyframes lanSpin { to { transform: rotate(360deg); } }
+@keyframes lanPing {
+  0% { transform: scale(.55); opacity: 0; }
+  35% { opacity: .8; }
+  100% { transform: scale(1); opacity: 0; }
+}
+@keyframes lanBreath {
+  50% { box-shadow: 0 0 0 11px color-mix(in srgb, var(--accent) 7%, transparent); }
+}
+@keyframes lanBlip {
+  from { opacity: 0; transform: scale(.2); }
+  to { opacity: 1; transform: none; }
+}
+
+/* 设备 */
+.lan-devices { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.lan-empty { margin: 2px 0; font-size: 11.5px; line-height: 1.7; color: var(--text-3); }
+.lan-device {
   display: flex; align-items: center; gap: 10px;
-  width: 100%; padding: 10px 12px;
+  padding: 10px 12px;
   border-radius: var(--r-sm);
   border: 1px solid var(--stroke);
   background: var(--surface-2);
-  text-align: left;
-  transition: border-color .12s, background-color .12s;
+  cursor: pointer;
+  transition: border-color .14s, background-color .14s;
 }
-.air-device:hover { border-color: var(--stroke-strong); }
-.air-device.is-on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.air-device-ic { color: var(--accent); font-size: 15px; }
-.air-device-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.air-device-txt b { font-size: 13px; font-weight: 600; }
-.air-device-txt i { font-size: 10.5px; font-style: normal; color: var(--text-3); }
-.air-device-go { font-size: 10.5px; color: var(--accent); }
-.air-books { margin-top: 14px; }
-.air-books-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--text-3); margin-bottom: 8px; }
-.air-check { display: inline-flex; align-items: center; gap: 6px; }
-.air-books-list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
-.air-book { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r-sm); border: 1px solid var(--stroke); }
-.air-book-txt { display: flex; flex-direction: column; min-width: 0; }
-.air-book-txt b { font-size: 12.5px; font-weight: 600; }
-.air-book-txt i { font-size: 10.5px; font-style: normal; color: var(--text-3); }
-.air-packet { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-sm); border: 1px solid var(--stroke); background: var(--surface-2); }
-.air-packet-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.air-packet-txt b { font-size: 12.5px; font-weight: 600; }
-.air-packet-txt i { font-size: 10.5px; font-style: normal; color: var(--text-3); }
+.lan-device:hover { border-color: var(--stroke-strong); background: var(--surface-hover); }
+.lan-device.is-on {
+  border-color: color-mix(in srgb, var(--accent) 58%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.lan-device input { width: 15px; height: 15px; flex: 0 0 auto; accent-color: var(--accent); }
+.lan-device-ic { display: grid; place-items: center; color: var(--accent); }
+.lan-device-ic svg { width: 18px; height: 18px; }
+.lan-device-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lan-device-txt b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lan-device-txt i { font-style: normal; font-size: 10.5px; color: var(--text-3); }
+.lan-device-tag {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+}
+.lan-device-tag.is-off { background: var(--surface-sunken); color: var(--text-3); }
+
+/* 书 */
+.lan-books-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--text-3); margin-bottom: 8px; }
+.lan-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.lan-check input { width: 14px; height: 14px; accent-color: var(--accent); }
+.lan-books { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; padding-right: 4px; }
+.lan-book {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 11px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--stroke);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: border-color .14s, background-color .14s;
+}
+.lan-book:hover { border-color: var(--stroke-strong); }
+.lan-book.is-on {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--stroke));
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+.lan-book input { width: 14px; height: 14px; flex: 0 0 auto; accent-color: var(--accent); }
+.lan-book-txt { display: flex; flex-direction: column; min-width: 0; }
+.lan-book-txt b { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lan-book-txt i { font-style: normal; font-size: 10.5px; color: var(--text-3); }
+
+/* 完全同步 / 接收说明 */
+.lan-both-card {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 14px 16px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--stroke);
+}
+.lan-both-card b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lan-both-card i { font-style: normal; font-size: 11px; line-height: 1.7; color: var(--text-3); }
+.lan-recv-tip {
+  display: flex; align-items: center; gap: 11px;
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--stroke);
+}
+.lan-recv-ic {
+  width: 30px; height: 30px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.lan-recv-ic svg { width: 17px; height: 17px; }
+.lan-recv-tip b { display: block; font-size: 12.5px; font-weight: 600; }
+.lan-recv-tip i { display: block; margin-top: 2px; font-style: normal; font-size: 10.5px; color: var(--text-3); }
+
+/* 同步请求横幅 */
+.lan-requests { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.lan-request {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-solid));
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  box-shadow: var(--shadow-2);
+  animation: viewIn .24s var(--ease);
+}
+.lan-request-ic {
+  width: 32px; height: 32px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.lan-request-ic svg { width: 17px; height: 17px; }
+.lan-request-txt { flex: 1; min-width: 0; }
+.lan-request-txt b { display: block; font-size: 13px; font-weight: 600; }
+.lan-request-txt i { display: block; margin-top: 2px; font-style: normal; font-size: 10.5px; color: var(--text-3); }
+.lan-request-act { display: flex; gap: 6px; flex: 0 0 auto; }
+
+/* 待收 */
+.lan-inbox-card { margin-bottom: 16px; }
+.lan-badge {
+  display: inline-block;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  vertical-align: 2px;
+}
+.lan-badge:empty { display: none; }
+.lan-inbox { display: flex; flex-direction: column; gap: 8px; }
+.lan-packet {
+  display: flex; align-items: center; gap: 11px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--stroke);
+  background: var(--surface-2);
+}
+.lan-packet-ic {
+  width: 30px; height: 30px; flex: 0 0 auto;
+  display: grid; place-items: center;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.lan-packet-ic svg { width: 17px; height: 17px; }
+.lan-packet-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lan-packet-txt b { font-size: 12.5px; font-weight: 600; }
+.lan-packet-txt i { font-style: normal; font-size: 10.5px; color: var(--text-3); }
+.lan-packet-act { display: flex; gap: 6px; flex: 0 0 auto; }
+
+/* 进度 */
+.lan-live { margin-top: 16px; }
+.lan-tasks { display: flex; flex-direction: column; gap: 10px; }
+.lan-task {
+  padding: 11px 13px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--stroke);
+  background: var(--surface-2);
+}
+.lan-task-top { display: flex; align-items: center; gap: 8px; }
+.lan-task-top b { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lan-task-top em { font-style: normal; font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.lan-bar {
+  position: relative;
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 999px;
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+.lan-bar span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width .3s var(--ease);
+}
+.lan-task[data-state="done"] .lan-bar span { background: #107c10; }
+.lan-task[data-state="fail"] .lan-bar span { background: var(--danger); }
+.lan-task[data-state="wait"] .lan-bar span { animation: lanWait 1.5s var(--ease) infinite; }
+.lan-task-note { margin: 6px 0 0; font-size: 10.5px; line-height: 1.6; color: var(--text-3); }
+@keyframes lanWait {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(560%); }
+}
+
+@media (max-width: 760px) {
+  .lan-mode { flex-direction: column; align-items: flex-start; gap: 8px; padding: 11px 12px; }
+  .lan-mode-txt i { display: none; }
+  .lan-mode-check { top: 8px; right: 8px; width: 12px; height: 12px; }
+  .lan-mode.is-on .lan-mode-check::after { left: 2.8px; top: .8px; }
+  .lan-mode-ic { width: 32px; height: 32px; border-radius: 9px; }
+}
+@media (max-width: 620px) {
+  .lan-scanbar { flex-direction: column; align-items: stretch; }
+  .lan-me-tag { display: none; }
+  .lan-radar { width: 148px; height: 148px; }
+  .lan-request { flex-wrap: wrap; }
+  .lan-request-act { width: 100%; justify-content: flex-end; }
+}

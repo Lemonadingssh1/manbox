@@ -4,7 +4,6 @@ import { loadPrefs, prefs, savePrefs } from './prefs.js';
 import { initLibrary, refresh } from './library.js';
 import { initReader, isReaderOpen } from './reader.js';
 import { initSync } from './sync.js';
-import { initAir } from './air.js';
 import { listComics, clearAll } from './db.js';
 import { detectCore } from './core.js';
 import { setLang, t } from './i18n.js';
@@ -276,7 +275,6 @@ async function boot() {
   initReader();
   await initLibrary();
   initSync();
-  initAir();
   bindNav();
   bindTheme();
   bindSettings();

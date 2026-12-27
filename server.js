@@ -2,9 +2,13 @@
 /**
  * 漫匣同步服务 —— 零依赖 Node 服务
  *   启动：node server.js
- *   数据：./data/spaces/<同步码>/index.json + pages/*.bin
- *   接口：GET/PUT /api/space/:code、GET/PUT /api/space/:code/page/:comicId/:idx
- *         GET/PUT /api/space/:code/tr/:comicId/:idx、GET /api/space/:code/tr
+ *   作用：把本机变成局域网里的同步中枢
+ *   接口：/api/air/hello      我是谁（扫描用）
+ *         /api/air/beacon     手机定时报到，顺带取收件箱与同步请求
+ *         /api/air/peers      电脑取在线设备、收件箱、同步请求
+ *         /api/air/packet     建包 / 传页 / 收尾
+ *         /api/air/inbox      收件箱
+ *         /api/air/request    发送 / 接收 / 完全同步的握手
  */
 const http = require('http');
 const fs = require('fs');
@@ -15,10 +19,10 @@ const crypto = require('crypto');
 const ROOT = __dirname;
 const DEFAULT_PORT = Number(process.env.PORT || 8123);
 // 数据目录：桌面版内置服务指向 userData；独立运行则落在项目 data/
-const DEFAULT_DATA = path.join(process.env.MANBOX_DATA_DIR || path.join(ROOT, 'data'), 'spaces');
+const DEFAULT_DATA = process.env.MANBOX_DATA_DIR || path.join(ROOT, 'data');
 let DATA = DEFAULT_DATA;
 const MAX_PAGE = 60 * 1024 * 1024;
-const MAX_DOC = 24 * 1024 * 1024;
+const MAX_JSON = 8 * 1024 * 1024;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -37,47 +41,7 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-const codeOk = (c) => /^[A-Za-z0-9_-]{3,48}$/.test(c || '');const idOk = (c) => /^[A-Za-z0-9_-]{1,96}$/.test(c || '');
-
-function spaceDir(code) {
-  return path.join(DATA, code);
-}
-function docPath(code) {
-  return path.join(spaceDir(code), 'index.json');
-}
-function pageDir(code) {
-  return path.join(spaceDir(code), 'pages');
-}
-function pagePath(code, comicId, idx) {
-  return path.join(pageDir(code), `${comicId}-${idx}.bin`);
-}
-
-/* 本地核心出的成品图，与原始页分开存 */
-function trPath(code, comicId, idx) {
-  return path.join(pageDir(code), `tr-${comicId}-${idx}.bin`);
-}
-
-/* 哪些书的哪些页已经有译图 */
-function listTr(code) {
-  const map = new Map();
-  let names = [];
-  try {
-    names = fs.readdirSync(pageDir(code));
-  } catch (e) {
-    return { version: 1, comics: [] };
-  }
-  for (const name of names) {
-    const m = name.match(/^tr-(.+)-(\d+)\.bin$/);
-    if (!m) continue;
-    const [, id, idx] = m;
-    if (!map.has(id)) map.set(id, []);
-    map.get(id).push(Number(idx));
-  }
-  return {
-    version: 1,
-    comics: [...map].map(([id, pages]) => ({ id, pages: pages.sort((a, b) => a - b) })),
-  };
-}
+const idOk = (c) => /^[A-Za-z0-9_-]{1,96}$/.test(c || '');
 
 function readJSON(file, fallback) {
   try {
@@ -116,32 +80,6 @@ function sniff(buf) {
   return 'application/octet-stream';
 }
 
-function mergeDoc(existing, incoming) {
-  const map = new Map();
-  for (const c of (existing && existing.comics) || []) {
-    if (c && c.id) map.set(c.id, c);
-  }
-  for (const c of (incoming && incoming.comics) || []) {
-    if (!c || !c.id) continue;
-    const old = map.get(c.id);
-    if (!old) {
-      map.set(c.id, c);
-      continue;
-    }
-    if ((c.updatedAt || 0) > (old.updatedAt || 0)) {
-      map.set(c.id, { ...old, ...c });
-      continue;
-    }
-    if ((c.readAt || 0) > (old.readAt || 0)) {
-      map.set(c.id, { ...old, lastPage: c.lastPage, progress: c.progress, readAt: c.readAt });
-    }
-    if (c.deleted && (c.updatedAt || 0) >= (old.updatedAt || 0)) {
-      map.set(c.id, { ...old, ...c, deleted: true });
-    }
-  }
-  return { version: 1, updatedAt: Date.now(), comics: [...map.values()] };
-}
-
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -158,6 +96,15 @@ function readBody(req, limit) {
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
+}
+
+async function readJSONBody(req, limit) {
+  try {
+    const raw = await readBody(req, limit);
+    return JSON.parse(raw.toString('utf8') || '{}');
+  } catch (e) {
+    return {};
+  }
 }
 
 /* 原图与译图共用同一套读写 */
@@ -199,7 +146,7 @@ function serveStatic(req, res, pathname) {
   const file = path.normalize(path.join(ROOT, rel));
   if (!file.startsWith(ROOT)) { res.writeHead(403); res.end('forbidden'); return; }
   const sub = path.relative(ROOT, file).split(path.sep)[0];
-  if (['data', 'node_modules', 'dist', '.git'].includes(sub) || path.basename(file).startsWith('.')) {
+  if (['data', 'node_modules', 'dist', '.git', 'www', 'android', 'ios'].includes(sub) || path.basename(file).startsWith('.')) {
     res.writeHead(403);
     res.end('forbidden');
     return;
@@ -229,16 +176,20 @@ function serveStatic(req, res, pathname) {
   });
 }
 
-/* ---------- 隔空投送：同一局域网内设备互传 ---------- */
+/* ---------- 局域网同步：设备发现、收发、完全同步 ---------- */
+const PRESENCE_TTL = 25000;          // 手机 5 秒报到一次，25 秒没动静算离线
+const REQUEST_TTL = 10 * 60 * 1000;  // 同步请求十分钟内有效
+
 function airRoot() {
   return path.join(DATA, '.air');
 }
 
+/* 本机（电脑）的身份：这个名字会显示在手机的设备列表里 */
 function airDevice() {
   const file = path.join(airRoot(), 'device.json');
   let device = readJSON(file, null);
   if (!device || !device.id) {
-    device = { id: crypto.randomUUID().replace(/-/g, ''), name: os.hostname() };
+    device = { id: crypto.randomUUID().replace(/-/g, ''), name: os.hostname() || '电脑' };
     writeJSONAtomic(file, device);
   }
   return device;
@@ -248,8 +199,9 @@ function airPacketDir(id) {
   return path.join(airRoot(), 'packets', id);
 }
 
-/* 列出已完成的包：to=null 是本机要收的，to=<设备> 是指派给某台手机拉取的 */
-function airPackets(to = null) {
+/* 收件箱：to 为空表示发给这台电脑，否则只给对应设备看 */
+function airPacketsFor(deviceId) {
+  const host = airDevice().id;
   const dir = path.join(airRoot(), 'packets');
   let names = [];
   try {
@@ -261,10 +213,94 @@ function airPackets(to = null) {
   for (const name of names) {
     const manifest = readJSON(path.join(dir, name, 'manifest.json'), null);
     if (!manifest || !manifest.finished) continue;
-    if ((manifest.to || null) !== to) continue;
+    if ((manifest.to || host) !== deviceId) continue;
     out.push(manifest);
   }
   return out.sort((a, b) => (b.at || 0) - (a.at || 0));
+}
+
+function airPresence() {
+  return readJSON(path.join(airRoot(), 'devices.json'), {});
+}
+
+/* 手机报到：记下它在线，顺便把十分钟没动静的清掉 */
+function touchPresence(id, name, kind) {
+  const file = path.join(airRoot(), 'devices.json');
+  const map = readJSON(file, {});
+  map[id] = {
+    id,
+    name: String(name || '设备').slice(0, 64),
+    kind: kind === 'desktop' ? 'desktop' : 'phone',
+    at: Date.now(),
+  };
+  const now = Date.now();
+  for (const [key, item] of Object.entries(map)) {
+    if (now - (item.at || 0) > 10 * 60 * 1000) delete map[key];
+  }
+  writeJSONAtomic(file, map);
+}
+
+function airPeers(hostId) {
+  const now = Date.now();
+  return Object.values(airPresence())
+    .filter((item) => item.id !== hostId && now - (item.at || 0) < PRESENCE_TTL)
+    .sort((a, b) => (b.at || 0) - (a.at || 0))
+    .map(({ id, name, kind, at }) => ({ id, name, kind, at }));
+}
+
+function airRequests() {
+  return readJSON(path.join(airRoot(), 'requests.json'), {});
+}
+
+function saveAirRequests(map) {
+  writeJSONAtomic(path.join(airRoot(), 'requests.json'), map);
+}
+
+function airRequestsFor(deviceId, hostId) {
+  const map = airRequests();
+  const now = Date.now();
+  const incoming = [];
+  const outgoing = [];
+  let pruned = false;
+  for (const [id, req] of Object.entries(map)) {
+    if (!req || !req.from || now - (req.at || 0) > REQUEST_TTL) {
+      delete map[id];
+      pruned = true;
+      continue;
+    }
+    const target = req.to || hostId;
+    if (target === deviceId) incoming.push({ ...req, id, to: target });
+    else if (req.from.id === deviceId) outgoing.push({ ...req, id, to: target });
+  }
+  if (pruned) saveAirRequests(map);
+  return { incoming, outgoing };
+}
+
+function airSnapshot(deviceId, hostId) {
+  const device = airDevice();
+  const { incoming, outgoing } = airRequestsFor(deviceId, hostId);
+  return {
+    app: 'manbox',
+    air: 2,
+    host: { id: device.id, name: device.name },
+    peers: airPeers(hostId),
+    inbox: airPacketsFor(deviceId),
+    incoming,
+    outgoing,
+    time: Date.now(),
+  };
+}
+
+function lanAddresses() {
+  const out = [];
+  Object.values(os.networkInterfaces()).forEach((list) => {
+    (list || []).forEach((net) => {
+      if (net.family !== 'IPv4' || net.internal) return;
+      if (net.address.startsWith('169.254.')) return;
+      out.push(net.address);
+    });
+  });
+  return out;
 }
 
 async function handleAir(req, res, pathname, url) {
@@ -273,55 +309,43 @@ async function handleAir(req, res, pathname, url) {
   if (pathname === '/api/air/hello') {
     sendJSON(res, 200, {
       app: 'manbox',
-      air: 1,
+      air: 2,
       deviceId: device.id,
       deviceName: device.name,
-      inbox: airPackets(null).length,
+      kind: 'desktop',
+      lan: lanAddresses(),
+      time: Date.now(),
     });
     return;
   }
 
-  if (pathname === '/api/air/join' && req.method === 'POST') {
-    let body = {};
-    try {
-      body = JSON.parse((await readBody(req, 32 * 1024)).toString('utf8') || '{}');
-    } catch (e) {
-      body = {};
-    }
-    if (!/^[A-Za-z0-9_-]{4,64}$/.test(body.deviceId || '')) {
-      sendJSON(res, 400, { error: 'bad device' });
-      return;
-    }
-    const file = path.join(airRoot(), 'devices.json');
-    const devices = readJSON(file, {});
-    devices[body.deviceId] = { name: String(body.name || '设备').slice(0, 64), at: Date.now() };
-    writeJSONAtomic(file, devices);
-    sendJSON(res, 200, { ok: true, hostId: device.id, hostName: device.name });
+  if (pathname === '/api/air/name' && req.method === 'POST') {
+    const body = await readJSONBody(req, 8 * 1024);
+    const name = String(body.name || '').trim().slice(0, 32);
+    if (!name) { sendJSON(res, 400, { error: 'bad name' }); return; }
+    device.name = name;
+    writeJSONAtomic(path.join(airRoot(), 'device.json'), device);
+    sendJSON(res, 200, { ok: true, deviceId: device.id, deviceName: name });
+    return;
+  }
+
+  if (pathname === '/api/air/beacon' && req.method === 'POST') {
+    const body = await readJSONBody(req, 8 * 1024);
+    const id = String(body.deviceId || '');
+    if (!idOk(id)) { sendJSON(res, 400, { error: 'bad device' }); return; }
+    touchPresence(id, body.name, body.kind);
+    sendJSON(res, 200, airSnapshot(id, device.id));
     return;
   }
 
   if (pathname === '/api/air/peers') {
-    const devices = readJSON(path.join(airRoot(), 'devices.json'), {});
-    const now = Date.now();
-    const waiting = Object.entries(devices)
-      .filter(([, item]) => now - (item.at || 0) < 180000)
-      .map(([id, item]) => ({ deviceId: id, name: item.name, at: item.at }));
-    sendJSON(res, 200, {
-      deviceId: device.id,
-      deviceName: device.name,
-      waiting,
-      incoming: airPackets(null),
-    });
+    const asked = String(url.searchParams.get('deviceId') || '');
+    sendJSON(res, 200, airSnapshot(idOk(asked) ? asked : device.id, device.id));
     return;
   }
 
   if (pathname === '/api/air/packet' && req.method === 'POST') {
-    let body = {};
-    try {
-      body = JSON.parse((await readBody(req, 4 * 1024 * 1024)).toString('utf8') || '{}');
-    } catch (e) {
-      body = {};
-    }
+    const body = await readJSONBody(req, MAX_JSON);
     if (!Array.isArray(body.comics) || !body.comics.length) {
       sendJSON(res, 400, { error: 'empty packet' });
       return;
@@ -332,8 +356,11 @@ async function handleAir(req, res, pathname, url) {
     fs.mkdirSync(path.join(dir, 'tr'), { recursive: true });
     writeJSONAtomic(path.join(dir, 'manifest.json'), {
       id,
-      from: { id: body.fromId || 'unknown', name: String(body.fromName || '设备').slice(0, 64) },
-      to: body.to || null,
+      from: {
+        id: idOk(body.fromId) ? body.fromId : 'unknown',
+        name: String(body.fromName || '设备').slice(0, 64),
+      },
+      to: idOk(body.toId) ? body.toId : null,
       at: Date.now(),
       finished: false,
       comics: body.comics,
@@ -357,28 +384,17 @@ async function handleAir(req, res, pathname, url) {
     const file = path.join(airPacketDir(id), 'manifest.json');
     const manifest = readJSON(file, null);
     if (!manifest) { sendJSON(res, 404, { error: 'no packet' }); return; }
-    let body = {};
-    try {
-      body = JSON.parse((await readBody(req, 32 * 1024)).toString('utf8') || '{}');
-    } catch (e) {
-      body = {};
-    }
+    const body = await readJSONBody(req, 32 * 1024);
     manifest.finished = true;
-    if (body.to !== undefined) manifest.to = body.to || null;
+    if (body.toId !== undefined) manifest.to = idOk(body.toId) ? body.toId : null;
     writeJSONAtomic(file, manifest);
     sendJSON(res, 200, { ok: true });
     return;
   }
 
-  if (pathname === '/api/air/pull') {
-    const deviceId = url.searchParams.get('deviceId') || '';
-    const file = path.join(airRoot(), 'devices.json');
-    const devices = readJSON(file, {});
-    if (devices[deviceId]) {
-      devices[deviceId].at = Date.now();
-      writeJSONAtomic(file, devices);
-    }
-    sendJSON(res, 200, { packets: airPackets(deviceId) });
+  if (pathname === '/api/air/inbox') {
+    const asked = String(url.searchParams.get('deviceId') || '');
+    sendJSON(res, 200, { packets: airPacketsFor(idOk(asked) ? asked : device.id) });
     return;
   }
 
@@ -408,8 +424,69 @@ async function handleAir(req, res, pathname, url) {
     }
   }
 
-  if (pathname === '/api/air/inbox') {
-    sendJSON(res, 200, { packets: airPackets(null), deviceId: device.id, deviceName: device.name });
+  if (pathname === '/api/air/request' && req.method === 'POST') {
+    const body = await readJSONBody(req, MAX_JSON);
+    const fromId = String(body.fromId || '');
+    const toId = String(body.toId || '');
+    const want = body.want === 'both' ? 'both' : 'pull';
+    if (!idOk(fromId) || !idOk(toId)) { sendJSON(res, 400, { error: 'bad device' }); return; }
+    const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    const map = airRequests();
+    map[id] = {
+      from: { id: fromId, name: String(body.fromName || '设备').slice(0, 64) },
+      to: toId,
+      want,
+      manifest: Array.isArray(body.manifest) ? body.manifest : [],
+      at: Date.now(),
+      reply: null,
+    };
+    saveAirRequests(map);
+    sendJSON(res, 200, { ok: true, id });
+    return;
+  }
+
+  if (pathname === '/api/air/requests') {
+    const asked = String(url.searchParams.get('deviceId') || '');
+    const { incoming, outgoing } = airRequestsFor(idOk(asked) ? asked : device.id, device.id);
+    sendJSON(res, 200, { incoming, outgoing });
+    return;
+  }
+
+  const replyMatch = pathname.match(/^\/api\/air\/request\/([A-Za-z0-9_-]{6,32})\/reply$/);
+  if (replyMatch && req.method === 'POST') {
+    const id = replyMatch[1];
+    const body = await readJSONBody(req, MAX_JSON);
+    const map = airRequests();
+    const item = map[id];
+    if (!item) { sendJSON(res, 404, { error: 'no request' }); return; }
+    const target = item.to || device.id;
+    if (target !== String(body.deviceId || '')) {
+      sendJSON(res, 403, { error: 'not yours' });
+      return;
+    }
+    item.reply = {
+      accept: !!body.accept,
+      at: Date.now(),
+      manifest: Array.isArray(body.manifest) ? body.manifest : [],
+    };
+    saveAirRequests(map);
+    sendJSON(res, 200, { ok: true, request: { ...item, id, to: target } });
+    return;
+  }
+
+  const cancelMatch = pathname.match(/^\/api\/air\/request\/([A-Za-z0-9_-]{6,32})$/);
+  if (cancelMatch && req.method === 'DELETE') {
+    const id = cancelMatch[1];
+    const map = airRequests();
+    const item = map[id];
+    if (item) {
+      const who = String(url.searchParams.get('deviceId') || '');
+      if (item.from.id === who || (item.to || device.id) === who) {
+        delete map[id];
+        saveAirRequests(map);
+      }
+    }
+    sendJSON(res, 200, { ok: true });
     return;
   }
 
@@ -432,67 +509,17 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/api/health') {
-    sendJSON(res, 200, { ok: true, app: 'manbox', version: 1, time: Date.now() });
+    sendJSON(res, 200, { ok: true, app: 'manbox', version: 2, time: Date.now() });
     return;
   }
 
   if (pathname.startsWith('/api/air/')) {
-    await handleAir(req, res, pathname, url);
-    return;
-  }
-
-  const trListMatch = pathname.match(/^\/api\/space\/([^/]+)\/tr$/);
-  if (trListMatch) {
-    const code = trListMatch[1];
-    if (!codeOk(code)) { sendJSON(res, 400, { error: 'bad code' }); return; }
-    sendJSON(res, 200, listTr(code));
-    return;
-  }
-
-  const trMatch = pathname.match(/^\/api\/space\/([^/]+)\/tr\/([^/]+)\/(\d+)$/);
-  if (trMatch) {
-    const [, code, comicId, idxRaw] = trMatch;
-    if (!codeOk(code) || !idOk(comicId)) { sendJSON(res, 400, { error: 'bad id' }); return; }
-    await handleImage(req, res, trPath(code, comicId, Number(idxRaw)), MAX_PAGE);
-    return;
-  }
-
-  const pageMatch = pathname.match(/^\/api\/space\/([^/]+)\/page\/([^/]+)\/(\d+)$/);
-  if (pageMatch) {
-    const [, code, comicId, idxRaw] = pageMatch;
-    if (!codeOk(code) || !idOk(comicId)) { sendJSON(res, 400, { error: 'bad id' }); return; }
-    await handleImage(req, res, pagePath(code, comicId, Number(idxRaw)), MAX_PAGE);
-    return;
-  }
-
-  const docMatch = pathname.match(/^\/api\/space\/([^/]+)$/);
-  if (docMatch) {
-    const code = docMatch[1];
-    if (!codeOk(code)) { sendJSON(res, 400, { error: 'bad code' }); return; }
-    if (req.method === 'GET') {
-      const doc = readJSON(docPath(code), { version: 1, updatedAt: 0, comics: [] });
-      sendJSON(res, 200, doc);
-      return;
+    try {
+      await handleAir(req, res, pathname, url);
+    } catch (error) {
+      if (!res.headersSent) sendJSON(res, 400, { error: error.message });
+      else res.end();
     }
-    if (req.method === 'PUT') {
-      try {
-        const raw = await readBody(req, MAX_DOC);
-        const incoming = JSON.parse(raw.toString('utf8'));
-        const existing = readJSON(docPath(code), { version: 1, comics: [] });
-        const merged = mergeDoc(existing, incoming);
-        writeJSONAtomic(docPath(code), merged);
-        sendJSON(res, 200, { ok: true, count: merged.comics.length, updatedAt: merged.updatedAt });
-      } catch (e) {
-        sendJSON(res, 400, { error: e.message });
-      }
-      return;
-    }
-    if (req.method === 'DELETE') {
-      fs.rmSync(spaceDir(code), { recursive: true, force: true });
-      sendJSON(res, 200, { ok: true });
-      return;
-    }
-    sendJSON(res, 405, { error: 'method not allowed' });
     return;
   }
 
@@ -522,13 +549,7 @@ function startServer({ port = DEFAULT_PORT, dataDir = DEFAULT_DATA, quiet = fals
     server.once('error', onError);
     server.listen(port, '0.0.0.0', () => {
       server.off('error', onError);
-      const nets = os.networkInterfaces();
-      const lan = [];
-      Object.values(nets).forEach((arr) => {
-        (arr || []).forEach((n) => {
-          if (n.family === 'IPv4' && !n.internal) lan.push(n.address);
-        });
-      });
+      const lan = lanAddresses();
       if (!quiet) {
         console.log('');
         console.log('  漫匣 · 同步服务已启动');
@@ -550,4 +571,3 @@ if (require.main === module) {
     process.exit(1);
   });
 }
-

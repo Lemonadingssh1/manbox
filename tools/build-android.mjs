@@ -78,12 +78,16 @@ if (fs.existsSync(manifestPath)) {
   }
 }
 
-// 3.2 版本号
+// 3.2 版本号（versionCode = 主 * 10000 + 次 * 100 + 修订）
 const appGradle = path.join(ANDROID, 'app', 'build.gradle');
 if (fs.existsSync(appGradle)) {
+  const [major, minor, patch] = VERSION.split('.').map((n) => Number(n) || 0);
+  const versionCode = major * 10000 + minor * 100 + patch;
   let ag = fs.readFileSync(appGradle, 'utf8');
-  ag = ag.replace(/versionName\s+"[\d.]+"/, `versionName "${VERSION}"`);
+  ag = ag.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`)
+    .replace(/versionName\s+"[\d.]+"/, `versionName "${VERSION}"`);
   fs.writeFileSync(appGradle, ag);
+  console.log(`✓ 版本 ${VERSION}（versionCode ${versionCode}）`);
 }
 
 // 4. 签名

@@ -1,435 +1,1303 @@
-/* 云同步：轻量 Node 服务 + 本地优先合并（元数据 LWW / 进度按阅读时间） */
-import { $, toast, fmtNum, blobToDataURL, dataURLToBlob } from './ui.js';
-import { listComics, getComic, putComic, deleteComic, getPage, putPage, countPages, getTrPage, putTrPage, listTrPages } from './db.js';
+/* 局域网同步：搜索设备 → 发送 / 接收 / 完全同步。不用账号，也没有同步码 */
+import { $, $$, toast, fmtBytes } from './ui.js';
+import {
+  listComics, getComic, putComic, getPage, putPage,
+  getTrPage, putTrPage, countTrPages,
+} from './db.js';
 import { prefs, savePrefs } from './prefs.js';
+import { t } from './i18n.js';
 
-let syncing = false;
+const PORT = 8123;
 
-function log(line, replace = false) {
-  const box = $('#sync-log');
-  if (!box) return;
-  if (box.dataset.init !== '1' || replace) {
-    box.textContent = '';
-    box.dataset.init = '1';
-  }
-  const t = new Date();
-  const stamp = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')}`;
-  box.textContent += `[${stamp}] ${line}\n`;
-  const lines = box.textContent.split('\n');
-  if (lines.length > 42) box.textContent = lines.slice(-42).join('\n');
-  box.scrollTop = box.scrollHeight;
-}
+const isDesktop = () => !!window.manbox;
+const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 
-function setRing(pct) {
-  const arc = $('#sync-ring-arc');
-  const txt = $('#sync-ring-txt');
-  const ring = $('#sync-ring');
-  const c = 2 * Math.PI * 18;
-  if (arc) arc.style.strokeDashoffset = String(c * (1 - Math.max(0, Math.min(1, pct / 100))));
-  if (txt) txt.textContent = pct >= 100 ? '✓' : pct > 0 ? `${Math.round(pct)}%` : '—';
-  if (ring) ring.classList.toggle('is-live', pct > 0 && pct < 100);
-}
+const S = {
+  mode: 'send',
+  me: { id: '', name: '', kind: 'phone' },
+  base: '',
+  hostId: '',
+  hostLan: [],
+  hubName: '',
+  devices: [],
+  picked: new Set(),
+  books: [],
+  pickedBooks: new Set(),
+  inbox: [],
+  incoming: [],
+  outgoing: [],
+  scanning: false,
+  busy: false,
+  withPages: true,
+  withTr: true,
+  autoImport: new Set(),
+  expect: new Map(),      // deviceId → { requestId, want }
+  watch: new Map(),       // deviceId → base：对方的服务也要看一眼（两台电脑互传时用）
+  handled: new Set(),     // 已经处理过的回复
+  importing: new Set(),
+  tasks: new Map(),
+  logs: [],
+  timer: 0,
+  deviceSig: '',
+};
 
-function setState(main, sub) {
-  const s = $('#sync-state');
-  if (s) s.textContent = main;
-  const t = $('#sync-time');
-  if (t) t.textContent = sub;
-}
-
-function normalizeBase(raw) {
-  let base = (raw || '').trim().replace(/\/+$/, '');
-  if (!base) {
-    if (location.protocol === 'file:' || location.protocol.startsWith('capacitor')) {
-      throw new Error('请先填写同步服务地址（电脑上运行 node server.js 的地址）');
-    }
-    base = location.origin;
-  }
-  return base;
-}
-
-async function req(url, options = {}, timeout = 25000) {
+/* ---------- 基础工具 ---------- */
+function timeout(ms) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeout);
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  return { signal: ctrl.signal, clear: () => clearTimeout(timer) };
+}
+
+async function getJSON(url, ms = 4000) {
+  const gate = timeout(ms);
   try {
-    const res = await fetch(url, { ...options, signal: ctrl.signal });
+    const res = await fetch(url, { signal: gate.signal, cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res;
-  } catch (e) {
-    if (e.name === 'AbortError') throw new Error('请求超时，检查服务地址与网络');
-    throw e;
+    return await res.json();
   } finally {
-    clearTimeout(timer);
+    gate.clear();
   }
 }
 
-const pickMeta = (c) => ({
-  id: c.id,
-  title: c.title,
-  author: c.author || '',
-  tags: c.tags || [],
-  serial: c.serial || '',
-  desc: c.desc || '',
-  pageCount: c.pageCount || 0,
-  createdAt: c.createdAt || 0,
-  updatedAt: c.updatedAt || 0,
-  readAt: c.readAt || 0,
-  lastPage: c.lastPage || 0,
-  progress: c.progress || 0,
-  mode: c.mode || 'ltr',
-  fit: c.fit || 'contain',
-  deleted: !!c.deleted,
-});
-
-async function serializeForRemote(c, remote) {
-  const base = pickMeta(c);
-  return {
-    ...base,
-    cover: c.cover ? await blobToDataURL(c.cover) : null,
-    pagesReady: !!(remote && remote.pagesReady && remote.pageCount === c.pageCount),
-  };
-}
-
-export async function syncNow({ silent = false } = {}) {
-  if (syncing) return;
-  const p = prefs();
-  const code = (p.syncCode || '').trim();
-  if (!code) {
-    if (!silent) { toast('先填一个同步码，几台设备用同一个'); navToSync(); }
-    return;
-  }
-  let base;
+async function postJSON(url, body, ms = 8000) {
+  const gate = timeout(ms);
   try {
-    base = normalizeBase(p.syncServer);
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: gate.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    gate.clear();
+  }
+}
+
+async function putBlob(url, blob) {
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: blob,
+  });
+  return res.ok;
+}
+
+async function getBlob(url) {
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return await res.blob();
   } catch (e) {
-    if (!silent) toast(e.message, 4000);
-    log(`✗ ${e.message}`, true);
+    return null;
+  }
+}
+
+async function hello(base) {
+  const body = await getJSON(`${base}/api/air/hello`, 1500);
+  return body && body.app === 'manbox' ? body : null;
+}
+
+function hostOf(url) {
+  try {
+    const host = new URL(url).hostname;
+    return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) ? host : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function localIdentity() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('manbox:lan-device') || 'null');
+    if (saved && saved.id) return saved;
+  } catch (e) { /* 忽略 */ }
+  const id = `d${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+  const device = { id, name: `${isNative() ? '手机' : '浏览器'}-${id.slice(-4).toUpperCase()}` };
+  try { localStorage.setItem('manbox:lan-device', JSON.stringify(device)); } catch (e) { /* 忽略 */ }
+  return device;
+}
+
+/* ---------- 日志 ---------- */
+function log(line) {
+  const time = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  S.logs.push(`[${time}] ${line}`);
+  if (S.logs.length > 60) S.logs.shift();
+  const box = $('#lan-log');
+  if (box) {
+    box.textContent = S.logs.join('\n');
+    box.scrollTop = box.scrollHeight;
+  }
+}
+
+/* ---------- 并发池：254 个地址一起探，快很多 ---------- */
+async function pool(items, limit, worker) {
+  const queue = [...items];
+  const runners = Array.from({ length: Math.min(limit, queue.length) }, async () => {
+    while (queue.length) {
+      const item = queue.shift();
+      try {
+        await worker(item);
+      } catch (e) { /* 单个失败不影响整体 */ }
+    }
+  });
+  await Promise.all(runners);
+}
+
+/* ---------- 身份与连接 ---------- */
+async function identify() {
+  const local = localIdentity();
+  if (!isDesktop()) {
+    return { id: local.id, name: local.name, kind: isNative() ? 'phone' : 'web' };
+  }
+  try {
+    const body = await hello(`http://127.0.0.1:${PORT}`);
+    if (body) {
+      S.base = `http://127.0.0.1:${PORT}`;
+      S.hostId = body.deviceId;
+      S.hostLan = Array.isArray(body.lan) ? body.lan : [];
+      S.hubName = body.deviceName || '电脑';
+      return { id: body.deviceId, name: body.deviceName || '电脑', kind: 'desktop' };
+    }
+  } catch (e) { /* 服务还没起来 */ }
+  return { id: local.id, name: local.name, kind: 'desktop' };
+}
+
+async function resolveBase() {
+  if (isDesktop()) return `http://127.0.0.1:${PORT}`;
+  if (!isNative() && /^https?:$/.test(location.protocol) && !/^localhost$/.test(location.hostname)) {
+    return location.origin.replace(/\/+$/, '');
+  }
+  return (prefs().lanHost || '').trim().replace(/\/+$/, '');
+}
+
+async function tryConnect(base, { quiet = false } = {}) {
+  try {
+    const body = await hello(base);
+    if (!body) throw new Error('这里没有漫匣同步服务');
+    S.base = base;
+    S.hostId = body.deviceId;
+    S.hostLan = Array.isArray(body.lan) ? body.lan : [];
+    S.hubName = body.deviceName || '电脑';
+    // 服务端在这台电脑上，它的局域网地址就是最靠谱的网段
+    const lanIp = S.hostLan.find((ip) => !ip.startsWith('127.'));
+    const baseHost = hostOf(base);
+    const subnet = (lanIp || (/^127\./.test(baseHost) ? '' : baseHost)).split('.').slice(0, 3).join('.');
+    const patch = { lanHost: base };
+    if (/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(subnet)) patch.lanSubnet = subnet;
+    await savePrefs(patch);
+    ensureHubDevice();
+    renderDevices(true);
+    setHub(true);
+    await refresh(false);
+    if (!quiet) toast(`已连上 ${S.hubName}`);
+    return true;
+  } catch (e) {
+    if (!quiet) toast(`连不上 ${base}：${e.message}`, 4200);
+    return false;
+  }
+}
+
+function ensureHubDevice() {
+  if (!S.base || !S.hostId || S.hostId === S.me.id) return;
+  if (S.devices.some((d) => d.id === S.hostId)) return;
+  S.devices.push({
+    id: S.hostId,
+    name: S.hubName || '电脑',
+    kind: 'desktop',
+    ip: hostOf(S.base),
+    base: S.base,
+    online: true,
+    source: 'hub',
+  });
+}
+
+/* ---------- 设备列表 ---------- */
+function deviceById(id) {
+  return S.devices.find((d) => d.id === id) || null;
+}
+
+function selectedDevices() {
+  return S.devices.filter((d) => d.id !== S.me.id && S.picked.has(d.id));
+}
+
+function mergePeer(peer) {
+  if (!peer || peer.id === S.me.id) return;
+  const old = deviceById(peer.id);
+  if (old) {
+    old.name = peer.name || old.name;
+    old.kind = peer.kind || old.kind;
+    old.online = true;
+    old.source = old.source === 'hub' ? 'hub' : 'peer';
     return;
   }
+  S.devices.push({
+    id: peer.id,
+    name: peer.name || '设备',
+    kind: peer.kind || 'phone',
+    base: S.base,
+    online: true,
+    source: 'peer',
+  });
+}
 
-  syncing = true;
-  const btn = $('#btn-sync-now');
-  if (btn) { btn.disabled = true; btn.textContent = '同步中…'; }
-  setRing(2);
-  setState('正在同步…', `书库钥匙 ${code}`);
-  log(`→ 连接 ${base}`, true);
-  log(`→ 同步码 ${code}`);
+function mergeFound(found) {
+  found.forEach((item) => {
+    const old = deviceById(item.id);
+    if (old) {
+      Object.assign(old, item, { online: true });
+      return;
+    }
+    S.devices.push({ ...item, online: true });
+  });
+}
 
-  let pulled = 0;
-  let pushed = 0;
-  let pagesUp = 0;
-  let pagesDown = 0;
-  let trUp = 0;
-  let trDown = 0;
+function renderDevices(force = false) {
+  const list = $('#lan-devices');
+  if (!list) return;
+  const sig = [
+    S.devices.map((d) => `${d.id}:${d.name}:${d.online}:${d.kind}`).join('|'),
+    [...S.picked].join(','),
+  ].join('#');
+  if (!force && sig === S.deviceSig) return;
+  S.deviceSig = sig;
 
+  list.innerHTML = '';
+  const others = S.devices.filter((d) => d.id !== S.me.id);
+  if (!others.length) {
+    const empty = document.createElement('p');
+    empty.className = 'lan-empty';
+    empty.textContent = t('sync.noDevices');
+    list.appendChild(empty);
+    return;
+  }
+  others.forEach((dev) => {
+    const row = document.createElement('label');
+    row.className = `lan-device${S.picked.has(dev.id) ? ' is-on' : ''}`;
+    row.innerHTML = `
+      <input type="checkbox" ${S.picked.has(dev.id) ? 'checked' : ''} />
+      <span class="lan-device-ic">${dev.kind === 'desktop'
+        ? '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="12" rx="1.8" stroke="currentColor" stroke-width="1.5"/><path d="M8.5 20h7M12 16.5V20" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
+        : '<svg viewBox="0 0 24 24" fill="none"><rect x="7" y="2.6" width="10" height="18.8" rx="2.4" stroke="currentColor" stroke-width="1.5"/><path d="M11 18.6h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'}</span>
+      <span class="lan-device-txt"><b></b><i></i></span>
+      <span class="lan-device-tag"></span>`;
+    row.querySelector('b').textContent = dev.name;
+    const meta = [];
+    meta.push(dev.kind === 'desktop' ? '电脑' : '手机');
+    if (dev.ip) meta.push(dev.ip);
+    if (dev.source === 'peer' && dev.online) meta.push('刚刚在线');
+    row.querySelector('i').textContent = meta.join(' · ');
+    const tag = row.querySelector('.lan-device-tag');
+    tag.textContent = dev.online ? '在线' : '离线';
+    tag.classList.toggle('is-off', !dev.online);
+    const box = row.querySelector('input');
+    box.addEventListener('change', () => {
+      if (box.checked) S.picked.add(dev.id);
+      else S.picked.delete(dev.id);
+      row.classList.toggle('is-on', box.checked);
+      S.deviceSig = '';
+    });
+    list.appendChild(row);
+  });
+}
+
+/* ---------- 雷达 ---------- */
+function setRadar(state, label) {
+  const radar = $('#lan-radar');
+  if (radar) radar.dataset.state = state;
+  const text = $('#lan-radar-label');
+  if (text) text.textContent = label;
+}
+
+function clearBlips() {
+  const box = $('#lan-radar-blips');
+  if (box) box.innerHTML = '';
+}
+
+function radarBlips(devices) {
+  const box = $('#lan-radar-blips');
+  if (!box) return;
+  box.innerHTML = '';
+  const show = devices.slice(0, 8);
+  show.forEach((dev, i) => {
+    const spread = show.length === 1 ? 0 : 150 / (show.length - 1);
+    const angle = (-75 + i * spread) * (Math.PI / 180);
+    const radius = 27 + (i % 3) * 8;
+    const dot = document.createElement('i');
+    dot.style.left = `${50 + Math.cos(angle) * radius}%`;
+    dot.style.top = `${50 + Math.sin(angle) * radius}%`;
+    dot.style.animationDelay = `${i * 60}ms`;
+    dot.title = dev.name;
+    box.appendChild(dot);
+  });
+}
+
+/* ---------- 搜索 ---------- */
+async function resolveSubnet() {
+  const input = $('#lan-subnet');
+  const raw = (input && input.value ? input.value : '').trim();
+  if (/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(raw) && !raw.startsWith('127.')) return raw;
+  const saved = (prefs().lanSubnet || '').trim();
+  if (/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(saved) && !saved.startsWith('127.')) return saved;
+  // 服务端知道自己电脑的局域网地址，用它推网段最准
+  const hostLan = (S.hostLan || []).find((ip) => !ip.startsWith('127.'));
+  if (hostLan) return hostLan.split('.').slice(0, 3).join('.');
+  if (isDesktop() && window.manbox && window.manbox.syncInfo) {
+    try {
+      const info = await window.manbox.syncInfo();
+      const ip = (info.lan || []).find((item) => !item.startsWith('127.'));
+      if (ip) return ip.split('.').slice(0, 3).join('.');
+    } catch (e) { /* 忽略 */ }
+  }
+  const host = hostOf(S.base || prefs().lanHost || '');
+  if (host && !host.startsWith('127.')) return host.split('.').slice(0, 3).join('.');
+  return '';
+}
+
+async function primeSubnet() {
+  const input = $('#lan-subnet');
+  if (!input) return;
+  const subnet = await resolveSubnet();
+  const current = (input.value || '').trim();
+  if (subnet && (!current || /^127\./.test(current))) input.value = subnet;
+}
+
+async function scan() {
+  if (S.scanning || S.busy) return;
+  const subnet = await resolveSubnet();
+  if (!subnet) {
+    toast(t('sync.needSubnet'), 4200);
+    const input = $('#lan-subnet');
+    if (input) input.focus();
+    return;
+  }
+  const input = $('#lan-subnet');
+  if (input && !input.value) input.value = subnet;
+  await savePrefs({ lanSubnet: subnet });
+
+  S.scanning = true;
+  const btn = $('#lan-scan');
+  if (btn) btn.disabled = true;
+  clearBlips();
+  setRadar('scanning', t('sync.scanning'));
+  log(`> 搜索 ${subnet}.1-254`);
+
+  const found = [];
+  const paint = () => {
+    radarBlips(found);
+    renderDevices(true);
+  };
+
+  // 上次连过的电脑先探一下，动画刚开就有结果
+  if (S.base) {
+    const body = await hello(S.base).catch(() => null);
+    if (body && body.deviceId !== S.me.id) {
+      found.push({
+        id: body.deviceId,
+        name: body.deviceName || S.hubName || '电脑',
+        kind: 'desktop',
+        ip: hostOf(S.base),
+        base: S.base,
+        source: 'hub',
+      });
+      paint();
+    }
+  }
+
+  const hosts = [];
+  for (let i = 1; i <= 254; i++) hosts.push(`${subnet}.${i}`);
+  await pool(hosts, 40, async (ip) => {
+    const base = `http://${ip}:${PORT}`;
+    if (S.base && base === S.base) return;
+    const body = await hello(base).catch(() => null);
+    if (!body || body.deviceId === S.me.id) return;
+    if (found.some((d) => d.id === body.deviceId)) return;
+    found.push({
+      id: body.deviceId,
+      name: body.deviceName || ip,
+      kind: 'desktop',
+      ip,
+      base,
+      source: 'scan',
+    });
+    paint();
+  });
+
+  // 电脑端：手机不跑服务，靠 beacon 报到，这里把它们并进来
+  if (isDesktop() && S.base) {
+    const snap = await getJSON(`${S.base}/api/air/peers?deviceId=${encodeURIComponent(S.me.id)}`, 4000).catch(() => null);
+    (snap && snap.peers ? snap.peers : []).forEach((peer) => {
+      if (peer.id === S.me.id || found.some((d) => d.id === peer.id)) return;
+      found.push({
+        id: peer.id,
+        name: peer.name,
+        kind: peer.kind || 'phone',
+        base: S.base,
+        source: 'peer',
+      });
+    });
+  }
+
+  S.scanning = false;
+  if (btn) btn.disabled = false;
+  mergeFound(found);
+  found.forEach((item) => S.picked.add(item.id));
+  S.devices = S.devices.filter((d) => d.id !== S.me.id);
+  renderDevices(true);
+  radarBlips(S.devices);
+  setRadar(S.devices.length ? 'done' : 'idle', S.devices.length
+    ? `${S.devices.length} 台设备`
+    : t('sync.radarNone'));
+  log(S.devices.length ? `· 找到 ${S.devices.length} 台设备` : '· 没找到设备');
+  if (!S.devices.length) toast(t('sync.radarNone'), 3600);
+
+  // 手机第一次搜到电脑：直接连上，之后就能收到对方推过来的包
+  if (!isDesktop() && !S.base) {
+    const desktop = S.devices.find((d) => d.kind === 'desktop' && d.base);
+    if (desktop) {
+      S.base = desktop.base;
+      S.hostId = desktop.id;
+      S.hubName = desktop.name;
+      await savePrefs({ lanHost: S.base });
+      ensureHubDevice();
+      setHub(true, S.hubName);
+      refresh(false);
+    }
+  }
+}
+
+/* ---------- 轮询：收件箱、同步请求 ---------- */
+let refreshing = false;
+async function refresh(quiet = true) {
+  if (refreshing || !S.base || !S.me.id) return;
+  refreshing = true;
   try {
-    const spaceUrl = `${base}/api/space/${encodeURIComponent(code)}`;
-    const res = await req(spaceUrl);
-    const doc = await res.json().catch(() => null);
-    if (!doc || typeof doc !== 'object') throw new Error('同步服务返回异常');
-    const remoteComics = Array.isArray(doc.comics) ? doc.comics : [];
-    log(`· 服务器上 ${remoteComics.length} 本`);
-    setRing(8);
+    const snap = isDesktop()
+      ? await getJSON(`${S.base}/api/air/peers?deviceId=${encodeURIComponent(S.me.id)}`, 5000)
+      : await postJSON(`${S.base}/api/air/beacon`, { deviceId: S.me.id, name: S.me.name, kind: S.me.kind });
+    const extra = await watchSnapshots();
+    if (extra.packets.length) snap.inbox = dedupe([...(snap.inbox || []), ...extra.packets]);
+    if (extra.outgoing.length) snap.outgoing = dedupe([...(snap.outgoing || []), ...extra.outgoing]);
+    applySnapshot(snap);
+  } catch (e) {
+    if (!quiet) log(`! ${e.message}`);
+    setHub(false);
+  } finally {
+    refreshing = false;
+  }
+}
 
-    /* 1. 拉取元数据 */
-    const localList = await listComics();
-    const localMap = new Map(localList.map((c) => [c.id, c]));
-    const tombstones = (prefs().tombstones || []).filter((t) => Date.now() - t.updatedAt < 90 * 864e5);
+function dedupe(list) {
+  const seen = new Set();
+  const out = [];
+  list.forEach((item) => {
+    if (!item || seen.has(item.id)) return;
+    seen.add(item.id);
+    out.push(item);
+  });
+  return out;
+}
 
-    for (const r of remoteComics) {
-      const l = localMap.get(r.id);
-      if (r.deleted) {
-        if (l && (r.updatedAt || 0) > (l.updatedAt || 0)) {
-          await deleteComic(r.id);
-          localMap.delete(r.id);
-          pulled++;
+/* 对方也是电脑时，它的服务不在我的轮询范围里，单独看一眼 */
+async function watchSnapshots() {
+  const packets = [];
+  const outgoing = [];
+  for (const [deviceId, base] of [...S.watch]) {
+    if (!base || base === S.base) continue;
+    try {
+      const inbox = await getJSON(`${base}/api/air/inbox?deviceId=${encodeURIComponent(S.me.id)}`, 3500);
+      (inbox.packets || []).forEach((p) => packets.push({ ...p, _base: base }));
+      const reqs = await getJSON(`${base}/api/air/requests?deviceId=${encodeURIComponent(S.me.id)}`, 3500);
+      (reqs.outgoing || []).forEach((r) => outgoing.push(r));
+    } catch (e) { /* 对方关了就算了 */ }
+  }
+  return { packets, outgoing };
+}
+
+function applySnapshot(snap) {
+  if (!snap || snap.app !== 'manbox') return;
+  setHub(true, snap.host ? snap.host.name : '');
+  if (snap.host && snap.host.id) S.hostId = snap.host.id;
+  S.inbox = Array.isArray(snap.inbox) ? snap.inbox : [];
+  S.incoming = (Array.isArray(snap.incoming) ? snap.incoming : []).filter((r) => !r.reply);
+  S.outgoing = Array.isArray(snap.outgoing) ? snap.outgoing : [];
+
+  if (isDesktop()) {
+    const online = new Set((snap.peers || []).map((p) => p.id));
+    S.devices.forEach((d) => {
+      if (d.source === 'peer') d.online = online.has(d.id);
+    });
+    (snap.peers || []).forEach(mergePeer);
+    ensureHubDevice();
+    renderDevices();
+    if (S.devices.length) radarBlips(S.devices);
+  }
+
+  renderInbox();
+  renderRequests();
+  updateNavDot();
+  advanceOutgoing();
+  consumeInbox();
+}
+
+function updateNavDot() {
+  const dot = $('#nav-sync-dot');
+  if (dot) dot.hidden = !(S.inbox.length || S.incoming.length);
+}
+
+function setHub(ok, name) {
+  const el = $('#lan-hub');
+  if (!el) return;
+  el.dataset.on = ok ? '1' : '0';
+  if (ok) el.textContent = `已连接${name ? ` ${name}` : ''}`;
+  else el.textContent = isDesktop() ? '本机服务未响应' : '未连接电脑';
+}
+
+/* ---------- 收件箱 ---------- */
+let inboxSig = '';
+function renderInbox(force = false) {
+  const card = $('#lan-inbox-card');
+  const list = $('#lan-inbox');
+  if (!card || !list) return;
+  const sig = S.inbox.map((p) => `${p.id}:${p.from.id}`).join('|');
+  if (!force && sig === inboxSig) return;
+  inboxSig = sig;
+  card.hidden = !S.inbox.length;
+  const count = $('#lan-inbox-count');
+  if (count) count.textContent = S.inbox.length ? String(S.inbox.length) : '';
+  list.innerHTML = '';
+  S.inbox.forEach((packet) => {
+    const pages = packet.comics.reduce((sum, c) => sum + (c.pages || 0), 0);
+    const row = document.createElement('div');
+    row.className = 'lan-packet';
+    row.innerHTML = `
+      <span class="lan-packet-ic"><svg viewBox="0 0 24 24" fill="none"><path d="M12 4v11m0 0 3.6-3.6M12 15l-3.6-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.6 16.4V19a1.4 1.4 0 0 0 1.4 1.4h12a1.4 1.4 0 0 0 1.4-1.4v-2.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
+      <span class="lan-packet-txt"><b></b><i></i></span>
+      <span class="lan-packet-act">
+        <button class="btn sm" type="button" data-ignore>${t('sync.ignore')}</button>
+        <button class="btn sm accent" type="button" data-import>${t('sync.import')}</button>
+      </span>`;
+    row.querySelector('b').textContent = `${packet.from.name} 发来 ${packet.comics.length} 本`;
+    row.querySelector('i').textContent = `${pages} 页 · ${new Date(packet.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+    row.querySelector('[data-ignore]').addEventListener('click', async () => {
+      row.style.opacity = '.45';
+      await fetch(`${packet._base || S.base}/api/air/inbox/${packet.id}`, { method: 'DELETE' }).catch(() => {});
+      S.inbox = S.inbox.filter((p) => p.id !== packet.id);
+      renderInbox();
+      updateNavDot();
+    });
+    row.querySelector('[data-import]').addEventListener('click', async () => {
+      const btn = row.querySelector('[data-import]');
+      btn.disabled = true;
+      btn.textContent = '导入中…';
+      try {
+        await importPacket(packet, `recv:${packet.from.id}`);
+        S.inbox = S.inbox.filter((p) => p.id !== packet.id);
+        renderInbox();
+        updateNavDot();
+        await loadBooks();
+        toast(`已导入 ${packet.comics.length} 本`);
+      } catch (e) {
+        toast(`导入失败：${e.message}`, 4200);
+        btn.disabled = false;
+        btn.textContent = t('sync.import');
+      }
+    });
+    list.appendChild(row);
+  });
+}
+
+let consuming = false;
+async function consumeInbox() {
+  if (consuming) return;
+  const packet = S.inbox.find((p) => S.autoImport.has(p.from.id) && !S.importing.has(p.id));
+  if (!packet) return;
+  consuming = true;
+  S.importing.add(packet.id);
+  try {
+    await importPacket(packet, `recv:${packet.from.id}`);
+    S.autoImport.delete(packet.from.id);
+    S.watch.delete(packet.from.id);
+    finishExpect(packet.from.id);
+    await loadBooks();
+    window.dispatchEvent(new CustomEvent('manbox:library-changed'));
+  } catch (e) {
+    log(`✗ 导入失败：${e.message}`);
+    toast(`导入失败：${e.message}`, 4200);
+  } finally {
+    S.importing.delete(packet.id);
+    consuming = false;
+    S.inbox = S.inbox.filter((p) => p.id !== packet.id);
+    renderInbox();
+    updateNavDot();
+  }
+}
+
+async function importPacket(packet, key) {
+  const base = packet._base || S.base;
+  const total = packet.comics.reduce((s, c) => s + (c.pageCount || 0) + (c.tr ? c.pageCount || 0 : 0), 0);
+  let done = 0;
+  let bytes = 0;
+  taskSet(key, { name: packet.from.name, action: t('sync.modeRecv'), state: 'run', done, total, bytes });
+  try {
+    for (const comic of packet.comics) {
+      const local = await getComic(comic.id);
+      const meta = {
+        id: comic.id,
+        title: comic.title || '未命名',
+        author: comic.author || '',
+        tags: comic.tags || [],
+        serial: comic.serial || '',
+        desc: comic.desc || '',
+        pageCount: comic.pageCount || 0,
+        createdAt: comic.createdAt || Date.now(),
+        updatedAt: comic.updatedAt || Date.now(),
+        readAt: comic.readAt || 0,
+        lastPage: comic.lastPage || 0,
+        progress: comic.progress || 0,
+        mode: comic.mode || 'ltr',
+        fit: comic.fit || 'contain',
+      };
+      if (!local) {
+        await putComic({ ...meta, cover: null, existed: true });
+      } else {
+        const next = { ...local };
+        if ((comic.updatedAt || 0) > (local.updatedAt || 0)) Object.assign(next, meta);
+        if ((comic.readAt || 0) > (local.readAt || 0)) {
+          next.lastPage = comic.lastPage || 0;
+          next.progress = comic.progress || 0;
+          next.readAt = comic.readAt;
         }
+        await putComic(next);
+      }
+
+      const pages = comic.pageCount || 0;
+      for (let i = 0; i < pages; i++) {
+        const blob = await getBlob(`${base}/api/air/inbox/${packet.id}/page/${encodeURIComponent(comic.id)}/${i}`);
+        if (blob) {
+          await putPage(comic.id, i, blob);
+          bytes += blob.size;
+        }
+        done++;
+        if (done % 2 === 0 || done === total) taskSet(key, { done, bytes });
+      }
+      if (comic.tr) {
+        for (let i = 0; i < pages; i++) {
+          const blob = await getBlob(`${base}/api/air/inbox/${packet.id}/tr/${encodeURIComponent(comic.id)}/${i}`);
+          if (blob) await putTrPage(comic.id, i, blob, { engine: 'lan' });
+          done++;
+          if (done % 2 === 0 || done === total) taskSet(key, { done, bytes });
+        }
+      }
+    }
+    await fetch(`${base}/api/air/inbox/${packet.id}`, { method: 'DELETE' }).catch(() => {});
+    taskSet(key, {
+      state: 'done',
+      done: total,
+      bytes,
+      note: `${packet.comics.length} 本 · ${fmtBytes(bytes)}`,
+    });
+    log(`✓ 收到 ${packet.comics.length} 本（${fmtBytes(bytes)}）`);
+    window.dispatchEvent(new CustomEvent('manbox:library-changed'));
+  } catch (e) {
+    taskSet(key, { state: 'fail', note: e.message });
+    throw e;
+  }
+}
+
+/* ---------- 同步请求 ---------- */
+let requestSig = '';
+function renderRequests(force = false) {
+  const box = $('#lan-requests');
+  if (!box) return;
+  const sig = S.incoming.map((r) => `${r.id}:${r.at}`).join('|');
+  if (!force && sig === requestSig) return;
+  requestSig = sig;
+  box.innerHTML = '';
+  box.hidden = !S.incoming.length;
+  S.incoming.forEach((req) => {
+    const row = document.createElement('div');
+    row.className = 'lan-request';
+    row.innerHTML = `
+      <span class="lan-request-ic"><svg viewBox="0 0 24 24" fill="none"><path d="M17.6 9.3A5.6 5.6 0 0 0 7.1 8M6.4 14.7a5.6 5.6 0 0 0 10.5 1.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M17.7 4.8v4.5h-4.5M6.3 19.2v-4.5h4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <span class="lan-request-txt"><b></b><i></i></span>
+      <span class="lan-request-act">
+        <button class="btn sm" type="button" data-no>${t('sync.ignore')}</button>
+        <button class="btn sm accent" type="button" data-yes>${t('sync.accept')}</button>
+      </span>`;
+    row.querySelector('b').textContent = `${req.from.name} ${req.want === 'both' ? t('sync.requestBoth') : t('sync.requestPull')}`;
+    row.querySelector('i').textContent = `对方书架 ${req.manifest ? req.manifest.length : 0} 本`;
+    row.querySelector('[data-no]').addEventListener('click', () => replyRequest(req, false));
+    row.querySelector('[data-yes]').addEventListener('click', () => replyRequest(req, true));
+    box.appendChild(row);
+  });
+}
+
+async function replyRequest(req, accept) {
+  const dev = { id: req.from.id, name: req.from.name };
+  try {
+    await postJSON(`${S.base}/api/air/request/${req.id}/reply`, {
+      deviceId: S.me.id,
+      accept,
+      manifest: accept ? await buildManifest(S.books) : [],
+    });
+    S.incoming = S.incoming.filter((r) => r.id !== req.id);
+    renderRequests();
+    updateNavDot();
+    if (!accept) {
+      toast('已忽略这次同步');
+      return;
+    }
+    toast(`已同意 ${dev.name} 的同步请求`);
+    beginRun();
+    if (req.want === 'both') {
+      S.autoImport.add(dev.id);
+      S.expect.set(dev.id, { requestId: req.id, want: 'both' });
+    }
+    await sendMissing(dev, req.manifest, `send:${dev.id}`);
+  } catch (e) {
+    toast(`处理失败：${e.message}`, 4200);
+  } finally {
+    endRun();
+    refresh(false);
+  }
+}
+
+function finishExpect(deviceId) {
+  const item = S.expect.get(deviceId);
+  if (!item) return;
+  S.expect.delete(deviceId);
+  const key = `req:${item.requestId}`;
+  const task = S.tasks.get(key);
+  if (task && task.state !== 'done') {
+    taskSet(key, { state: 'done', note: '已完成' });
+  }
+}
+
+let advancing = false;
+async function advanceOutgoing() {
+  if (advancing) return;
+  advancing = true;
+  try {
+    for (const req of S.outgoing) {
+      const stamp = `${req.id}:${req.reply ? req.reply.at : 0}`;
+      if (!req.reply || S.handled.has(stamp)) continue;
+      S.handled.add(stamp);
+      const dev = deviceById(req.to) || { id: req.to, name: '对方' };
+      if (!req.reply.accept) {
+        taskSet(`req:${req.id}`, { state: 'fail', note: t('sync.peerDenied') });
+        S.autoImport.delete(dev.id);
+        S.expect.delete(dev.id);
+        toast(`${dev.name} 拒绝了这次同步`, 4200);
         continue;
       }
-      if (!l) {
-        if (tombstones.some((t) => t.id === r.id)) continue;
-        const cover = r.cover ? await dataURLToBlob(r.cover).catch(() => null) : null;
-        const comic = { ...pickMeta(r), cover, existed: true };
-        await putComic(comic);
-        localMap.set(r.id, comic);
-        pulled++;
-        log(`↓ 新书《${r.title}》`);
+      taskSet(`req:${req.id}`, { state: 'run', note: t('sync.peerAccepted') });
+      log(`✓ ${dev.name} 同意同步`);
+      if (req.want === 'both') {
+        try {
+          await sendMissing(dev, req.reply.manifest || [], `send:${dev.id}`);
+        } catch (e) {
+          taskSet(`send:${dev.id}`, { name: dev.name, action: '发送', state: 'fail', note: e.message });
+          log(`✗ 补发失败：${e.message}`);
+        }
       } else {
-        let changed = false;
-        if ((r.updatedAt || 0) > (l.updatedAt || 0)) {
-          Object.assign(l, pickMeta(r));
-          if (r.cover) l.cover = await dataURLToBlob(r.cover).catch(() => l.cover);
-          changed = true;
-        }
-        if ((r.readAt || 0) > (l.readAt || 0)) {
-          l.lastPage = r.lastPage || 0;
-          l.progress = r.progress || 0;
-          l.readAt = r.readAt;
-          changed = true;
-        }
-        if (changed) { await putComic(l); pulled++; }
+        setRadar('scanning', t('sync.recvWaiting'));
       }
     }
-    setRing(22);
-
-    /* 2. 合并出最终文档 */
-    const merged = new Map(remoteComics.map((r) => [r.id, r]));
-    const freshLocal = await listComics();
-    for (const l of freshLocal) {
-      const r = merged.get(l.id);
-      if (!r || (l.updatedAt || 0) >= (r.updatedAt || 0)) {
-        merged.set(l.id, await serializeForRemote(l, r));
-        pushed++;
-        setRingSync(pushed, freshLocal.length, 22, 48);
-      } else if ((l.readAt || 0) > (r.readAt || 0)) {
-        merged.set(l.id, { ...r, lastPage: l.lastPage, progress: l.progress, readAt: l.readAt });
-      }
-    }
-    for (const t of tombstones) {
-      const r = merged.get(t.id);
-      if (!r || (r.updatedAt || 0) < t.updatedAt) {
-        merged.set(t.id, { id: t.id, deleted: true, updatedAt: t.updatedAt });
-      }
-    }
-    setRing(48);
-
-    /* 3. 上传缺失的漫画文件 */
-    if (prefs().syncPages) {
-      const list = await listComics();
-      const need = list.filter((c) => {
-        const r = merged.get(c.id);
-        return c.pageCount > 0 && (!r || !r.pagesReady || r.pageCount !== c.pageCount);
-      });
-      let doneComics = 0;
-      for (const c of need) {
-        for (let i = 0; i < c.pageCount; i++) {
-          const blob = await getPage(c.id, i);
-          if (!blob) continue;
-          const url = `${base}/api/space/${encodeURIComponent(code)}/page/${encodeURIComponent(c.id)}/${i}`;
-          await req(url, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: blob }, 60000);
-          pagesUp++;
-          if (i % 5 === 0) setRingSync(pagesUp, c.pageCount * Math.max(need.length, 1), 48, 72);
-        }
-        doneComics++;
-        log(`↑ 上传《${c.title}》 ${c.pageCount} 页 (${doneComics}/${need.length})`);
-        const meta = merged.get(c.id) || (await serializeForRemote(c, null));
-        merged.set(c.id, { ...meta, pagesReady: true, pageCount: c.pageCount });
-      }
-      setRing(72);
-    }
-
-    /* 4. 落盘文档 */
-    const payload = {
-      version: 1,
-      updatedAt: Date.now(),
-      comics: [...merged.values()],
-    };
-    await req(spaceUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }, 60000);
-    setRing(78);
-    log(`· 已写回索引 ${payload.comics.length} 条`);
-
-    /* 5. 拉取缺失的漫画文件 */
-    if (prefs().syncPages) {
-      for (const r of merged.values()) {
-        if (r.deleted || !r.pagesReady || !r.pageCount) continue;
-        const local = await getComic(r.id);
-        if (!local) continue;
-        const have = await countPages(r.id);
-        if (have >= r.pageCount) continue;
-        log(`↓ 拉取《${r.title}》 ${r.pageCount} 页…`);
-        for (let i = 0; i < r.pageCount; i++) {
-          if (await getPage(r.id, i)) continue;
-          const url = `${base}/api/space/${encodeURIComponent(code)}/page/${encodeURIComponent(r.id)}/${i}`;
-          try {
-            const res2 = await req(url, {}, 60000);
-            const blob = await res2.blob();
-            await putPage(r.id, i, blob);
-            pagesDown++;
-            if (i % 4 === 0) setRingSync(pagesDown, r.pageCount, 78, 98);
-          } catch (e) {
-            log(`! 第 ${i + 1} 页拉取失败：${e.message}`);
-            break;
-          }
-        }
-      }
-    }
-
-    /* 6. 本地译图：成品图也同步，手机端只读 */
-    if (prefs().syncPages) {
-      try {
-        const res3 = await req(`${base}/api/space/${encodeURIComponent(code)}/tr`, {}, 20000);
-        const remoteTr = await res3.json().catch(() => null);
-        const remoteMap = new Map(
-          ((remoteTr && remoteTr.comics) || []).map((c) => [c.id, new Set(c.pages || [])])
-        );
-
-        for (const c of await listComics()) {
-          const localPages = await listTrPages(c.id);
-          if (!localPages.length) continue;
-          const known = remoteMap.get(c.id) || new Set();
-          const missing = localPages.filter((i) => !known.has(i));
-          if (!missing.length) continue;
-          for (const idx of missing) {
-            const row = await getTrPage(c.id, idx);
-            if (!row || !row.blob) continue;
-            const url = `${base}/api/space/${encodeURIComponent(code)}/tr/${encodeURIComponent(c.id)}/${idx}`;
-            try {
-              await req(url, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: row.blob }, 60000);
-              trUp++;
-            } catch (e) {
-              log(`! 译图上传失败：${e.message}`);
-              break;
-            }
-          }
-          log(`↑ 译图《${c.title}》 ${missing.length} 页`);
-        }
-
-        for (const [comicId, pageSet] of remoteMap) {
-          const local = await getComic(comicId);
-          if (!local) continue;
-          const have = new Set(await listTrPages(comicId));
-          for (const idx of pageSet) {
-            if (have.has(idx)) continue;
-            const url = `${base}/api/space/${encodeURIComponent(code)}/tr/${encodeURIComponent(comicId)}/${idx}`;
-            try {
-              const res4 = await req(url, {}, 60000);
-              const blob = await res4.blob();
-              await putTrPage(comicId, idx, blob, { engine: 'sync' });
-              trDown++;
-            } catch (e) {
-              log(`! 译图下载失败：${e.message}`);
-            }
-          }
-        }
-        if (trUp || trDown) log(`· 译图 ↑${trUp} ↓${trDown}`);
-      } catch (e) {
-        log(`! 译图同步跳过：${e.message}`);
-      }
-    }
-
-    await savePrefs({ lastSyncAt: Date.now() });
-    setRing(100);
-    setState('已同步', `↓ ${pulled} 本 · ↑ ${pushed} 本 · 图 ${pagesUp + pagesDown} 页`);
-    log(`✓ 完成：拉取 ${pulled}，推送 ${pushed}，图片 ↑${pagesUp} ↓${pagesDown}，译图 ↑${trUp} ↓${trDown}`);
-    if (!silent) toast(`同步完成 · 拉取 ${pulled} · 推送 ${pushed}`);
-    window.dispatchEvent(new CustomEvent('manbox:sync-done'));
-  } catch (err) {
-    setRing(0);
-    setState('同步失败', err.message);
-    log(`✗ ${err.message}`);
-    if (!silent) toast(`同步失败：${err.message}`, 4600);
   } finally {
-    syncing = false;
-    if (btn) { btn.disabled = false; btn.textContent = '立即同步'; }
+    advancing = false;
   }
 }
 
-function setRingSync(done, total, from, to) {
-  if (!total) return;
-  setRing(from + Math.min(1, done / total) * (to - from));
-}
-
-function navToSync() {
-  window.dispatchEvent(new CustomEvent('manbox:nav', { detail: { view: 'sync' } }));
-}
-
-export function autoSync() {
-  const p = prefs();
-  if (!p.syncAuto || !p.syncCode || !navigator.onLine) return;
-  setTimeout(() => syncNow({ silent: true }), 1200);
-}
-
-function fillSyncUI() {
-  const p = prefs();
-  const code = $('#sync-code');
-  if (code) code.value = p.syncCode || '';
-  const server = $('#sync-server');
-  if (server) server.value = p.syncServer || '';
-  const pages = $('#sync-pages-auto');
-  if (pages) pages.checked = p.syncPages !== false;
-  const auto = $('#sync-auto');
-  if (auto) auto.checked = p.syncAuto !== false;
-  const last = p.lastSyncAt;
-  if (last) {
-    const d = new Date(last);
-    setState('上次同步成功', `${d.toLocaleDateString('zh-CN')} ${d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`);
-    setRing(100);
-  } else {
-    setState('尚未同步', '配置同步码后点「立即同步」');
+/* ---------- 发送 ---------- */
+async function buildManifest(books) {
+  const out = [];
+  for (const comic of books) {
+    out.push({
+      id: comic.id,
+      title: comic.title || '未命名',
+      author: comic.author || '',
+      tags: comic.tags || [],
+      serial: comic.serial || '',
+      desc: comic.desc || '',
+      pageCount: comic.pageCount || 0,
+      pages: comic.pageCount || 0,
+      tr: comic.trPages || 0,
+      createdAt: comic.createdAt || 0,
+      updatedAt: comic.updatedAt || 0,
+      readAt: comic.readAt || 0,
+      lastPage: comic.lastPage || 0,
+      progress: comic.progress || 0,
+      mode: comic.mode || 'ltr',
+      fit: comic.fit || 'contain',
+    });
   }
+  return out;
 }
 
-/* 自动找同步服务：桌面端探本机网段，浏览器端用当前地址 */
-async function detectServer() {
-  const input = $('#sync-server');
-  if (!input) return;
-  const apply = async (url) => {
-    input.value = url;
-    await savePrefs({ syncServer: url });
-    toast(`同步地址已填写：${url}`);
-  };
-
-  if (window.manbox?.syncDetect) {
-    try {
-      const result = await window.manbox.syncDetect();
-      const hit = (result.found || [])[0];
-      if (hit) { await apply(hit.url); return; }
-      toast('没找到同步服务：先在电脑上运行 node server.js', 4800);
-      return;
-    } catch (e) {
-      toast(`探测失败：${e.message}`, 4200);
-      return;
-    }
-  }
-
-  // 手机通过电脑的同步服务打开页面时，当前地址就是答案
-  if (/^https?:$/.test(location.protocol)) {
-    await apply(location.origin);
+async function sendPacket(dev, books, key, action) {
+  const base = (dev && dev.base) || S.base;
+  if (!books.length) {
+    taskSet(key, { name: dev.name, action, state: 'done', note: '没有要补的书' });
     return;
   }
-  toast('请手动填电脑的局域网 IP，例如 http://192.168.1.10:8123', 5200);
+  const manifest = await buildManifest(books);
+  const created = await postJSON(`${base}/api/air/packet`, {
+    fromId: S.me.id,
+    fromName: S.me.name,
+    toId: dev.id,
+    comics: manifest,
+  }, 20000);
+  if (!created || !created.id) throw new Error('对方没有建包');
+
+  const total = books.reduce(
+    (sum, c) => sum + (S.withPages ? (c.pageCount || 0) : 0) + (S.withTr ? (c.trPages || 0) : 0),
+    0,
+  );
+  let done = 0;
+  let bytes = 0;
+  taskSet(key, { name: dev.name, action, state: 'run', done, total, bytes, note: '' });
+
+  for (const comic of books) {
+    if (S.withPages) {
+      for (let i = 0; i < (comic.pageCount || 0); i++) {
+        const blob = await getPage(comic.id, i).catch(() => null);
+        if (!blob) continue;
+        const ok = await putBlob(
+          `${base}/api/air/packet/${created.id}/page/${encodeURIComponent(comic.id)}/${i}`,
+          blob,
+        );
+        if (!ok) log(`! 《${comic.title}》第 ${i + 1} 页没传上去`);
+        done++;
+        bytes += blob.size;
+        if (done % 2 === 0 || done === total) taskSet(key, { done, bytes });
+      }
+    }
+    if (S.withTr) {
+      for (let i = 0; i < (comic.pageCount || 0); i++) {
+        const row = await getTrPage(comic.id, i).catch(() => null);
+        if (!row || !row.blob) continue;
+        await putBlob(
+          `${base}/api/air/packet/${created.id}/tr/${encodeURIComponent(comic.id)}/${i}`,
+          row.blob,
+        );
+        done++;
+        bytes += row.blob.size;
+        if (done % 2 === 0 || done === total) taskSet(key, { done, bytes });
+      }
+    }
+  }
+
+  await postJSON(`${base}/api/air/packet/${created.id}/done`, { toId: dev.id });
+  taskSet(key, {
+    state: 'done',
+    done: total,
+    bytes,
+    note: `${books.length} 本 · ${fmtBytes(bytes)}`,
+  });
+  log(`✓ 已发给 ${dev.name}：${books.length} 本（${fmtBytes(bytes)}）`);
 }
 
-/* 桌面端：把「手机该填哪个地址」直接写出来 */
-async function showLanHint() {
-  const hint = $('#sync-lan-hint');
-  if (!hint || !window.manbox?.syncInfo) return;
+async function sendMissing(dev, peerManifest, key) {
+  const peer = new Map((peerManifest || []).map((c) => [c.id, c]));
+  const books = S.books.filter((comic) => {
+    const remote = peer.get(comic.id);
+    if (!remote) return true;
+    return (comic.pageCount || 0) > (remote.pages || 0);
+  });
+  await sendPacket(dev, books, key, t('sync.modeSend'));
+}
+
+async function requestSync(dev, want) {
+  const manifest = await buildManifest(S.books);
+  const base = dev.base || S.base;
+  const created = await postJSON(`${base}/api/air/request`, {
+    fromId: S.me.id,
+    fromName: S.me.name,
+    toId: dev.id,
+    want,
+    manifest,
+  });
+  if (!created || !created.id) throw new Error('握手失败');
+  S.autoImport.add(dev.id);
+  S.expect.set(dev.id, { requestId: created.id, want });
+  if (base !== S.base) S.watch.set(dev.id, base);
+  taskSet(`req:${created.id}`, {
+    name: dev.name,
+    action: want === 'both' ? t('sync.modeBoth') : t('sync.modeRecv'),
+    state: 'wait',
+    note: t('sync.waitPeer'),
+    at: Date.now(),
+  });
+  log(`→ 已向 ${dev.name} 发出${want === 'both' ? '完全同步' : '接收'}请求`);
+}
+
+/* ---------- 进度 ---------- */
+function taskSet(key, patch) {
+  const old = S.tasks.get(key) || {
+    key,
+    name: '',
+    action: '',
+    done: 0,
+    total: 0,
+    bytes: 0,
+    state: 'run',
+    note: '',
+  };
+  S.tasks.set(key, { ...old, ...patch });
+  renderTasks();
+}
+
+function renderTasks() {
+  const box = $('#lan-tasks');
+  const live = $('#lan-live');
+  const rows = [...S.tasks.values()];
+  if (live) live.hidden = rows.length === 0;
+  if (!box) return;
+  box.innerHTML = '';
+  rows.forEach((task) => {
+    const pct = task.total
+      ? Math.min(100, Math.round((task.done / task.total) * 100))
+      : (task.state === 'wait' ? 18 : task.state === 'done' ? 100 : 30);
+    const row = document.createElement('div');
+    row.className = 'lan-task';
+    row.dataset.state = task.state;
+    row.innerHTML = `
+      <div class="lan-task-top"><b></b><em></em></div>
+      <div class="lan-bar"><span></span></div>
+      <p class="lan-task-note"></p>`;
+    row.querySelector('b').textContent = `${task.action || '同步'} · ${task.name || ''}`;
+    row.querySelector('em').textContent = task.state === 'done'
+      ? '✓'
+      : task.state === 'fail'
+        ? '✕'
+        : task.state === 'wait'
+          ? '…'
+          : (task.total ? `${pct}%` : '');
+    row.querySelector('.lan-bar span').style.width = `${pct}%`;
+    row.querySelector('.lan-task-note').textContent = task.note
+      || (task.total ? `${task.done} / ${task.total} · ${fmtBytes(task.bytes || 0)}` : '');
+    box.appendChild(row);
+  });
+  const sub = $('#lan-live-sub');
+  if (sub) {
+    const running = rows.filter((r) => r.state === 'run' || r.state === 'wait').length;
+    sub.textContent = running ? `${running} 个任务进行中` : '全部完成';
+  }
+}
+
+function beginRun() {
+  S.busy = true;
+  S.tasks.clear();
+  renderTasks();
+  S.logs = [];
+  const logBox = $('#lan-log');
+  if (logBox) logBox.textContent = '';
+  log('—— 开始 ——');
+  setRadar('scanning', S.mode === 'receive' ? t('sync.recvWaiting') : t('sync.working'));
+}
+
+function endRun() {
+  S.busy = false;
+  const running = [...S.tasks.values()].some((x) => x.state === 'run' || x.state === 'wait');
+  if (!running) {
+    const failed = [...S.tasks.values()].some((x) => x.state === 'fail');
+    setRadar(failed ? 'idle' : 'done', failed ? t('sync.radarIdle') : t('sync.done'));
+  }
+}
+
+/* ---------- 交互 ---------- */
+function setMode(mode) {
+  S.mode = mode;
+  $$('#lan-modes [data-mode]').forEach((btn) => {
+    btn.classList.toggle('is-on', btn.dataset.mode === mode);
+    btn.setAttribute('aria-selected', btn.dataset.mode === mode ? 'true' : 'false');
+  });
+  const send = $('#lan-send-panel');
+  const both = $('#lan-both-panel');
+  const recv = $('#lan-recv-panel');
+  if (send) send.hidden = mode !== 'send';
+  if (both) both.hidden = mode !== 'both';
+  if (recv) recv.hidden = mode !== 'receive';
+  const opts = $('#lan-opts');
+  if (opts) opts.hidden = mode === 'receive';
+  const goSend = $('#lan-go-send');
+  const goRecv = $('#lan-go-recv');
+  const goBoth = $('#lan-go-both');
+  if (goSend) goSend.hidden = mode !== 'send';
+  if (goRecv) goRecv.hidden = mode !== 'receive';
+  if (goBoth) goBoth.hidden = mode !== 'both';
+  if (mode === 'both') renderBothStat();
+}
+
+async function loadBooks() {
+  const list = await listComics();
+  const out = [];
+  for (const comic of list) {
+    let trPages = 0;
+    try {
+      trPages = await countTrPages(comic.id);
+    } catch (e) {
+      trPages = 0;
+    }
+    out.push({ ...comic, trPages });
+  }
+  S.books = out;
+  S.pickedBooks = new Set(out.map((c) => c.id));
+  renderBooks();
+  renderBothStat();
+}
+
+function renderBooks() {
+  const list = $('#lan-books');
+  if (!list) return;
+  list.innerHTML = '';
+  if (!S.books.length) {
+    const empty = document.createElement('p');
+    empty.className = 'lan-empty';
+    empty.textContent = '书架是空的，先导入 ZIP。';
+    list.appendChild(empty);
+  }
+  S.books.forEach((comic) => {
+    const on = S.pickedBooks.has(comic.id);
+    const row = document.createElement('label');
+    row.className = `lan-book${on ? ' is-on' : ''}`;
+    row.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''} /><span class="lan-book-txt"><b></b><i></i></span>`;
+    row.querySelector('b').textContent = comic.title || '未命名';
+    row.querySelector('i').textContent = `${comic.pageCount || 0} 页${comic.trPages ? ` · 译图 ${comic.trPages}` : ''}`;
+    const box = row.querySelector('input');
+    box.addEventListener('change', () => {
+      if (box.checked) S.pickedBooks.add(comic.id);
+      else S.pickedBooks.delete(comic.id);
+      row.classList.toggle('is-on', box.checked);
+      updateBooksNote();
+    });
+    list.appendChild(row);
+  });
+  const all = $('#lan-all-books');
+  if (all) {
+    all.checked = S.books.length > 0 && S.pickedBooks.size === S.books.length;
+    all.disabled = !S.books.length;
+  }
+  updateBooksNote();
+}
+
+function updateBooksNote() {
+  const note = $('#lan-books-note');
+  if (note) {
+    note.textContent = t('sync.booksNote')
+      .replace('{n}', String(S.pickedBooks.size))
+      .replace('{m}', String(S.books.length));
+  }
+}
+
+function renderBothStat() {
+  const el = $('#lan-both-stat');
+  if (!el) return;
+  const pages = S.books.reduce((sum, c) => sum + (c.pageCount || 0), 0);
+  el.textContent = t('sync.bothStat')
+    .replace('{n}', String(S.books.length))
+    .replace('{p}', String(pages));
+}
+
+function setMeUI() {
+  const name = $('#lan-me-name');
+  if (name && document.activeElement !== name) name.value = S.me.name;
+  const sub = $('#lan-me-sub');
+  if (sub) {
+    sub.textContent = isNative() ? '这台手机' : isDesktop() ? '这台电脑' : '这台设备';
+  }
+  const ic = $('#lan-me-ic');
+  if (ic) {
+    ic.innerHTML = S.me.kind === 'phone'
+      ? '<svg viewBox="0 0 24 24" fill="none"><rect x="7" y="2.6" width="10" height="18.8" rx="2.4" stroke="currentColor" stroke-width="1.5"/><path d="M11 18.6h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4.6" width="18" height="11.6" rx="1.8" stroke="currentColor" stroke-width="1.5"/><path d="M8.6 20h6.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+  }
+}
+
+async function renameMe(value) {
+  const name = String(value || '').trim().slice(0, 32);
+  if (!name) {
+    toast(t('sync.needName'));
+    setMeUI();
+    return;
+  }
+  if (name === S.me.name) return;
   try {
-    const info = await window.manbox.syncInfo();
-    const ip = (info.lan || [])[0];
-    if (!ip) { hint.hidden = true; return; }
-    hint.hidden = false;
-    hint.textContent = `手机 / 平板请填：http://${ip}:${info.port}（同步码两端保持一致）`;
-  } catch (e) { /* 忽略 */ }
+    if (isDesktop()) {
+      await postJSON(`${S.base}/api/air/name`, { name });
+    } else {
+      const local = localIdentity();
+      local.name = name;
+      localStorage.setItem('manbox:lan-device', JSON.stringify(local));
+    }
+    S.me.name = name;
+    setMeUI();
+    toast('名字已更新');
+    refresh(true);
+  } catch (e) {
+    toast(`改名失败：${e.message}`, 4200);
+    setMeUI();
+  }
+}
+
+async function goSend() {
+  const targets = selectedDevices();
+  if (!targets.length) { toast(t('sync.noDevice')); return; }
+  const books = S.books.filter((c) => S.pickedBooks.has(c.id));
+  if (!books.length) { toast(t('sync.noBook')); return; }
+  S.withPages = !!($('#lan-with-pages') && $('#lan-with-pages').checked);
+  S.withTr = !!($('#lan-with-tr') && $('#lan-with-tr').checked);
+  beginRun();
+  try {
+    for (const dev of targets) {
+      await sendPacket(dev, books, `send:${dev.id}`, t('sync.modeSend'));
+    }
+    await savePrefs({ lastSyncAt: Date.now() });
+    toast(`已发送 ${books.length} 本给 ${targets.length} 台设备`);
+  } catch (e) {
+    log(`✗ 发送失败：${e.message}`);
+    toast(`发送失败：${e.message}`, 4600);
+  } finally {
+    endRun();
+    refresh(false);
+  }
+}
+
+async function goBoth() {
+  const targets = selectedDevices();
+  if (!targets.length) { toast(t('sync.noDevice')); return; }
+  S.withPages = !!($('#lan-with-pages') && $('#lan-with-pages').checked);
+  S.withTr = !!($('#lan-with-tr') && $('#lan-with-tr').checked);
+  beginRun();
+  try {
+    for (const dev of targets) await requestSync(dev, 'both');
+    setRadar('waiting', t('sync.waitPeer'));
+    toast('请求已发出，等对方点「同意」');
+  } catch (e) {
+    log(`✗ 同步失败：${e.message}`);
+    toast(`同步失败：${e.message}`, 4600);
+  } finally {
+    // 请求发出后由轮询接手，这里不结束 busy
+    S.busy = false;
+    refresh(false);
+  }
+}
+
+async function goRecv() {
+  const targets = selectedDevices();
+  if (!targets.length) { toast(t('sync.noDevice')); return; }
+  S.withPages = !!($('#lan-with-pages') && $('#lan-with-pages').checked);
+  S.withTr = !!($('#lan-with-tr') && $('#lan-with-tr').checked);
+  beginRun();
+  try {
+    for (const dev of targets) await requestSync(dev, 'pull');
+    setRadar('waiting', t('sync.waitPeer'));
+    toast('请求已发出，等对方点「同意」');
+  } catch (e) {
+    log(`✗ 接收失败：${e.message}`);
+    toast(`接收失败：${e.message}`, 4600);
+  } finally {
+    S.busy = false;
+    refresh(false);
+  }
+}
+
+/* ---------- 启动 ---------- */
+function bind() {
+  const modes = $('#lan-modes');
+  if (modes) {
+    modes.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mode]');
+      if (btn) setMode(btn.dataset.mode);
+    });
+  }
+
+  $('#lan-scan')?.addEventListener('click', scan);
+  $('#lan-go-send')?.addEventListener('click', goSend);
+  $('#lan-go-both')?.addEventListener('click', goBoth);
+  $('#lan-go-recv')?.addEventListener('click', goRecv);
+
+  const all = $('#lan-all-books');
+  if (all) {
+    all.addEventListener('change', () => {
+      S.pickedBooks = all.checked ? new Set(S.books.map((c) => c.id)) : new Set();
+      renderBooks();
+    });
+  }
+
+  const name = $('#lan-me-name');
+  if (name) {
+    name.addEventListener('change', () => renameMe(name.value));
+    name.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') name.blur();
+    });
+  }
+
+  const subnet = $('#lan-subnet');
+  if (subnet) {
+    subnet.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') scan();
+    });
+  }
+
+  window.addEventListener('manbox:library-changed', () => {
+    if (!S.busy) loadBooks();
+  });
+
+  // 切回同步页时重新读一遍书架，避免在书架里导入/放样书后这里还是旧列表
+  const reload = () => {
+    if (S.busy) return;
+    loadBooks().catch(() => {});
+    refresh(true);
+  };
+  $$('[data-nav="sync"]').forEach((btn) => btn.addEventListener('click', reload));
+  window.addEventListener('manbox:nav', (e) => {
+    if (e.detail && e.detail.view === 'sync') reload();
+  });
 }
 
 export function initSync() {
-  fillSyncUI();
-  showLanHint();
+  bind();
+  setMode('send');
+  renderTasks();
+  renderDevices(true);
+  loadBooks().catch(() => {});
 
-  $('#sync-code').addEventListener('input', (e) => {
-    savePrefs({ syncCode: e.target.value.trim() });
+  const hint = $('#lan-scan-hint');
+  if (hint) hint.textContent = isNative() ? t('sync.hintPhone') : t('sync.hintDesktop');
+
+  (async () => {
+    S.me = await identify();
+    setMeUI();
+    const base = (await resolveBase()) || '';
+    if (base) await tryConnect(base, { quiet: true });
+    await primeSubnet();
+    if (!S.base) setRadar('idle', t('sync.radarIdle'));
+    setHub(!!S.base);
+    refresh(false);
+  })().catch((e) => {
+    log(`! 启动失败：${e.message}`);
   });
-  $('#sync-server').addEventListener('input', (e) => {
-    savePrefs({ syncServer: e.target.value.trim() });
-  });
-  $('#btn-detect-server')?.addEventListener('click', detectServer);
-  $('#sync-pages-auto').addEventListener('change', (e) => savePrefs({ syncPages: e.target.checked }));
-  $('#sync-auto').addEventListener('change', (e) => savePrefs({ syncAuto: e.target.checked }));
-  $('#btn-gen-code').addEventListener('click', async () => {
-    const words = ['MOKU', 'HOSHI', 'KUMO', 'SORA', 'TSUKI', 'YORU', 'KAZE', 'MORI'];
-    const code = `${words[Math.floor(Math.random() * words.length)]}-${String(Math.floor(Math.random() * 9000) + 1000)}`;
-    $('#sync-code').value = code;
-    await savePrefs({ syncCode: code });
-    toast(`同步码：${code}`);
-  });
-  $('#btn-sync-now').addEventListener('click', () => syncNow());
-  log('// 等待指令', true);
-  if (prefs().lastSyncAt) {
-    log('// 上次同步 ' + new Date(prefs().lastSyncAt).toLocaleString('zh-CN'));
-  }
+
+  clearInterval(S.timer);
+  S.timer = setInterval(() => {
+    if (document.hidden) return;
+    if (!S.base) return;
+    refresh(true);
+    // 等待对方同意的请求，90 秒还没动静就提示一下
+    const now = Date.now();
+    S.tasks.forEach((task) => {
+      if (task.state !== 'wait' || !task.at) return;
+      if (now - task.at > 90000 && task.note !== t('sync.noReply')) {
+        taskSet(task.key, { note: t('sync.noReply') });
+      }
+    });
+    // 手机端别闲着：没连上就再试一次上次的地址
+    if (!isDesktop() && !S.base) {
+      const saved = (prefs().lanHost || '').trim();
+      if (saved) tryConnect(saved, { quiet: true }).then((ok) => { if (ok) refresh(false); });
+    }
+  }, 4000);
 }

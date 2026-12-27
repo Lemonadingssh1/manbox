@@ -55,7 +55,7 @@ if (!fs.existsSync(coreExe)) {
 console.log(`· 内置核心 ${(fs.statSync(coreExe).size / 1024 / 1024).toFixed(1)} MB`);
 
 // 1. 打包目录
-sh('npx', ['electron-builder', '--dir', `--config.directories.output=${STAGE}`, '--config.win.signAndEditExecutable=false'], 'electron-builder --dir');
+sh('npx', ['electron-builder', '--dir', `--config.directories.output=${STAGE}`, '--config.win.signAndEditExecutable=false', '--publish', 'never'], 'electron-builder --dir');
 
 const appDir = path.join(STAGE, 'win-unpacked');
 const exe = path.join(appDir, 'Manbox.exe');
@@ -126,7 +126,7 @@ if (signingEnabled()) signFile(exe);
 else console.log('· 本次未签名：设置 MANBOX_PFX / MANBOX_PFX_PASSWORD 或 MANBOX_CERT_SHA1 后重跑即可');
 
 // 3. 用已打包目录生成 NSIS 安装包
-sh('npx', ['electron-builder', '--win', 'nsis', '--x64', '--prepackaged', appDir, `--config.directories.output=${OUT}`], 'electron-builder --prepackaged');
+sh('npx', ['electron-builder', '--win', 'nsis', '--x64', '--prepackaged', appDir, '--publish', 'never', `--config.directories.output=${OUT}`], 'electron-builder --prepackaged');
 
 const dist = path.join(ROOT, 'dist');
 fs.mkdirSync(dist, { recursive: true });

@@ -15,13 +15,12 @@ export const PREFS_DEFAULT = {
   aiBase: '',
   aiKey: '',
   aiModel: '',
-  syncCode: '',
-  syncServer: '',
-  syncPages: true,
-  syncAuto: true,
-  syncInterval: 5,
+  // 局域网同步：上次连上的电脑地址、上次用的网段
+  lanHost: '',
+  lanSubnet: '',
+  lanPages: true,
+  lanTr: true,
   lastSyncAt: 0,
-  tombstones: [],
   // 本地译制核心（桌面版内置，无需另装软件）
   coreTranslator: 'ai',
   coreLocalModel: 'koharu/index-translate-2b',

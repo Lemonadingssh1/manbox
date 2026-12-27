@@ -21,6 +21,16 @@ jobs:
       - run: npm install
       - run: npm run web:sync
       - run: npx cap sync ios
+      - name: 读取版本号
+        id: version
+        run: echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: 写入版本号
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          BUILD="${{ github.run_number }}"
+          sed -i '' "s/MARKETING_VERSION = [0-9.]*;/MARKETING_VERSION = $VERSION;/g" ios/App/App.xcodeproj/project.pbxproj
+          sed -i '' "s/CURRENT_PROJECT_VERSION = [0-9]*;/CURRENT_PROJECT_VERSION = $BUILD;/g" ios/App/App.xcodeproj/project.pbxproj
+          grep -n "MARKETING_VERSION\|CURRENT_PROJECT_VERSION" ios/App/App.xcodeproj/project.pbxproj
       - name: 安装 Pods
         run: cd ios/App && pod install --repo-update
       - name: 归档（未签名）
@@ -34,11 +44,13 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
-      - name: 打包未签名 IPA
+      - name: 打包 IPA
         run: |
+          VERSION="${{ steps.version.outputs.version }}"
           mkdir -p Payload
           cp -R build/App.xcarchive/Products/Applications/App.app Payload/
-          zip -qr Manbox-unsigned.ipa Payload
+          zip -qr "Manbox-$VERSION.ipa" Payload
+          echo "已打包 Manbox-$VERSION.ipa（没有配证书时是未签名包，文件名只带版本号）"
 
       # ---- 以下仅在配置了证书 Secrets 时执行 ----
       - name: 导入证书与描述文件
@@ -106,11 +118,11 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Manbox-iOS-unsigned-IPA
-          path: Manbox-unsigned.ipa
+          name: Manbox-iOS-${{ steps.version.outputs.version }}
+          path: Manbox-*.ipa
 
       - uses: actions/upload-artifact@v4
         if: env.HAS_SIGNING == 'true'
         with:
-          name: Manbox-iOS-signed-IPA
+          name: Manbox-iOS-${{ steps.version.outputs.version }}-signed
           path: build/export/*.ipa

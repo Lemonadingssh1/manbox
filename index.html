@@ -155,136 +155,164 @@
         </section>
 
         <footer class="page-foot">
-          <span>漫匣 1.0 · 本地优先</span>
+          <span>漫匣 2.0 · 本地优先</span>
           <span>左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
 
-      <!-- 同步 / 互传 -->
+      <!-- 同步：局域网内收发 -->
       <section class="view" id="view-sync">
         <header class="page-head">
           <div class="page-head-txt">
             <h1 data-i18n="sync.title">云同步</h1>
-            <p class="sub">同一 Wi-Fi 下，一台发送、一台接收，不用配对码</p>
+            <p class="sub" data-i18n="sync.sub">同一 Wi-Fi 下两台设备直接收发，不用账号，也没有同步码。</p>
           </div>
           <div class="page-actions">
-            <div class="selector" id="sync-mode-seg">
-              <span class="selector-pill" aria-hidden="true"></span>
-              <button data-sync-mode="air" class="is-on">设备互传</button>
-              <button data-sync-mode="code">配对码</button>
-            </div>
-            <button class="btn accent" id="btn-sync-now" data-i18n="sync.now">立即同步</button>
+            <span class="lan-hub" id="lan-hub" data-on="0">未连接电脑</span>
           </div>
         </header>
 
-        <div class="cards" id="sync-air-panel">
+        <div class="lan-requests" id="lan-requests" hidden></div>
+
+        <section class="card lan-inbox-card" id="lan-inbox-card" hidden>
+          <div class="card-head">
+            <h2><span data-i18n="sync.inbox">待收</span> <em class="lan-badge" id="lan-inbox-count"></em></h2>
+            <p data-i18n="sync.inboxHint">别的设备发来的内容，点「导入」才进书架。</p>
+          </div>
+          <div class="lan-inbox" id="lan-inbox"></div>
+        </section>
+
+        <div class="lan-modes" id="lan-modes" role="tablist" aria-label="同步方式">
+          <button class="lan-mode is-on" data-mode="send" role="tab" aria-selected="true">
+            <span class="lan-mode-ic">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M13.8 6.2h4v4M17.8 6.2l-6.4 6.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.4 5.8H6.2A1.7 1.7 0 0 0 4.5 7.5v10.3a1.7 1.7 0 0 0 1.7 1.7h10.3a1.7 1.7 0 0 0 1.7-1.7v-4.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            </span>
+            <span class="lan-mode-txt"><b data-i18n="sync.modeSend">发送</b><i data-i18n="sync.modeSendHint">把本机的书推给对方</i></span>
+            <span class="lan-mode-check" aria-hidden="true"></span>
+          </button>
+          <button class="lan-mode" data-mode="receive" role="tab" aria-selected="false">
+            <span class="lan-mode-ic">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 4.5v10m0 0 3.7-3.7M12 14.5 8.3 10.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.6 15.4v2.9A1.7 1.7 0 0 0 6.3 20h11.4a1.7 1.7 0 0 0 1.7-1.7v-2.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            </span>
+            <span class="lan-mode-txt"><b data-i18n="sync.modeRecv">接收</b><i data-i18n="sync.modeRecvHint">从对方那里取书</i></span>
+            <span class="lan-mode-check" aria-hidden="true"></span>
+          </button>
+          <button class="lan-mode" data-mode="both" role="tab" aria-selected="false">
+            <span class="lan-mode-ic">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M17.6 9.3A5.6 5.6 0 0 0 7.1 8M6.4 14.7a5.6 5.6 0 0 0 10.5 1.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M17.7 4.8v4.5h-4.5M6.3 19.2v-4.5h4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <span class="lan-mode-txt"><b data-i18n="sync.modeBoth">完全同步</b><i data-i18n="sync.modeBothHint">两边缺什么补什么</i></span>
+            <span class="lan-mode-check" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div class="cards">
           <section class="card">
             <div class="card-head">
-              <h2>发送</h2>
-              <p>搜索同一 Wi-Fi 下的设备，挑好内容直接发过去；对方在「接收」里就能看到。</p>
+              <h2 data-i18n="sync.find">找到设备</h2>
+              <p data-i18n="sync.findHint">两台设备连同一个 Wi-Fi，都打开漫匣。</p>
             </div>
-            <div class="field">
-              <label for="air-subnet">网段</label>
-              <div class="field-row">
-                <input id="air-subnet" type="text" placeholder="192.168.3" spellcheck="false" />
-                <button class="btn" id="air-scan">搜索设备</button>
+
+            <div class="lan-me">
+              <span class="lan-me-ic" id="lan-me-ic">
+                <svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4.6" width="18" height="11.6" rx="1.8" stroke="currentColor" stroke-width="1.5"/><path d="M8.6 20h6.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              </span>
+              <span class="lan-me-txt">
+                <input id="lan-me-name" class="lan-name" type="text" maxlength="32" spellcheck="false" aria-label="设备名字" />
+                <i id="lan-me-sub">这台设备</i>
+              </span>
+              <span class="lan-me-tag" data-i18n="sync.thisDevice">本机</span>
+            </div>
+
+            <div class="lan-scanbar">
+              <label class="lan-subnet">
+                <span data-i18n="sync.subnet">网段</span>
+                <input id="lan-subnet" type="text" placeholder="192.168.3" spellcheck="false" />
+              </label>
+              <button class="btn accent" id="lan-scan">
+                <svg viewBox="0 0 24 24" fill="none"><circle cx="10.8" cy="10.8" r="6.2" stroke="currentColor" stroke-width="1.7"/><path d="m15.4 15.4 4.1 4.1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                <span data-i18n="sync.scan">搜索设备</span>
+              </button>
+            </div>
+
+            <div class="lan-radar-wrap">
+              <div class="lan-radar" id="lan-radar" data-state="idle" aria-hidden="true">
+                <div class="lan-radar-rings"><i></i><i></i><i></i><i></i></div>
+                <div class="lan-radar-sweep"></div>
+                <span class="lan-radar-core"></span>
+                <div class="lan-radar-blips" id="lan-radar-blips"></div>
               </div>
-              <p class="hint" id="air-scan-hint">电脑会自动填本机网段；手机填路由器前三段，例如 192.168.3。</p>
+              <p class="lan-radar-label" id="lan-radar-label">等待搜索</p>
             </div>
-            <div class="air-list" id="air-devices"></div>
-            <div class="air-books" id="air-books" hidden>
-              <div class="air-books-head">
-                <label class="air-check"><input type="checkbox" id="air-select-all" /> 全选</label>
-                <span id="air-pick-note"></span>
+
+            <p class="hint" id="lan-scan-hint"></p>
+            <div class="lan-devices" id="lan-devices"></div>
+          </section>
+
+          <section class="card">
+            <div id="lan-send-panel">
+              <div class="card-head">
+                <h2 data-i18n="sync.pickTitle">选择要发送的书</h2>
+                <p data-i18n="sync.pickHint">勾选要发过去的书，再点「开始发送」。</p>
               </div>
-              <div class="air-books-list" id="air-books-list"></div>
+              <div class="lan-books-head">
+                <label class="lan-check"><input type="checkbox" id="lan-all-books" checked /> <span data-i18n="sync.all">全选</span></label>
+                <span id="lan-books-note"></span>
+              </div>
+              <div class="lan-books" id="lan-books"></div>
             </div>
-            <div class="row-group" id="air-options" hidden>
+
+            <div id="lan-both-panel" hidden>
+              <div class="card-head">
+                <h2 data-i18n="sync.bothTitle">完全同步</h2>
+                <p data-i18n="sync.bothHint">把两台设备互相缺的书补齐，不删除任何一本。</p>
+              </div>
+              <div class="lan-both-card">
+                <b id="lan-both-stat">0 本</b>
+                <i data-i18n="sync.bothStatHint">开始后自动算出两边差在哪，只传缺的那部分。</i>
+              </div>
+            </div>
+
+            <div id="lan-recv-panel" hidden>
+              <div class="card-head">
+                <h2 data-i18n="sync.recvTitle">接收</h2>
+                <p data-i18n="sync.recvHint">勾选上面的设备，点「开始接收」，对方同意后就会把缺的书推过来。</p>
+              </div>
+              <div class="lan-recv-tip">
+                <span class="lan-recv-ic">
+                  <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.4" stroke="currentColor" stroke-width="1.5"/><path d="M12 7.6v4.8l3 1.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                </span>
+                <div><b data-i18n="sync.recvTip">对方需要点一次「同意」</b><i data-i18n="sync.recvTipHint">所以两边都要打开漫匣的同步页。</i></div>
+              </div>
+            </div>
+
+            <div class="row-group" id="lan-opts">
               <label class="row">
-                <span class="row-txt"><b>连同漫画图片</b><i>把页图一起发过去，对方打开就能读。</i></span>
-                <input type="checkbox" id="air-with-pages" class="switch" checked />
+                <span class="row-txt"><b data-i18n="sync.pages">连同漫画图片</b><i data-i18n="sync.pagesHint">不带图片就只能同步书名和进度。</i></span>
+                <input type="checkbox" id="lan-with-pages" class="switch" checked />
               </label>
               <label class="row">
-                <span class="row-txt"><b>连同本地译图</b><i>已经用本地核心译好的成品图。</i></span>
-                <input type="checkbox" id="air-with-tr" class="switch" checked />
+                <span class="row-txt"><b data-i18n="sync.tr">连同本地译图</b><i data-i18n="sync.trHint">已经译好的成品页，一起带过去。</i></span>
+                <input type="checkbox" id="lan-with-tr" class="switch" checked />
               </label>
             </div>
+
             <div class="btn-row">
-              <button class="btn accent" id="air-send" disabled>发送</button>
+              <button class="btn accent" id="lan-go-send" data-i18n="sync.goSend">开始发送</button>
+              <button class="btn accent" id="lan-go-recv" hidden data-i18n="sync.goRecv">开始接收</button>
+              <button class="btn accent" id="lan-go-both" hidden data-i18n="sync.goBoth">开始同步</button>
             </div>
-            <pre class="sync-log" id="air-log">// 等待搜索</pre>
-          </section>
-
-          <section class="card">
-            <div class="card-head">
-              <h2>接收</h2>
-              <p>保持这个页面打开，对方发送后这里就会出现，点一下导入书架。</p>
-            </div>
-            <div class="field" id="air-join-field">
-              <label for="air-host">电脑地址（手机端填）</label>
-              <div class="field-row">
-                <input id="air-host" type="text" placeholder="http://192.168.3.9:8123" spellcheck="false" />
-                <button class="btn" id="air-join">等待接收</button>
-              </div>
-              <p class="hint">电脑端不用填，会自动收件；手机端填电脑的地址后保持本页打开。</p>
-            </div>
-            <div class="air-list" id="air-inbox"></div>
           </section>
         </div>
 
-        <div class="cards" id="sync-code-panel" hidden>
-          <section class="card">
-            <div class="card-head">
-              <h2 data-i18n="sync.pair">配对这台设备</h2>
-              <p data-i18n="sync.pairHint">同步码就是书库钥匙。它只在你自己运行的同步服务里生效，漫匣不经过任何第三方。</p>
-            </div>
-            <div class="field">
-              <label for="sync-code" data-i18n="sync.code">同步码</label>
-              <div class="field-row">
-                <input id="sync-code" type="text" placeholder="例如 MOKU-4127" data-i18n-ph="sync.codePlaceholder" maxlength="32" spellcheck="false" />
-                <button class="btn" id="btn-gen-code" data-i18n="sync.gen">随机生成</button>
-              </div>
-            </div>
-            <div class="field">
-              <label for="sync-server" data-i18n="sync.server">同步服务地址</label>
-              <div class="field-row">
-                <input id="sync-server" type="url" placeholder="http://192.168.1.10:8123" data-i18n-ph="sync.serverPlaceholder" spellcheck="false" />
-                <button class="btn" id="btn-detect-server" data-i18n="sync.detect">自动填写</button>
-              </div>
-              <p class="hint" data-i18n="sync.serverHint">留空 = 当前地址。同一 Wi-Fi 下直接填电脑的 IP；点「自动填写」会在电脑上找正在运行的同步服务。</p>
-              <p class="hint" id="sync-lan-hint" hidden></p>
-            </div>
-            <div class="row-group">
-              <label class="row">
-                <span class="row-txt"><b data-i18n="sync.pages">同步漫画文件</b><i data-i18n="sync.pagesHint">把整本图片一起带到新设备，登录即可读，占用服务器空间。</i></span>
-                <input type="checkbox" id="sync-pages-auto" class="switch" checked />
-              </label>
-              <label class="row">
-                <span class="row-txt"><b data-i18n="sync.auto">自动同步</b><i data-i18n="sync.autoHint">打开应用、读完一话时在后台悄悄对齐。</i></span>
-                <input type="checkbox" id="sync-auto" class="switch" checked />
-              </label>
-            </div>
-          </section>
-
-          <section class="card card-dark">
-            <div class="card-head">
-              <h2 data-i18n="sync.status">同步状态</h2>
-              <p data-i18n="sync.statusHint">服务端零依赖，node server.js 即可启动。</p>
-            </div>
-            <div class="sync-meter">
-              <div class="sync-ring" id="sync-ring">
-                <svg viewBox="0 0 44 44"><circle class="track" cx="22" cy="22" r="18"/><circle class="fill" cx="22" cy="22" r="18" id="sync-ring-arc"/></svg>
-                <span id="sync-ring-txt">—</span>
-              </div>
-              <div class="sync-meter-txt">
-                <b id="sync-state">尚未同步</b>
-                <i id="sync-time">设置同步码后点「立即同步」</i>
-              </div>
-            </div>
-            <pre class="sync-log" id="sync-log">// 等待指令
-</pre>
-          </section>
-        </div>
+        <section class="card lan-live" id="lan-live" hidden>
+          <div class="card-head">
+            <h2 data-i18n="sync.progress">进度</h2>
+            <p id="lan-live-sub" data-i18n="sync.progressHint">传输中可以切到书架，不会中断。</p>
+          </div>
+          <div class="lan-tasks" id="lan-tasks"></div>
+          <pre class="sync-log" id="lan-log">// 等待指令</pre>
+        </section>
       </section>
 
       <!-- 设置 -->
@@ -292,7 +320,7 @@
         <header class="page-head">
           <div class="page-head-txt">
             <h1 data-i18n="settings.title">设置</h1>
-            <p class="sub" data-i18n="settings.sub">只作用于这台设备，随同步码一起带走的部分会单独标注</p>
+            <p class="sub" data-i18n="settings.sub">只作用于这台设备。</p>
           </div>
         </header>
 
@@ -455,7 +483,7 @@
               <li><b>三端</b><span>Windows 安装包 / Android APK / iOS IPA，共用一套书库格式</span></li>
               <li><b>导入</b><span>零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b>译制</b><span>Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
-              <li><b>同步</b><span>自带轻量 Node 服务，同步码即钥匙，局域网或公网均可</span></li>
+              <li><b>同步</b><span>同一 Wi-Fi 直接对传，发送 / 接收 / 完全同步，不用账号也没有同步码</span></li>
             </ul>
           </section>
         </div>
