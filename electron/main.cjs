@@ -5,6 +5,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 
+// AI 上色的 ONNX Runtime 用多线程 WASM，需要 SharedArrayBuffer（桌面版默认放开）
+app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer');
+
 let win = null;
 let portrait = false;
 let restoreBounds = null;

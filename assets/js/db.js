@@ -1,7 +1,7 @@
-/* IndexedDB 数据层：comics / pages / translations / trpages / kv */
+/* IndexedDB 数据层：comics / pages / translations / trpages / colorpages / kv */
 
 const DB_NAME = 'manbox';
-const DB_VER = 2;
+const DB_VER = 3;
 let dbPromise = null;
 
 function open() {
@@ -23,6 +23,10 @@ function open() {
         // 本地核心出的成品图（已译、已嵌字的整页）
         if (!db.objectStoreNames.contains('trpages')) {
           db.createObjectStore('trpages', { keyPath: ['comicId', 'idx'] });
+        }
+        // AI 上色后的整页图
+        if (!db.objectStoreNames.contains('colorpages')) {
+          db.createObjectStore('colorpages', { keyPath: ['comicId', 'idx'] });
         }
         if (!db.objectStoreNames.contains('kv')) {
           db.createObjectStore('kv', { keyPath: 'k' });
@@ -59,6 +63,10 @@ export async function setKV(key, value) {
   const store = await tx('kv', 'readwrite');
   await wrap(store.put({ k: key, v: value }));
 }
+export async function deleteKV(key) {
+  const store = await tx('kv', 'readwrite');
+  await wrap(store.delete(key));
+}
 
 /* ---------- comics ---------- */
 export async function listComics() {
@@ -78,11 +86,12 @@ export async function putComic(comic) {
 export async function deleteComic(id) {
   const db = await open();
   await new Promise((resolve, reject) => {
-    const t = db.transaction(['comics', 'pages', 'tr', 'trpages'], 'readwrite');
+    const t = db.transaction(['comics', 'pages', 'tr', 'trpages', 'colorpages'], 'readwrite');
     t.objectStore('comics').delete(id);
     t.objectStore('pages').delete(pageRange(id));
     t.objectStore('tr').delete(pageRange(id));
     t.objectStore('trpages').delete(pageRange(id));
+    t.objectStore('colorpages').delete(pageRange(id));
     t.oncomplete = resolve;
     t.onerror = () => reject(t.error);
   });
@@ -143,6 +152,34 @@ export async function listTrPages(comicId) {
   return rows.map((row) => row.idx).sort((a, b) => a - b);
 }
 
+/* ---------- colorpages：AI 上色后的整页图 ---------- */
+export async function getColorPage(comicId, idx) {
+  const store = await tx('colorpages');
+  const row = await wrap(store.get([comicId, idx]));
+  return row || null;
+}
+export async function putColorPage(comicId, idx, blob, meta = {}) {
+  const store = await tx('colorpages', 'readwrite');
+  await wrap(store.put({ comicId, idx, blob, ...meta, at: Date.now() }));
+}
+export async function deleteColorPage(comicId, idx) {
+  const store = await tx('colorpages', 'readwrite');
+  await wrap(store.delete([comicId, idx]));
+}
+export async function countColorPages(comicId) {
+  const store = await tx('colorpages');
+  return wrap(store.count(pageRange(comicId)));
+}
+export async function listColorPages(comicId) {
+  const store = await tx('colorpages');
+  const rows = await wrap(store.getAll(pageRange(comicId)));
+  return rows.map((row) => row.idx).sort((a, b) => a - b);
+}
+export async function clearColorPages() {
+  const store = await tx('colorpages', 'readwrite');
+  await wrap(store.clear());
+}
+
 /* ---------- 统计 ---------- */
 export async function usage() {
   let bytes = 0;
@@ -161,11 +198,12 @@ export async function usage() {
 export async function clearAll() {
   const db = await open();
   await new Promise((resolve, reject) => {
-    const t = db.transaction(['comics', 'pages', 'tr', 'trpages', 'kv'], 'readwrite');
+    const t = db.transaction(['comics', 'pages', 'tr', 'trpages', 'colorpages', 'kv'], 'readwrite');
     t.objectStore('comics').clear();
     t.objectStore('pages').clear();
     t.objectStore('tr').clear();
     t.objectStore('trpages').clear();
+    t.objectStore('colorpages').clear();
     t.objectStore('kv').clear();
     t.oncomplete = resolve;
     t.onerror = () => reject(t.error);

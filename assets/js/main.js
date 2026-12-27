@@ -4,12 +4,13 @@ import { loadPrefs, prefs, savePrefs } from './prefs.js';
 import { initLibrary, refresh, isDetailOpen, closeDetail } from './library.js';
 import { initReader, isReaderOpen, closeReader } from './reader.js';
 import { initSync } from './sync.js';
-import { listComics, clearAll } from './db.js';
+import { listComics, clearAll, clearColorPages } from './db.js';
 import { detectCore } from './core.js';
+import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.2.7';
+const APP_VERSION = '1.3.0';
 let currentView = 'library';
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
@@ -202,7 +203,67 @@ function bindSettings() {
   aiModel.value = prefs().aiModel || '';
   aiModel.addEventListener('change', () => savePrefs({ aiModel: aiModel.value.trim() }));
 
+  const trCover = $('#pref-tr-cover');
+  if (trCover) {
+    trCover.checked = prefs().trCover !== false;
+    trCover.addEventListener('change', () => savePrefs({ trCover: trCover.checked }));
+  }
+
   bindCore();
+  bindColorize();
+}
+
+/* AI 上色：模型下载 / 精度 / 自动开关 / 缓存清理 */
+function bindColorize() {
+  const state = $('#color-state');
+  const download = $('#color-download');
+  if (!state || !download) return;
+
+  const paint = async () => {
+    const info = await modelStatus().catch(() => ({ cached: false }));
+    state.textContent = info.cached
+      ? tf('color.modelReady', { size: modelSizeLabel(info.bytes) })
+      : t('color.modelMissing');
+  };
+  paint();
+
+  const quality = $('#color-longside');
+  if (quality) {
+    const wanted = Number(prefs().colorLongSide);
+    quality.value = String([256, 384, 576].includes(wanted) ? wanted : 384);
+    quality.addEventListener('change', () => savePrefs({ colorLongSide: Number(quality.value) }));
+  }
+
+  const auto = $('#pref-colorize-on');
+  if (auto) {
+    auto.checked = !!prefs().colorizeOn;
+    auto.addEventListener('change', () => savePrefs({ colorizeOn: auto.checked }));
+  }
+
+  download.addEventListener('click', async () => {
+    download.disabled = true;
+    try {
+      await ensureModel((p) => {
+        state.textContent = p.stage === 'download'
+          ? tf('color.modelDownloading', { p: Math.round(p.pct) })
+          : t('color.modelChecking');
+      });
+      await paint();
+      toast(t('color.modelReadyToast'), 2400);
+    } catch (e) {
+      state.textContent = e.message;
+      toast(e.message, 4600);
+    } finally {
+      download.disabled = false;
+    }
+  });
+
+  $('#color-clear')?.addEventListener('click', async () => {
+    await clearColorPages();
+    toast(t('color.cacheCleared'));
+  });
+
+  window.addEventListener('manbox:lang', paint);
 }
 
 /* 本地核心：引擎、模型、目标语言与状态 */

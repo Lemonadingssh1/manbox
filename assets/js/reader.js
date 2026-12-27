@@ -1,9 +1,10 @@
 /* 阅读器：左滑 / 右滑 / 上下滚动，双指缩放，整页译制 */
 import { $, $$, clamp, toast, debounce, setSelector } from './ui.js';
-import { getComic, getPage, putComic, getTr, putTr, getTrPage } from './db.js';
-import { prefs } from './prefs.js';
+import { getComic, getPage, putComic, getTr, putTr, getTrPage, getColorPage, putColorPage } from './db.js';
+import { prefs, savePrefs } from './prefs.js';
 import { paintOverlay, clearOverlay, translatePage } from './translate.js';
 import { translatePageLocal, coreAvailable } from './core.js';
+import { colorizeBlob } from './colorize.js';
 import { t, tf } from './i18n.js';
 
 const S = {
@@ -38,6 +39,16 @@ const S = {
   settleTimer: 0,
   clockTimer: 0,
   fullscreenEntered: false,
+  // AI 上色
+  colorize: false,
+  colorPages: new Set(),
+  colorPending: new Map(),
+  colorJob: null,
+  colorFail: new Set(),
+  colorBroken: false,
+  colorNoteTimer: 0,
+  // 滚动模式页内偏移，用于恢复上次停下的位置
+  pendingOffset: 0,
 };
 
 let el = {};
@@ -58,9 +69,11 @@ export async function openReader(comicId, startPage) {
   S.pages = comic.pageCount || 0;
   S.aspects = { ...(comic.aspects || {}) };
   if (!S.pages) { toast(t('reader.noPages')); return; }
-  S.mode = comic.mode || prefs().mode || 'ltr';
+  // 手动在阅读器里改过翻页方式的书记住自己的选择；没改过的书跟随设置里的默认值
+  S.mode = comic.modeLocked ? (comic.mode || 'ltr') : (prefs().mode || comic.mode || 'ltr');
   S.fit = comic.fit || prefs().fit || 'contain';
   S.index = clamp(startPage != null ? startPage : (comic.lastPage || 0), 0, S.pages - 1);
+  S.pendingOffset = Number(comic.scrollOffset) || 0;
   S.active = true;
   S.zoom = 1; S.panX = 0; S.panY = 0;
   S.tr = null; S.trIdx = -1;
@@ -68,6 +81,13 @@ export async function openReader(comicId, startPage) {
   S.localRunning = false;
   S.trPages = new Set();
   S.showTr = true;
+  S.colorPages = new Set();
+  S.colorPending = new Map();
+  S.colorJob = null;
+  S.colorFail = new Set();
+  S.colorBroken = false;
+  S.colorize = comic.colorize != null ? !!comic.colorize : !!prefs().colorizeOn;
+  paintColorToggle();
 
   el.reader.hidden = false;
   document.body.classList.add('is-locked', 'reader-open');
@@ -77,10 +97,14 @@ export async function openReader(comicId, startPage) {
   setSelector(el.modes, S.mode);
   updateFitLabel();
   el.trans.hidden = true;
+  if (el.colorNote) el.colorNote.hidden = true;
+  hideTransProg();
   el.hint.textContent = hintText();
 
   await renderMode(true);
   updateHud();
+  // 打开时就把这一页缓存过的译文铺上，不必等翻页
+  maybeCachedTranslation();
   showChrome();
   showHint();
   startClock();
@@ -141,6 +165,9 @@ export async function closeReader() {
   stopClock();
   exitReaderFullscreen();
   resetZoom(false);
+  clearTimeout(S.colorNoteTimer);
+  if (el.colorNote) el.colorNote.hidden = true;
+  hideTransProg();
   el.reader.hidden = true;
   document.body.classList.remove('is-locked', 'reader-open');
   if (S.io) { S.io.disconnect(); S.io = null; }
@@ -174,7 +201,7 @@ function pageURL(idx) {
   return rec.promise;
 }
 
-/* 优先用本地核心的成品图，没有才用原图 */
+/* 优先用本地核心的成品图，其次 AI 上色图，最后原图 */
 async function pageBlob(idx) {
   if (S.showTr) {
     const row = await getTrPage(S.comic.id, idx).catch(() => null);
@@ -184,7 +211,120 @@ async function pageBlob(idx) {
     }
   }
   S.trPages.delete(idx);
+  if (S.colorize && !S.colorBroken && !S.colorFail.has(idx)) {
+    const colored = await getColorPage(S.comic.id, idx).catch(() => null);
+    if (colored && colored.blob) {
+      S.colorPages.add(idx);
+      return colored.blob;
+    }
+    try {
+      const out = await colorizeInto(idx);
+      if (out) return out;
+    } catch (e) {
+      S.colorFail.add(idx);
+      if (!S.colorBroken) {
+        S.colorBroken = true;
+        toast(tf('color.pageFail', { msg: e.message }), 4600);
+      }
+    }
+  }
   return getPage(S.comic.id, idx);
+}
+
+/* 整页上色：同一页只跑一次，前后页排队算，避免同时吃满 CPU */
+let colorQueue = Promise.resolve();
+
+function colorizeInto(idx) {
+  if (S.colorJob && S.colorJob.idx === idx) return S.colorJob.promise;
+  if (S.colorPending.has(idx)) return S.colorPending.get(idx);
+  const job = { idx, promise: null };
+  const task = colorQueue.then(async () => {
+    if (!S.active || !S.colorize) return null;
+    const blob = await getPage(S.comic.id, idx);
+    if (!blob) throw new Error(t('core.noPage'));
+    const wanted = Number(prefs().colorLongSide);
+    const longSide = [256, 384, 576].includes(wanted) ? wanted : 384;
+    const out = await colorizeBlob(blob, {
+      longSide,
+      onProgress: (p) => { if (S.active) paintColorNote(p); },
+    });
+    if (S.active) {
+      await putColorPage(S.comic.id, idx, out, { longSide, engine: 'manga-colorizer-int8' });
+      S.colorPages.add(idx);
+    }
+    finishColorNote();
+    return out;
+  }).catch((e) => {
+    if (el.colorNote) el.colorNote.hidden = true;
+    throw e;
+  }).finally(() => {
+    S.colorPending.delete(idx);
+    if (S.colorJob === job) S.colorJob = null;
+  });
+  colorQueue = task.catch(() => {});
+  job.promise = task;
+  S.colorPending.set(idx, task);
+  S.colorJob = job;
+  return task;
+}
+
+function paintColorNote(p) {
+  if (!el.colorNote) return;
+  clearTimeout(S.colorNoteTimer);
+  el.colorNote.hidden = false;
+  if (p.stage === 'download') {
+    el.colorNote.textContent = tf('color.downloading', { p: Math.round(p.pct) });
+  } else if (p.stage === 'post') {
+    el.colorNote.textContent = t('color.post');
+  } else {
+    el.colorNote.textContent = t('color.inferring');
+  }
+}
+
+function finishColorNote() {
+  if (!el.colorNote) return;
+  el.colorNote.textContent = t('color.done');
+  clearTimeout(S.colorNoteTimer);
+  S.colorNoteTimer = setTimeout(() => { el.colorNote.hidden = true; }, 1600);
+}
+
+async function toggleColorize() {
+  S.colorize = !S.colorize;
+  S.colorJob = null;
+  S.colorFail = new Set();
+  S.colorBroken = false;
+  paintColorToggle();
+  el.colorNote.hidden = true;
+  await savePrefs({ colorizeOn: S.colorize });
+  if (S.comic) {
+    S.comic.colorize = S.colorize;
+    // 只补 colorize 字段，避免用打开时的旧对象覆盖刚保存的阅读进度
+    getComic(S.comic.id).then((fresh) => {
+      if (!fresh) return;
+      fresh.colorize = S.colorize;
+      return putComic(fresh);
+    }).catch(() => {});
+  }
+  dropURLs();
+  if (S.mode === 'vertical') {
+    renderVertical(true);
+  } else {
+    renderTrack();
+  }
+  updateHud();
+  showChrome();
+  if (S.colorize) {
+    toast(t('color.onToast'), 2600);
+  } else {
+    toast(t('color.offToast'), 2000);
+  }
+}
+
+function paintColorToggle() {
+  if (!el.colorToggle) return;
+  el.colorToggle.classList.toggle('is-on', S.colorize);
+  el.colorToggle.setAttribute('aria-pressed', S.colorize ? 'true' : 'false');
+  el.colorToggle.title = S.colorize ? t('reader.colorOffTitle') : t('reader.colorTitle');
 }
 
 function dropURLs() {
@@ -516,10 +656,12 @@ function renderVertical(restore = true) {
 
   if (restore) {
     // 只定位一次；不要再反复跳，否则用户往下滚时会被拽回去
+    const offset = Math.max(0, S.pendingOffset || 0);
+    S.pendingOffset = 0;
     requestAnimationFrame(() => {
       if (!S.active || S.mode !== 'vertical') return;
       const target = el.scroll.querySelector(`.rd-page[data-idx="${S.index}"]`);
-      if (target) el.scroll.scrollTop = Math.max(0, target.offsetTop);
+      if (target) el.scroll.scrollTop = Math.max(0, target.offsetTop + offset);
       captureAnchor();
     });
   }
@@ -572,6 +714,11 @@ async function renderMode(restore) {
 function updateHud() {
   el.page.textContent = S.index + 1;
   el.total.textContent = S.pages;
+  if (el.slider) {
+    el.slider.max = String(Math.max(1, S.pages));
+    el.slider.value = String(S.index + 1);
+    el.slider.setAttribute('aria-valuetext', `${S.index + 1} / ${S.pages}`);
+  }
   updateProgressOnly();
   updateFitLabel();
   updateTrToggle();
@@ -679,6 +826,13 @@ async function saveProgress(immediate = false) {
   fresh.readAt = Date.now();
   fresh.mode = S.mode;
   fresh.fit = S.fit;
+  // 滚动模式额外记住页内偏移，第二次打开能回到同一行
+  if (S.mode === 'vertical') {
+    const page = el.scroll.querySelector(`.rd-page[data-idx="${S.index}"]`);
+    fresh.scrollOffset = page ? Math.max(0, el.scroll.scrollTop - page.offsetTop) : 0;
+  } else {
+    fresh.scrollOffset = 0;
+  }
   await putComic(fresh);
   S.comic = fresh;
 }
@@ -939,6 +1093,21 @@ function escapeHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+function setTransProg(pct) {
+  if (!el.transProg) return;
+  const v = clamp(Math.round(Number(pct) || 0), 0, 100);
+  el.transProg.hidden = false;
+  if (el.transProgFill) el.transProgFill.style.width = `${v}%`;
+  if (el.transProgPct) el.transProgPct.textContent = `${v}%`;
+}
+
+function hideTransProg(delay = 0) {
+  if (!el.transProg) return;
+  const hide = () => { el.transProg.hidden = true; };
+  if (delay) setTimeout(hide, delay);
+  else hide();
+}
+
 async function runTranslate() {
   if (S.translating) return;
   if (!S.comic) return;
@@ -946,6 +1115,7 @@ async function runTranslate() {
   el.transRun.disabled = true;
   el.transRun.textContent = t('trans.working');
   setTransStatus(`<span class="spinner"></span> ${escapeHtml(t('trans.preparing'))}`);
+  setTransProg(2);
 
   const idx = S.index;
   try {
@@ -954,6 +1124,7 @@ async function runTranslate() {
     const tr = await translatePage(S.comic.id, idx, blob, {
       onStatus: (s) => {
         if (s.msg) setTransStatus(`<span class="spinner"></span> ${escapeHtml(s.msg)}`);
+        if (s.pct != null) setTransProg(s.pct);
       },
     });
     await putTr(S.comic.id, idx, tr);
@@ -975,6 +1146,7 @@ async function runTranslate() {
     S.translating = false;
     el.transRun.disabled = false;
     el.transRun.textContent = t('trans.run');
+    hideTransProg(900);
   }
 }
 
@@ -985,12 +1157,14 @@ async function runLocal() {
   el.localRun.disabled = true;
   el.localRun.textContent = t('trans.localWorking');
   setTransStatus(`<span class="spinner"></span> ${escapeHtml(t('trans.waking'))}`);
+  setTransProg(2);
 
   const idx = S.index;
   try {
     const result = await translatePageLocal(S.comic.id, idx, {
       onStatus: (s) => {
         if (S.index !== idx) return;
+        if (s.pct != null) setTransProg(s.pct);
         if (s.reason) {
           setTransStatus(`<span style="color:#ff8f7a">⚠</span> ${escapeHtml(s.text)}：${escapeHtml(s.reason)}`);
         } else {
@@ -1021,6 +1195,7 @@ async function runLocal() {
     S.localRunning = false;
     el.localRun.disabled = false;
     el.localRun.textContent = t('trans.local');
+    hideTransProg(900);
   }
 }
 
@@ -1055,15 +1230,46 @@ async function changeMode(mode) {
   pageCache.clear();
   anchor = null;
   S.index = keep;
+  S.pendingOffset = 0;
   setSelector(el.modes, mode);
   el.hint.textContent = hintText();
   showHint();
   await renderMode(true);
   showChrome();
   if (S.comic) {
+    // 手动改过就锁定这本书的翻页方式，不再被全局默认值覆盖
     S.comic.mode = mode;
-    putComic(S.comic);
+    S.comic.modeLocked = true;
+    S.comic.scrollOffset = 0;
+    const fresh = await getComic(S.comic.id);
+    if (fresh) {
+      fresh.mode = mode;
+      fresh.modeLocked = true;
+      fresh.scrollOffset = 0;
+      await putComic(fresh);
+      S.comic = fresh;
+    }
   }
+}
+
+/* ---------- 页码滑条 ---------- */
+function onSliderInput() {
+  if (!el.slider || !S.pages) return;
+  const idx = clamp(Number(el.slider.value) - 1, 0, S.pages - 1);
+  if (idx === S.index) return;
+  const prev = S.index;
+  S.index = idx;
+  if (S.mode === 'vertical') {
+    const page = el.scroll.querySelector(`.rd-page[data-idx="${idx}"]`);
+    if (page) {
+      el.scroll.scrollTop = page.offsetTop;
+      captureAnchor();
+    }
+  } else {
+    resetZoom(false);
+    renderTrack();
+  }
+  afterIndexChange(prev);
 }
 
 /* ---------- 初始化 ---------- */
@@ -1100,7 +1306,10 @@ function bind() {
       $$('.rd-page', el.flip).forEach((p) => p.classList.toggle('fit-width', want));
     }
     resetZoom(false);
-    if (S.comic) { S.comic.fit = S.fit; putComic(S.comic); }
+    if (S.comic) {
+      S.comic.fit = S.fit;
+      saveProgress();
+    }
   });
 
   el.transBtn.addEventListener('click', () => openTrans(!S.transOpen));
@@ -1108,6 +1317,14 @@ function bind() {
   el.transRun.addEventListener('click', runTranslate);
   el.localRun.addEventListener('click', runLocal);
   el.trToggle.addEventListener('click', toggleShowTr);
+  el.colorToggle?.addEventListener('click', toggleColorize);
+  el.slider?.addEventListener('input', onSliderInput);
+
+  // 手机切后台 / 关掉应用前，把当前页与页内偏移记下来
+  document.addEventListener('visibilitychange', () => {
+    if (S.active && document.visibilityState === 'hidden') saveProgress(true);
+  });
+  window.addEventListener('pagehide', () => { if (S.active) saveProgress(true); });
 
   el.stage.addEventListener('pointerdown', onPointerDown);
   el.stage.addEventListener('pointermove', onPointerMove);
@@ -1206,6 +1423,9 @@ export function initReader() {
     progress: $('#rd-progress-bar'),
     modes: $('#rd-modes'),
     fit: $('#rd-fit'),
+    slider: $('#rd-slider'),
+    colorToggle: $('#rd-color'),
+    colorNote: $('#rd-color-note'),
     transBtn: $('#rd-trans'),
     trToggle: $('#rd-trtoggle'),
     trans: $('#trans'),
@@ -1214,6 +1434,9 @@ export function initReader() {
     localRun: $('#trans-local'),
     transClose: $('#trans-close'),
     transMeta: $('#trans-meta'),
+    transProg: $('#trans-prog'),
+    transProgFill: $('#trans-prog-fill'),
+    transProgPct: $('#trans-prog-pct'),
     clock: $('#rd-clock'),
   };
   // 手机端没有核心，只读同步过来的译图

@@ -45,6 +45,17 @@ async function getWorker(lang, onStatus) {
   }
 }
 
+/* Tesseract 识别日文时会在每个词之间插空格（「今後 と も よろ し く …」），
+   这里把 CJK / 假名两侧的空格清掉，英文单词之间的空格保留。 */
+const CJK_RE = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+function tidyOcrText(raw) {
+  let s = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!CJK_RE.test(s)) return s;
+  s = s.replace(/([\u3000-\u30ff\u3400-\u9fff\uff00-\uffef])\s+/g, '$1');
+  s = s.replace(/\s+([\u3000-\u30ff\u3400-\u9fff\uff00-\uffef])/g, '$1');
+  return s.replace(/\s{2,}/g, ' ').trim();
+}
+
 function extractLines(data) {
   let lines = [];
   if (Array.isArray(data.lines) && data.lines.length) {
@@ -58,7 +69,7 @@ function extractLines(data) {
   }
   return lines
     .map((l) => ({
-      text: String(l.text || '').replace(/\s+/g, ' ').trim(),
+      text: tidyOcrText(l.text),
       conf: l.confidence || 0,
       bbox: l.bbox || null,
     }))
@@ -73,6 +84,127 @@ function sourceLang() {
 }
 
 const OFFLINE_DICT = {
+  'おはよう': '早上好',
+  'おはようございます': '早上好',
+  'こんにちは': '你好',
+  'こんばんは': '晚上好',
+  'さようなら': '再见',
+  'またね': '回头见',
+  'ありがとう': '谢谢',
+  'ありがとうございます': '谢谢',
+  'どういたしまして': '不客气',
+  'ごめん': '对不起',
+  'ごめんなさい': '对不起',
+  'すみません': '不好意思',
+  '大丈夫': '没事吧',
+  '大丈夫ですか': '你没事吧？',
+  'お願いします': '拜托了',
+  'お願いいたします': '拜托了',
+  'よろしくお願いします': '请多关照',
+  'よろしく': '请多关照',
+  'いただきます': '我开动了',
+  'ごちそうさま': '我吃好了',
+  '頑張って': '加油',
+  '頑張れ': '加油',
+  '待って': '等等',
+  'ちょっと待って': '等一下',
+  '行こう': '走吧',
+  '行くよ': '我走了',
+  '帰ろう': '回去吧',
+  'おかえり': '你回来了',
+  'ただいま': '我回来了',
+  'おやすみ': '晚安',
+  'おめでとう': '恭喜',
+  '愛してる': '我爱你',
+  '好きです': '我喜欢你',
+  '好き': '喜欢',
+  '嫌い': '讨厌',
+  '本当': '真的',
+  '嘘': '骗人',
+  'なんで': '为什么',
+  'どうして': '为什么',
+  '何': '什么',
+  '誰': '谁',
+  'どこ': '哪里',
+  'いつ': '什么时候',
+  'はい': '是',
+  'いいえ': '不是',
+  'うん': '嗯',
+  'ええ': '嗯',
+  'そう': '是啊',
+  'そうか': '这样啊',
+  'なるほど': '原来如此',
+  'たしかに': '确实',
+  'もちろん': '当然',
+  'やめて': '住手',
+  'やめろ': '住手',
+  '危ない': '危险',
+  '助けて': '救命',
+  '痛い': '好痛',
+  '怖い': '好可怕',
+  'すごい': '好厉害',
+  'かわいい': '好可爱',
+  'きれい': '好漂亮',
+  '楽しい': '好开心',
+  '悲しい': '好难过',
+  '寂しい': '好寂寞',
+  '嬉しい': '好高兴',
+  '疲れた': '好累',
+  '眠い': '好困',
+  'お腹すいた': '肚子饿了',
+  '美味しい': '好吃',
+  'まずい': '难吃',
+  'もう一度': '再来一次',
+  'もういい': '够了',
+  'まだ': '还',
+  'もう': '已经',
+  'すぐ': '马上',
+  'あとで': '待会儿',
+  '今': '现在',
+  '今日': '今天',
+  '明日': '明天',
+  '昨日': '昨天',
+  '未来': '未来',
+  '過去': '过去',
+  '夏': '夏天',
+  '冬': '冬天',
+  '星': '星星',
+  '夜': '夜晚',
+  '朝': '早晨',
+  '街': '街道',
+  '手紙': '信',
+  '写真': '照片',
+  '駅': '车站',
+  '電車': '电车',
+  '学校': '学校',
+  '先生': '老师',
+  '友達': '朋友',
+  '家族': '家人',
+  'わたし': '我',
+  '僕': '我',
+  '俺': '我',
+  'あなた': '你',
+  '君': '你',
+  'お前': '你',
+  'みんな': '大家',
+  'これ': '这个',
+  'それ': '那个',
+  'あれ': '那个',
+  'ここ': '这里',
+  'そこ': '那里',
+  'でも': '但是',
+  'だから': '所以',
+  'そして': '然后',
+  'じゃあ': '那么',
+  'もし': '如果',
+  'だって': '因为',
+  'だめ': '不行',
+  'いや': '不',
+  'もう一度言って': '再说一遍',
+  '気をつけて': '小心',
+  'お大事に': '保重',
+  'いってきます': '我出门了',
+  'いってらっしゃい': '路上小心',
   '今日もまた、': '今天也是，',
   '星が落ちてきた。': '星星又落了下来。',
   'この街には、夜だけ': '这条街上，只在夜里',
@@ -102,8 +234,20 @@ const OFFLINE_DICT = {
   'TO BE CONTINUED': '未完待续',
 };
 
+/* 离线兜底：先查短语，再查去掉标点的形式；都不中就把原句放回去，
+   至少不会出现「翻译结果为空」。 */
 function offlineTranslate(texts) {
-  return texts.map((t) => OFFLINE_DICT[t] || OFFLINE_DICT[t.replace(/["'“”]/g, '"')] || '');
+  return texts.map((raw) => {
+    const text = String(raw || '');
+    if (!text) return '';
+    const quote = text.replace(/["'“”]/g, '"');
+    const bare = text.replace(/[。．.!！?？、,，…\s]+$/g, '');
+    const hit = OFFLINE_DICT[text]
+      || OFFLINE_DICT[quote]
+      || OFFLINE_DICT[bare]
+      || OFFLINE_DICT[bare.replace(/["'“”]/g, '"')];
+    return hit || text;
+  });
 }
 
 async function googleTranslate(texts) {
@@ -210,13 +354,14 @@ export async function translatePage(comicId, pageIndex, blob, { onStatus } = {})
     translated = await translateTexts(raw.map((l) => l.text), onStatus);
     engine = prefs().mtProvider === 'ai' ? 'ai' : prefs().mtProvider === 'offline' ? 'offline' : 'online';
   } catch (e) {
-    translated = offlineTranslate(raw.map((l) => l.text));
-    engine = 'offline';
-    if (!translated.some(Boolean)) {
+    // 明确选了 AI 接口时，失败就直说，不要拿原文冒充译文
+    if (prefs().mtProvider === 'ai') {
       const err = new Error(tf('tr.failHint', { msg: e.message }));
       err.partial = { lines: raw.map((l) => ({ ...l, dst: '' })), engine: 'none', at: Date.now() };
       throw err;
     }
+    translated = offlineTranslate(raw.map((l) => l.text));
+    engine = 'offline';
   }
 
   const lines = raw.map((l, i) => ({ src: l.text, dst: translated[i] || '', bbox: l.bbox }));
@@ -230,6 +375,51 @@ export function clearOverlay(pageEl) {
   if (layer) layer.innerHTML = '';
 }
 
+/* 取气泡外圈的平均颜色，让译文块看起来像盖在纸上，而不是贴一张白卡 */
+function buildSampler(img) {
+  try {
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (!w || !h) return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+    return { w, h, data: ctx.getImageData(0, 0, w, h).data };
+  } catch (e) {
+    return null;
+  }
+}
+
+function sampleColor(sampler, b) {
+  if (!sampler) return { color: 'rgba(250, 250, 250, .97)', dark: false };
+  const { w, h, data } = sampler;
+  const bh = Math.max(1, b.y1 - b.y0);
+  const pad = Math.max(2, Math.round(bh * 0.22));
+  const x0 = Math.max(0, Math.floor(b.x0 - pad));
+  const x1 = Math.min(w - 1, Math.ceil(b.x1 + pad));
+  const y0 = Math.max(0, Math.floor(b.y0 - pad));
+  const y1 = Math.min(h - 1, Math.ceil(b.y1 + pad));
+  const xs = Math.max(1, Math.round((x1 - x0) / 16));
+  const ys = Math.max(1, Math.round((y1 - y0) / 16));
+  let r = 0; let g = 0; let bl = 0; let n = 0;
+  const take = (x, y) => {
+    const i = (y * w + x) * 4;
+    r += data[i]; g += data[i + 1]; bl += data[i + 2]; n++;
+  };
+  for (let x = x0; x <= x1; x += xs) { take(x, y0); take(x, y1); }
+  for (let y = y0; y <= y1; y += ys) { take(x0, y); take(x1, y); }
+  if (!n) return { color: 'rgba(250, 250, 250, .97)', dark: false };
+  r /= n; g /= n; bl /= n;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * bl) / 255;
+  if (lum < 0.3) {
+    return { color: `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(bl)})`, dark: true };
+  }
+  const lift = (v) => Math.round(v + (255 - v) * 0.55);
+  return { color: `rgb(${lift(r)}, ${lift(g)}, ${lift(bl)})`, dark: false };
+}
+
 export function paintOverlay(pageEl, tr) {
   const layer = pageEl && pageEl.querySelector('.tx-layer');
   const img = pageEl && pageEl.querySelector('img');
@@ -239,6 +429,9 @@ export function paintOverlay(pageEl, tr) {
   const h = img.naturalHeight || img.height;
   if (!w || !h) return;
 
+  const cover = prefs().trCover !== false;
+  const sampler = cover ? buildSampler(img) : null;
+
   tr.lines.forEach((line) => {
     if (!line.dst || !line.bbox) return;
     const b = line.bbox;
@@ -247,12 +440,24 @@ export function paintOverlay(pageEl, tr) {
     let bw = (b.x1 - b.x0);
     const bh = (b.y1 - b.y0);
     if (bw < bh * 0.55) bw = bh * 0.55; // 竖排文字给中文留横向空间
-    const cx = (b.x0 + b.x1) / 2;
-    const left = Math.max(0, cx - bw / 2);
+    const padX = cover ? bw * 0.09 : bw * 0.03;
+    const padY = cover ? bh * 0.24 : bh * 0.06;
+    const left = Math.max(0, (b.x0 + b.x1) / 2 - (bw + padX * 2) / 2);
+    const top = Math.max(0, b.y0 - padY);
+    const right = Math.min(w, left + bw + padX * 2);
+    const bottom = Math.min(h, b.y1 + padY);
     box.style.left = `${(left / w) * 100}%`;
-    box.style.top = `${(Math.max(0, b.y0 - bh * 0.05) / h) * 100}%`;
-    box.style.width = `${(Math.min(w - left, bw * 1.05) / w) * 100}%`;
-    box.style.height = `${(Math.min(h - b.y0, bh * 1.1) / h) * 100}%`;
+    box.style.top = `${(top / h) * 100}%`;
+    box.style.width = `${((right - left) / w) * 100}%`;
+    box.style.height = `${((bottom - top) / h) * 100}%`;
+    if (cover) {
+      const bg = sampleColor(sampler, b);
+      box.style.background = bg.color;
+      box.style.borderColor = bg.dark ? 'rgba(255, 255, 255, .18)' : 'rgba(0, 0, 0, .08)';
+      box.classList.toggle('is-dark', bg.dark);
+    } else {
+      box.classList.add('is-soft');
+    }
     box.textContent = line.dst;
     layer.appendChild(box);
   });

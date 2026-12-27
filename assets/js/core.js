@@ -10,6 +10,17 @@ const STAGE_KEYS = {
   translate: 'core.stageTranslate',
 };
 
+/* 每一阶段占进度条的多少，用来把 core 的 stage 事件折成百分比 */
+const STAGE_ORDER = ['detect', 'recognize', 'inpaint', 'translate'];
+const STAGE_WEIGHT = { detect: 14, recognize: 32, inpaint: 26, translate: 24 };
+
+function stageBase(stage) {
+  const at = STAGE_ORDER.indexOf(stage);
+  let base = 0;
+  for (let i = 0; i < at; i++) base += STAGE_WEIGHT[STAGE_ORDER[i]] || 0;
+  return base;
+}
+
 const listeners = new Set();
 let wired = false;
 
@@ -78,9 +89,21 @@ export async function translatePageLocal(comicId, idx, { onStatus } = {}) {
     if (!onStatus || !message || message.kind !== 'stage') return;
     const name = t(STAGE_KEYS[message.stage] || message.stage);
     const state = message.state === 'started' ? t('core.started') : message.state === 'failed' ? t('core.failed') : t('core.finished');
+    const weight = STAGE_WEIGHT[message.stage] || 0;
+    const base = stageBase(message.stage);
+    let pct = base;
+    if (message.state === 'started') {
+      pct = base + 2;
+    } else if (message.state !== 'failed') {
+      const inner = typeof message.progress === 'number'
+        ? Math.max(0, Math.min(1, message.progress))
+        : 1;
+      pct = base + weight * inner;
+    }
     onStatus({
       stage: message.stage,
       state: message.state,
+      pct: Math.min(98, Math.round(pct)),
       text: `${name}${state}`,
       reason: message.reason || '',
     });
@@ -97,6 +120,7 @@ export async function translatePageLocal(comicId, idx, { onStatus } = {}) {
     });
     if (!result || !result.ok) throw new Error((result && result.error) || t('core.fail'));
 
+    if (onStatus) onStatus({ stage: 'done', state: 'finished', pct: 100, text: t('trans.done') });
     const out = new Blob([result.data], { type: 'image/png' });
     await putTrPage(comicId, idx, out, {
       texts: result.texts || 0,

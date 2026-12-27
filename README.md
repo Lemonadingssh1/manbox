@@ -9,7 +9,7 @@
 - **HarmonyOS NEXT**：`harmony/` 里的 ArkTS WebView 工程，用 DevEco Studio 签名编译
 - 六端共用同一套 IndexedDB 数据格式，配合自带的 Node 同步服务换设备接着读
 
-当前版本 **1.2.7**：桌面阅读界面加入横屏 / 竖屏、最小化、最大化 / 窗口化、关闭按钮；设置里可开「阅读时全屏」与阅读时钟，时钟可精确到秒；竖屏进入/退出重做（记住最大化、全屏与窗口尺寸）；确认弹窗层级抬高；修好分卷上传误判、拖入网页被漫画导入抢走、拖拽提示卡住这些 1.2.6 遗留问题。
+当前版本 **1.3.0**：设置里的默认翻页方式现在真正生效（没手动改过的书都跟随默认）；阅读器底部新增页码滑条，长漫画可以直接拖着跳；阅读位置连同滚动模式的页内偏移一起记住，第二次打开自动回到原处；新增 **AI 上色**，用 ONNX Runtime Web 在本机把黑白页转成彩色，六端可用、结果按页缓存；Koharu 本地译制有了阶段进度条，并在桌面端作为主按钮突出显示；轻量 OCR 修掉日文逐字空格的问题，离线词表不再返回空白，译文气泡可以真正盖住原文。
 
 ---
 
@@ -28,19 +28,30 @@
 | 排序筛选 | 按最近添加 / 序列号 / 出版日期 / 作品名 / 作者排序，升降序可切；标签下拉多选筛选 |
 | 隐私模式 | 模糊封面、模糊书名、书名换序号，或隐藏全部标签 |
 | 多语言 | 中文 / English 全界面切换，书架、详情、阅读器、同步、设置即时生效 |
-| 阅读 | 左滑（西文）/ 右滑（日漫）/ 上下滚动（条漫），整页与适宽两种适配 |
+| 阅读 | 左滑（西文）/ 右滑（日漫）/ 上下滚动（条漫），整页与适宽两种适配；默认方式跟随设置，手动改过的书单独锁定 |
+| 页码滑条 | 阅读器底部 1–N 滑条，翻页与滚动模式都能拖动跳页 |
+| 阅读位置 | 记住页码与滚动模式的页内偏移，切后台、关应用、再次打开都能回到原处 |
 | 手势 | 双指缩放（1–4×）、双击放大、拖拽平移、滚轮翻页 |
-| 进度 | 每本书记住页码与百分比，书架首屏「接着读」 |
-| 译制 | 整页识别原文 → 翻译 → 中文气泡浮在原图上，结果按页缓存 |
+| AI 上色 | 黑白页整页上色：模型运行时下载、SHA-256 校验并缓存；结果按页缓存，可一键切回原图 |
+| 译制 | 整页识别原文 → 翻译 → 中文气泡盖住原文；日文 OCR 自动去空格，离线兜底不返回空白 |
+| Koharu 本地译制 | 桌面版主按钮：检测 → 识别 → 抹字 → 翻译 → 嵌字，带阶段进度条，产出整页成品图 |
 | 同步 | 同一 Wi-Fi 直接对传：发送 / 接收 / 完全同步，按设备选择，带进度与扫描动画 |
 | PWA | 浏览器里也能装（`manifest.webmanifest` + Service Worker） |
 
 ### 译制是怎么走的
 
-1. **轻量管线（默认，开箱可用）**：Tesseract 在本地 OCR（日 / 英 / 韩），再走公共翻译接口或你自填的 OpenAI 兼容接口，译文用悬浮气泡盖在原文位置，不改动原图。
-2. **本地核心（内置，无需另装）**：桌面版自带 `manbox-core.exe` —— 从 Koharu 裁剪出的**无界面流水线**（检测气泡 → 识别原文 → 抹字 → 翻译 → 嵌字），只保留译制必需的 crate，去掉桌面外壳、画布、PSD、桌宠等。Manbox 以隐藏子进程调用它，用户既不用安装 Koharu，也不会看到第二个窗口。产出是一张整页成品图，阅读器里可随时切回原图。
+1. **轻量管线（开箱可用）**：Tesseract 在本地 OCR（日 / 英 / 韩），再走公共翻译接口或你自填的 OpenAI 兼容接口。日文识别结果会先做 CJK 去空格（`今後 と も よろ し く…` → `今後ともよろしく…`），译文气泡会取气泡周围的主色调作底色、盖住原文；离线词表查不到时回退显示原句，不再出现空白译文。
+2. **Koharu 本地核心（桌面推荐）**：桌面版自带 `manbox-core.exe` —— 从 Koharu 裁剪出的**无界面流水线**（检测气泡 → 识别原文 → 抹字 → 翻译 → 嵌字），只保留译制必需的 crate，去掉桌面外壳、画布、PSD、桌宠等。Manbox 以隐藏子进程调用它，用户既不用安装 Koharu，也不会看到第二个窗口。面板里它是主按钮，带检测 / 识别 / 抹字 / 翻译的阶段性进度条；产出是一张整页成品图，阅读器里可随时切回原图。
 
 两条路线结果都存进本机 IndexedDB（`tr` 存文字层，`trpages` 存成品图），成品图还能通过同步服务带到手机端只读。
+
+### AI 上色
+
+- 模型：[lookx2/manga-colorization](https://huggingface.co/lookx2/manga-colorization) 的 `manga-colorizer-int8.onnx`（单文件 32.5 MB，输入灰度 + 4 个 hint 通道，输出 RGB）。
+- 运行时：ONNX Runtime Web（WASM，跑在独立 worker 里，界面不卡）。桌面版开启 SharedArrayBuffer，多线程推理；手机 WebView 自动退回单线程。
+- 预处理 / 后处理按作者提供的 `reference_colorize.py` 实现：长边缩到 256 / 384 / 576、白底补齐到 32 的倍数；输出放大后用原图亮度保线稿。
+- 模型不随安装包分发：首次点「上色」时从 Hugging Face 下载（失败自动换 `hf-mirror.com`），校验 SHA-256 后缓存进 IndexedDB；支持 256（手机）/ 384（桌面默认）/ 576（精细）三档。
+- 上色结果存 `colorpages`，按页缓存；设置里可一键清空。上色只作用于原图，本地译图仍优先显示。
 
 ---
 
@@ -48,17 +59,17 @@
 
 | 平台 | 产物 | 位置 |
 | --- | --- | --- |
-| Windows x64 | `Manbox-Setup-1.2.7.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
-| Android / HarmonyOS 4 | `Manbox-1.2.7.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
-| iOS / iPadOS | `Manbox-1.2.7.ipa`（未签名，需自签安装） | `dist/ios/` |
-| Linux x64 | `Manbox-1.2.7-*.AppImage` / `.deb`（CI 构建，不含本地核心） | `dist/linux/` |
+| Windows x64 | `Manbox-Setup-1.3.0.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
+| Android / HarmonyOS 4 | `Manbox-1.3.0.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
+| iOS / iPadOS | `Manbox-1.3.0.ipa`（未签名，需自签安装） | `dist/ios/` |
+| Linux x64 | `Manbox-1.3.0-*.AppImage` / `.deb`（CI 构建，不含本地核心） | `dist/linux/` |
 | HarmonyOS NEXT | `harmony/` 工程 + `dist/harmony/` 离线包，需 DevEco Studio 配置签名后编译 | `harmony/` |
 
 Windows 首次运行若被 SmartScreen 拦下：更多信息 → 仍要运行（安装包暂未做代码签名）。
 
 Windows 安装包现在按「所有用户」安装：双击后会直接弹 UAC 请求管理员权限，默认装到 `C:\Program Files\漫匣`。如果之前装过按用户安装的旧版，先在「设置 → 应用」里卸载旧版再装，免得出现两份。
 
-每个版本都会在 GitHub 的 **Tags / Releases** 里留档：`v1.2.6` 这类 tag 对应源码快照，Release 里附六端安装包，方便回看每次改了什么、直接下载对应版本。
+每个版本都会在 GitHub 的 **Tags / Releases** 里留档：`v1.3.0` 这类 tag 对应源码快照，Release 里附六端安装包，方便回看每次改了什么、直接下载对应版本。
 
 ---
 
@@ -66,7 +77,7 @@ Windows 安装包现在按「所有用户」安装：双击后会直接弹 UAC �
 
 1. 打开 Manbox → 点右上角「导入」→ 选 ZIP（或把 ZIP 拖进窗口）。
 2. 书架里点封面开始读；左右滑翻页，点中间呼出工具栏。
-3. 底部「译」打开整页译制面板 → 点「识别并翻译本页」。
+3. 底部「译」打开整页译制面板：桌面端点「Koharu 本地译制」出整页成品图；也可以点「轻量 OCR」只叠译文气泡。底部「上色」按钮把当前页转成彩色（首次会下载模型）。
 4. 想在手机上看：电脑上打开 Manbox（同步服务随应用启动），手机同步页点「搜索设备」→ 勾选电脑 → 选「接收」或「完全同步」。
 
 ---
@@ -135,10 +146,11 @@ npm run build:android# 打 Android APK
 │       ├── main.js            入口：导航、主题、设置绑定、PWA
 │       ├── library.js         书架、导入、详情抽屉
 │       ├── reader.js          阅读器：三种翻页、缩放、译制面板、原图/译图切换
-│       ├── translate.js       轻量译制：Tesseract OCR + 翻译引擎 + 气泡层
-│       ├── core.js            本地核心：调用 manbox-core、进度、成品图缓存
+│       ├── translate.js       轻量译制：Tesseract OCR + 日文去空格 + 翻译引擎 + 覆盖原文气泡
+│       ├── core.js            本地核心：调用 manbox-core、阶段进度、成品图缓存
+│       ├── colorize.js        AI 上色：ONNX Runtime Web、模型下载校验、亮度保线稿
 │       ├── sync.js            局域网同步：发现设备、发送 / 接收 / 完全同步、导入与进度
-│       ├── db.js              IndexedDB：comics / pages / tr / trpages / kv
+│       ├── db.js              IndexedDB：comics / pages / tr / trpages / colorpages / kv
 │       ├── prefs.js           本机偏好
 │       ├── ui.js              DOM / Toast / 文本自适应等工具
 │       ├── zip.js             零依赖 ZIP 解析
@@ -164,7 +176,8 @@ npm run build:android# 打 Android APK
 - `pages`：原图页（按 `[comicId, idx]`）
 - `tr`：轻量译制的文字层（每页一份）
 - `trpages`：本地核心产出的整页成品图
-- `kv`：偏好设置、同步状态
+- `colorpages`：AI 上色后的整页图（含所用精度）
+- `kv`：偏好设置、同步状态、上色模型缓存（`colorModel`）
 
 清空入口在「设置 → 本机数据」，会同时清掉以上所有 store。
 
@@ -185,7 +198,9 @@ npm run build:android# 打 Android APK
 - iOS 需要 macOS 与开发者账号，仓库只保留工程与 CI 流程。
 - 本地核心只在桌面版运行：手机端没有推理能力，只读同步过来的译图。
 - 本地核心首次使用要下载检测 / 识别 / 修复模型（约 1–2GB）与推理后端；翻译若选内置本地模型，另需 2–7GB。选「AI 接口」则不需要翻译大模型。
-- 译制的公共翻译接口受网络影响；离线词表只覆盖示例文本。
+- 译制的公共翻译接口受网络影响；离线词表只覆盖常见短语，查不到时会回退显示原句（不会留空）。
+- AI 上色在浏览器 WASM 里跑：桌面版多线程约 2–4 秒 / 页（384），手机单线程约 6–13 秒 / 页（建议用 256 档）。已上色的页会缓存，翻回来不再重算；首次使用需要联网下载 32.5 MB 模型。
+- 上色模型权重不随安装包分发，公开再分发前请先与模型作者确认许可证；漫匣只在运行时下载并校验。
 
 ---
 
@@ -193,4 +208,5 @@ npm run build:android# 打 Android APK
 
 - 本地译制核心参考并集成 [Koharu](https://github.com/mayocream/koharu)（Apache-2.0 / MIT），只取其流水线，不带其桌面界面。
 - OCR：Tesseract.js（Apache-2.0）。
+- AI 上色：[lookx2/manga-colorization](https://huggingface.co/lookx2/manga-colorization)（ONNX INT8 权重，运行时下载，不随仓库分发）；推理使用 ONNX Runtime Web（MIT）。
 - 本项目代码：MIT。

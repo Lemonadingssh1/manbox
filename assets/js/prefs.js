@@ -23,6 +23,10 @@ export const PREFS_DEFAULT = {
   serialAsTitle: false,
   ocrLang: 'jpn+eng',
   mtProvider: 'auto',
+  trCover: true,
+  // AI 上色：模型运行时下载并缓存在本机，权重不随安装包分发
+  colorizeOn: false,
+  colorLongSide: 384,
   aiBase: '',
   aiKey: '',
   aiModel: '',
