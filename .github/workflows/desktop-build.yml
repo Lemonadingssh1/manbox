@@ -14,9 +14,6 @@ jobs:
           node-version: 22
       - name: 安装依赖
         run: npm install
-      - name: 读取版本号
-        id: version
-        run: echo "version=$(node -p 'require(\"./package.json\").version')" >> "$GITHUB_OUTPUT"
       - name: 生成图标
         run: npm run icons
       - name: 同步 Web 资源
@@ -25,7 +22,7 @@ jobs:
         run: npx electron-builder --linux AppImage deb --config electron-builder.linux.json --publish never
       - uses: actions/upload-artifact@v4
         with:
-          name: Manbox-Linux-${{ steps.version.outputs.version }}
+          name: Manbox-Linux
           path: |
             dist/*.AppImage
             dist/*.deb
