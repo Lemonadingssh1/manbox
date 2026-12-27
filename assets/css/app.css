@@ -461,7 +461,7 @@ html[data-theme="dark"] .ic-moon { display: block; }
   margin-top: 3px;
 }
 .cont-bar { display: block; height: 3px; border-radius: 2px; background: var(--stroke-strong); margin-top: 9px; overflow: hidden; }
-.cont-bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.cont-bar .cont-fill { display: block; height: 3px; width: 0; background: var(--accent); border-radius: 2px; }
 .cont-go {
   width: 28px; height: 28px;
   border-radius: 50%;
@@ -699,21 +699,29 @@ body[data-theme="dark"] .book-progress i { background: #60cdff; }
 }
 
 /* ---------- 卡片页（同步 / 设置） ---------- */
+/* 多栏瀑布流：每张卡独立排布，不会被同排最高的卡撑出大块空白 */
 .cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-  gap: 16px;
-  align-items: start;
-  padding-bottom: 20px;
+  column-width: 340px;
+  column-gap: 16px;
+  padding-bottom: 16px;
+}
+.cards > .card {
+  display: inline-block;
+  width: 100%;
+  vertical-align: top;
+  break-inside: avoid;
+  -webkit-column-break-inside: avoid;
+  page-break-inside: avoid;
+  margin: 0 0 16px;
 }
 .card {
   border-radius: var(--r);
   background: var(--surface);
   border: 1px solid var(--stroke);
   box-shadow: var(--shadow-1);
-  padding: 18px 20px 20px;
+  padding: 16px 18px 18px;
 }
-.card-head { margin-bottom: 16px; }
+.card-head { margin-bottom: 12px; }
 .card-head h2 {
   margin: 0;
   font-size: 15.5px;
@@ -735,7 +743,7 @@ body[data-theme="dark"] .book-progress i { background: #60cdff; }
   align-items: center;
   justify-content: space-between;
   gap: 18px;
-  padding: 13px 0;
+  padding: 11px 0;
   border-top: 1px solid var(--divider);
 }
 .row:first-of-type { border-top: 0; }
@@ -1040,6 +1048,10 @@ body.is-electron .rd-top .rd-icon { -webkit-app-region: no-drag; }
 .rd-title i { display: block; font-style: normal; font-size: 10.5px; color: rgba(255, 255, 255, .5); margin-top: 1px; }
 
 .rd-stage { position: absolute; inset: 0; overflow: hidden; touch-action: none; }
+/* 缩放作用在整个画面上：排版不动，只有整体被放大 */
+.rd-view { position: absolute; inset: 0; transform-origin: 0 0; will-change: transform; }
+.reader.is-zoomed .rd-stage { cursor: grab; }
+.reader.is-panning .rd-stage { cursor: grabbing; }
 .rd-flip { position: absolute; inset: 0; display: flex; will-change: transform; }
 .rd-page {
   flex: 0 0 100%;
@@ -1077,10 +1089,15 @@ body.is-electron .rd-top .rd-icon { -webkit-app-region: no-drag; }
 .rd-page.fit-width .rd-zoom { width: 100%; max-height: none; }
 .rd-page.fit-width img { width: 100%; max-width: 100%; height: auto; max-height: none; }
 
-.rd-scroll { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
-.rd-scroll .rd-page { width: 100%; height: auto; max-width: min(880px, 100%); margin: 0 auto; }
-.rd-scroll .rd-page img { width: 100%; height: auto; max-height: none; }
+.rd-scroll { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+.reader.is-zoomed .rd-scroll { overflow: hidden; touch-action: none; }
+/* 未加载的页先占位，避免滚动位置随图片加载来回跳 */
+.rd-scroll .rd-page { width: 100%; height: auto; max-width: min(880px, 100%); margin: 0 auto; min-height: 70vh; }
+.rd-scroll .rd-page.is-ready { min-height: 0; }
 .rd-scroll .rd-zoom { width: 100%; max-height: none; }
+/* 滚动模式：整页 = 每页缩进一屏；适宽 = 铺满栏宽（条漫） */
+.rd-scroll .rd-page img { width: auto; max-width: 100%; height: auto; max-height: 100vh; margin: 0 auto; }
+.rd-scroll .rd-page.fit-width img { width: 100%; max-height: none; }
 
 .rd-missing {
   padding: 26px 30px;
@@ -1380,8 +1397,11 @@ body.is-dragging::after {
   .cont-txt b { font-size: 13px; }
   .cont-txt i { font-size: 10.5px; }
   .hero-note, .lib-note { display: none; }
-  .cards { grid-template-columns: 1fr; gap: 12px; }
-  .card { padding: 16px 16px 18px; }
+  .cards { display: grid; grid-template-columns: 1fr; gap: 10px; padding-bottom: 8px; }
+  .cards > .card { margin: 0; }
+  .card { padding: 14px 14px 16px; }
+  .card-head { margin-bottom: 10px; }
+  .row { padding: 10px 0; }
   .field-row.gap { flex-direction: column; gap: 0; }
   .empty { padding-top: 22px; }
   .empty-actions { width: 100%; flex-direction: column; }

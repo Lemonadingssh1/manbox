@@ -226,14 +226,15 @@ function renderContinue() {
   if (!list.length) { row.innerHTML = ''; return; }
   $('#hero-note').textContent = `${list.length} 本在等`;
   row.innerHTML = list.map((c) => {
-    const pct = Math.round((c.progress || 0) * 100);
+    const raw = c.progress || ((c.lastPage || 0) + 1) / (c.pageCount || 1);
+    const pct = Math.round(clamp(raw, 0, 1) * 100);
     return `
       <button class="cont-card" data-open="${c.id}" type="button">
         ${c.cover ? `<img src="${coverURL(c.cover)}" alt="" />` : ''}
         <span class="cont-txt">
           <b>${esc(c.title)}</b>
           <i>第 ${(c.lastPage || 0) + 1} 页 · ${pct}%</i>
-          <span class="cont-bar"><i style="width:${pct}%"></i></span>
+          <span class="cont-bar"><span class="cont-fill" style="width:${pct}%"></span></span>
         </span>
         <span class="cont-go">
           <svg viewBox="0 0 24 24" fill="none"><path d="M8 5.5v13l10-6.5z" fill="currentColor"/></svg>

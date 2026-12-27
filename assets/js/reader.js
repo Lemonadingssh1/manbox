@@ -15,7 +15,7 @@ const S = {
   zoom: 1,
   panX: 0,
   panY: 0,
-  zoomPage: null,
+  panAt: 0,
   urls: new Map(),
   pointers: new Map(),
   drag: null,
@@ -35,6 +35,10 @@ const S = {
 };
 
 let el = {};
+/* 翻页模式复用已经加载好的页面元素，避免每次翻页重建导致图片闪一下 */
+const pageCache = new Map();
+/* 滚动模式下用来锚定当前页，图片陆续加载时补偿位移 */
+let anchor = null;
 
 export function isReaderOpen() {
   return S.active;
@@ -78,6 +82,7 @@ export async function closeReader() {
   if (!S.active) return;
   await saveProgress(true);
   S.active = false;
+  resetZoom(false);
   el.reader.hidden = true;
   document.body.classList.remove('is-locked', 'reader-open');
   if (S.io) { S.io.disconnect(); S.io = null; }
@@ -127,22 +132,43 @@ async function pageBlob(idx) {
 function dropURLs() {
   S.urls.forEach((rec) => { if (rec.url) URL.revokeObjectURL(rec.url); });
   S.urls.clear();
+  pageCache.clear();
+  anchor = null;
 }
 
-function cleanupURLs(keep) {
-  const keepSet = new Set(keep);
+function cleanupURLs() {
+  const keep = new Set();
+  for (let i = S.index - 2; i <= S.index + 2; i++) {
+    if (i >= 0 && i < S.pages) keep.add(i);
+  }
   for (const [idx, rec] of S.urls) {
-    if (keepSet.has(idx)) continue;
+    if (keep.has(idx)) continue;
     if (rec.url) URL.revokeObjectURL(rec.url);
     S.urls.delete(idx);
   }
 }
 
+function pruneCache() {
+  if (S.mode === 'vertical') { pageCache.clear(); return; }
+  for (const idx of [...pageCache.keys()]) {
+    if (Math.abs(idx - S.index) > 2) pageCache.delete(idx);
+  }
+}
+
 function makePage(idx, { lazy = false } = {}) {
+  const cacheable = S.mode !== 'vertical';
+  if (cacheable) {
+    const cached = pageCache.get(idx);
+    if (cached) {
+      cached.classList.toggle('fit-width', S.fit === 'width');
+      if (!lazy && cached.dataset.loaded !== '1') loadPage(cached, idx);
+      return cached;
+    }
+  }
   const page = document.createElement('div');
   page.className = 'rd-page';
   page.dataset.idx = String(idx);
-  if (S.fit === 'width' && S.mode !== 'vertical') page.classList.add('fit-width');
+  if (S.fit === 'width') page.classList.add('fit-width');
   const zoom = document.createElement('div');
   zoom.className = 'rd-zoom';
   const img = document.createElement('img');
@@ -153,6 +179,7 @@ function makePage(idx, { lazy = false } = {}) {
   layer.className = 'tx-layer';
   zoom.append(img, layer);
   page.append(zoom);
+  if (cacheable) pageCache.set(idx, page);
   if (!lazy) loadPage(page, idx);
   return page;
 }
@@ -166,6 +193,7 @@ function renderMissing(page, idx) {
   </div>`;
   page.querySelector('button').addEventListener('click', (e) => {
     e.stopPropagation();
+    pageCache.delete(idx);
     page.classList.remove('is-missing');
     page.innerHTML = '';
     const fresh = makePage(idx);
@@ -182,12 +210,13 @@ function loadPage(page, idx) {
     img.src = url;
     img.addEventListener('load', () => {
       img.classList.add('is-ready');
-      // 只把缩放应用在正在放大的那一页
-      if (S.zoomPage === page) applyZoom(page);
+      page.classList.add('is-ready');
       if (S.tr && S.trIdx === idx) paintOverlay(page, S.tr);
+      if (S.mode === 'vertical') requestAnimationFrame(settleAfterLayout);
     }, { once: true });
     img.addEventListener('error', () => {
       img.classList.remove('is-ready');
+      page.classList.remove('is-ready');
     }, { once: true });
   }).catch(() => {
     page.dataset.loaded = '0';
@@ -195,36 +224,49 @@ function loadPage(page, idx) {
   });
 }
 
-/* ---------- 缩放：只作用于当前页 ---------- */
-function currentPage() {
-  return currentPageEl();
-}
-
-function applyZoom(page) {
-  const target = page || S.zoomPage || currentPage();
-  if (!target) return;
-  if (!page) S.zoomPage = target;
-  const z = target.querySelector('.rd-zoom');
-  if (!z) return;
-  z.style.transition = 'none';
-  z.style.transform = `translate(${S.panX}px, ${S.panY}px) scale(${S.zoom})`;
+/* ---------- 缩放：整个画面一起放大，排版保持不动 ---------- */
+function applyZoom(animate = false) {
+  if (!el.view) return;
+  el.view.style.transition = animate ? 'transform .24s var(--ease)' : 'none';
+  el.view.style.transform = `translate3d(${S.panX}px, ${S.panY}px, 0) scale(${S.zoom})`;
+  el.reader.classList.toggle('is-zoomed', S.zoom > 1.001);
+  if (S.zoom <= 1.001) el.reader.classList.remove('is-panning');
 }
 
 function clampPan() {
-  const maxX = (stageW() * (S.zoom - 1)) / 2;
-  const maxY = (window.innerHeight * (S.zoom - 1)) / 2;
-  S.panX = clamp(S.panX, -maxX, maxX);
-  S.panY = clamp(S.panY, -maxY, maxY);
+  const W = el.stage.clientWidth || window.innerWidth;
+  const H = el.stage.clientHeight || window.innerHeight;
+  S.panX = clamp(S.panX, W - W * S.zoom, 0);
+  S.panY = clamp(S.panY, H - H * S.zoom, 0);
+}
+
+/* 以画布上的 (cx, cy) 为锚点缩放，锚点下的画面保持不动 */
+function zoomAt(z, cx, cy, animate = false) {
+  const next = clamp(z, 1, 5);
+  const px = (cx - S.panX) / S.zoom;
+  const py = (cy - S.panY) / S.zoom;
+  S.zoom = next;
+  if (next <= 1.001) {
+    S.zoom = 1;
+    S.panX = 0;
+    S.panY = 0;
+  } else {
+    S.panX = cx - next * px;
+    S.panY = cy - next * py;
+  }
+  clampPan();
+  applyZoom(animate);
 }
 
 function resetZoom(animate = true) {
   S.zoom = 1; S.panX = 0; S.panY = 0;
-  const page = S.zoomPage;
-  S.zoomPage = null;
-  const z = page ? page.querySelector('.rd-zoom') : null;
-  if (!z) return;
-  z.style.transition = animate ? 'transform .24s var(--ease)' : 'none';
-  z.style.transform = 'translate(0px,0px) scale(1)';
+  S.pinch = null;
+  applyZoom(animate);
+}
+
+function stagePoint(e) {
+  const r = el.stage.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
 }
 
 /* ---------- 翻页（左右滑） ---------- */
@@ -248,7 +290,9 @@ function renderTrack() {
   el.flip.style.transition = 'none';
   el.flip.style.transform = `translate3d(${-w}px,0,0)`;
   void el.flip.offsetWidth;
-  cleanupURLs(order.filter((i) => i >= 0 && i < S.pages));
+  cleanupURLs();
+  pruneCache();
+  preloadNeighbors();
   resetZoom(false);
 }
 
@@ -287,7 +331,24 @@ function go(delta) {
 }
 
 /* ---------- 滚动模式 ---------- */
+function captureAnchor() {
+  if (S.mode !== 'vertical') { anchor = null; return; }
+  const page = el.scroll.querySelector(`.rd-page[data-idx="${S.index}"]`);
+  anchor = page ? { el: page, top: page.offsetTop } : null;
+}
+
+/* 上面的图片陆续加载会改变高度，这里补偿滚动位置，避免画面自己往上跑 */
+function settleAfterLayout() {
+  if (!anchor || !anchor.el || S.mode !== 'vertical' || !S.active) return;
+  const top = anchor.el.offsetTop;
+  const d = top - anchor.top;
+  if (d) el.scroll.scrollTop += d;
+  anchor.top = top;
+}
+
 function renderVertical(restore = true) {
+  pageCache.clear();
+  anchor = null;
   el.flip.hidden = true;
   el.flip.innerHTML = '';
   el.scroll.hidden = false;
@@ -312,15 +373,13 @@ function renderVertical(restore = true) {
   el.scroll.appendChild(frag);
 
   if (restore) {
-    const ratio = S.pages > 1 ? S.index / S.pages : 0;
-    let tries = 0;
-    const jump = () => {
-      if (!S.active) return;
-      const max = el.scroll.scrollHeight - el.scroll.clientHeight;
-      if (max > 0) el.scroll.scrollTop = ratio * max;
-      if (++tries < 14) setTimeout(jump, 90);
-    };
-    jump();
+    // 只定位一次；不要再反复跳，否则用户往下滚时会被拽回去
+    requestAnimationFrame(() => {
+      if (!S.active || S.mode !== 'vertical') return;
+      const target = el.scroll.querySelector(`.rd-page[data-idx="${S.index}"]`);
+      if (target) el.scroll.scrollTop = Math.max(0, target.offsetTop);
+      captureAnchor();
+    });
   }
   resetZoom(false);
   updateHud();
@@ -348,6 +407,7 @@ function onScroll() {
     const prev = S.index;
     S.index = idx;
     afterIndexChange(prev);
+    captureAnchor();
   } else {
     updateProgressOnly();
   }
@@ -394,13 +454,7 @@ function toggleShowTr() {
   S.showTr = !S.showTr;
   dropURLs();
   if (S.mode === 'vertical') {
-    const page = el.scroll.querySelector(`.rd-page[data-idx="${S.index}"]`);
-    if (page) {
-      page.dataset.loaded = '0';
-      const img = page.querySelector('img');
-      if (img) img.removeAttribute('src');
-      loadPage(page, S.index);
-    }
+    renderVertical(true);
   } else {
     renderTrack();
   }
@@ -425,7 +479,7 @@ function updateFitLabel() {
 }
 
 function afterIndexChange() {
-  resetZoom(false);
+  if (S.mode !== 'vertical') resetZoom(false);
   updateHud();
   el.hint.classList.remove('is-on');
   clearAllOverlays();
@@ -434,10 +488,13 @@ function afterIndexChange() {
   preloadNeighbors();
 }
 
+/* 提前把前后两页的图片与 DOM 建好，翻页时直接复用，不会闪 */
 function preloadNeighbors() {
   if (S.mode === 'vertical') return;
-  [S.index + 1, S.index - 1].forEach((i) => {
-    if (i >= 0 && i < S.pages) pageURL(i).catch(() => {});
+  [S.index + 1, S.index - 1, S.index + 2, S.index - 2].forEach((i) => {
+    if (i < 0 || i >= S.pages) return;
+    if (pageCache.has(i)) return;
+    makePage(i);
   });
 }
 
@@ -501,21 +558,29 @@ function onPointerDown(e) {
   S.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   try { el.stage.setPointerCapture?.(e.pointerId); } catch (err) { /* 合成事件或指针已释放 */ }
 
-  if (S.mode === 'vertical') return;
+  if (S.pointers.size === 2) {
+    S.drag = null;
+    const pts = [...S.pointers.values()];
+    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    S.pinch = {
+      startDist: dist || 1,
+      startZoom: S.zoom,
+      startPanX: S.panX,
+      startPanY: S.panY,
+    };
+    return;
+  }
 
   if (S.pointers.size === 1) {
+    // 滚动模式没放大时把滚动交给系统
+    if (S.mode === 'vertical' && S.zoom <= 1) return;
     S.drag = {
       x0: e.clientX, y0: e.clientY,
       time: Date.now(),
       moved: false,
       panX0: S.panX, panY0: S.panY,
     };
-    el.flip.style.transition = 'none';
-  } else if (S.pointers.size === 2) {
-    S.drag = null;
-    const pts = [...S.pointers.values()];
-    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-    S.pinch = { startDist: dist || 1, startZoom: S.zoom };
+    if (S.mode !== 'vertical') el.flip.style.transition = 'none';
   }
 }
 
@@ -524,16 +589,21 @@ function onPointerMove(e) {
   if (!S.pointers.has(e.pointerId)) return;
   S.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-  if (S.mode === 'vertical') return;
-
   if (S.pointers.size >= 2 && S.pinch) {
     const pts = [...S.pointers.values()];
     const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-    const ratio = dist / S.pinch.startDist;
-    S.zoom = clamp(S.pinch.startZoom * ratio, 1, 4);
+    const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+    const r = el.stage.getBoundingClientRect();
+    const cx = mid.x - r.left;
+    const cy = mid.y - r.top;
+    const z = clamp(S.pinch.startZoom * (dist / S.pinch.startDist), 1, 5);
+    const px = (cx - S.pinch.startPanX) / S.pinch.startZoom;
+    const py = (cy - S.pinch.startPanY) / S.pinch.startZoom;
+    S.zoom = z;
+    S.panX = cx - z * px;
+    S.panY = cy - z * py;
     clampPan();
     applyZoom();
-    S.drag = null;
     return;
   }
 
@@ -543,6 +613,7 @@ function onPointerMove(e) {
   if (Math.abs(dx) > 6 || Math.abs(dy) > 6) S.drag.moved = true;
 
   if (S.zoom > 1) {
+    el.reader.classList.add('is-panning');
     S.panX = S.drag.panX0 + dx;
     S.panY = S.drag.panY0 + dy;
     clampPan();
@@ -550,14 +621,14 @@ function onPointerMove(e) {
     return;
   }
 
+  if (S.mode === 'vertical') return;
+
   if (Math.abs(dx) > Math.abs(dy)) {
     const w = stageW();
-    const atStart = S.index <= 0;
     const canPrev = S.mode === 'rtl' ? S.index < S.pages - 1 : S.index > 0;
     const canNext = S.mode === 'rtl' ? S.index > 0 : S.index < S.pages - 1;
     let move = dx;
     if ((dx > 0 && !canPrev) || (dx < 0 && !canNext)) move *= 0.28;
-    void atStart;
     el.flip.style.transform = `translate3d(${-w + move}px,0,0)`;
   }
 }
@@ -568,10 +639,15 @@ function onPointerUp(e) {
   S.pointers.delete(e.pointerId);
   if (S.pointers.size < 2) S.pinch = null;
 
+  if (S.zoom > 1) {
+    S.drag = null;
+    el.reader.classList.remove('is-panning');
+    if (start && start.moved) S.panAt = Date.now();
+    return;
+  }
+
   if (S.mode === 'vertical') {
-    if (S.pointers.size === 0 && start === null) {
-      // 轻点由 click 处理
-    }
+    S.drag = null;
     return;
   }
 
@@ -591,7 +667,6 @@ function onPointerUp(e) {
     tapAt(e.clientX);
     return;
   }
-  if (S.zoom > 1) return;
 
   const threshold = Math.max(56, w * 0.15);
   if (dx <= -threshold) commitFlip(-1);
@@ -600,15 +675,35 @@ function onPointerUp(e) {
 }
 
 function onWheel(e) {
-  if (!S.active || S.mode === 'vertical') return;
+  if (!S.active) return;
   if (e.ctrlKey || e.metaKey) {
     e.preventDefault();
-    S.zoom = clamp(S.zoom + (e.deltaY > 0 ? -0.2 : 0.2), 1, 4);
+    const p = stagePoint(e);
+    zoomAt(S.zoom + (e.deltaY > 0 ? -0.25 : 0.25), p.x, p.y);
+    return;
+  }
+  if (S.zoom > 1) {
+    e.preventDefault();
+    S.panX -= e.deltaX;
+    S.panY -= e.deltaY;
     clampPan();
     applyZoom();
     return;
   }
-  if (S.zoom > 1) return;
+  // 翻页模式下「适宽」会把长图裁出屏幕，先用滚轮把这一页看完再翻页
+  if (S.mode !== 'vertical' && S.fit === 'width') {
+    const page = currentPageEl();
+    if (page && page.scrollHeight > page.clientHeight) {
+      const atTop = page.scrollTop <= 0;
+      const atBottom = page.scrollTop + page.clientHeight >= page.scrollHeight - 1;
+      if ((e.deltaY > 0 && !atBottom) || (e.deltaY < 0 && !atTop)) {
+        e.preventDefault();
+        page.scrollTop += e.deltaY;
+        return;
+      }
+    }
+  }
+  if (S.mode === 'vertical') return;
   const now = Date.now();
   if (now - S.wheelAt < 300) return;
   if (Math.abs(e.deltaY) < 8) return;
@@ -745,13 +840,7 @@ async function runLocal() {
     dropURLs();
     if (S.index === idx) {
       if (S.mode === 'vertical') {
-        const page = el.scroll.querySelector(`.rd-page[data-idx="${idx}"]`);
-        if (page) {
-          page.dataset.loaded = '0';
-          const img = page.querySelector('img');
-          if (img) img.removeAttribute('src');
-          loadPage(page, idx);
-        }
+        renderVertical(true);
       } else {
         renderTrack();
       }
@@ -798,7 +887,9 @@ async function changeMode(mode) {
   if (mode === S.mode) return;
   const keep = S.index;
   S.mode = mode;
-  S.zoom = 1; S.panX = 0; S.panY = 0;
+  resetZoom(false);
+  pageCache.clear();
+  anchor = null;
   S.index = keep;
   setSelector(el.modes, mode);
   el.hint.textContent = mode === 'vertical' ? '上下滚动' : (mode === 'rtl' ? '向右滑 · 下一页' : '向左滑 · 下一页');
@@ -827,10 +918,19 @@ function bind() {
   el.fit.addEventListener('click', () => {
     S.fit = S.fit === 'contain' ? 'width' : 'contain';
     updateFitLabel();
-    if (S.mode !== 'vertical') {
-      $$('.rd-page', el.flip).forEach((p) => p.classList.toggle('fit-width', S.fit === 'width'));
-      resetZoom(false);
+    const want = S.fit === 'width';
+    if (S.mode === 'vertical') {
+      const cur = el.scroll.querySelector(`.rd-page[data-idx="${S.index}"]`);
+      $$('.rd-page', el.scroll).forEach((p) => p.classList.toggle('fit-width', want));
+      // 换了适配方式高度会变，保持当前页还停在原位
+      if (cur) {
+        el.scroll.scrollTop = Math.max(0, cur.offsetTop);
+        anchor = { el: cur, top: cur.offsetTop };
+      }
+    } else {
+      $$('.rd-page', el.flip).forEach((p) => p.classList.toggle('fit-width', want));
     }
+    resetZoom(false);
     if (S.comic) { S.comic.fit = S.fit; putComic(S.comic); }
   });
 
@@ -847,20 +947,20 @@ function bind() {
     S.pointers.delete(e.pointerId);
     S.drag = null;
     S.pinch = null;
-    if (S.mode !== 'vertical') snapBack();
+    if (S.mode !== 'vertical' && S.zoom <= 1) snapBack();
   });
   el.stage.addEventListener('wheel', onWheel, { passive: false });
   el.stage.addEventListener('dblclick', (e) => {
     e.preventDefault();
     if (S.zoom > 1) resetZoom();
     else {
-      S.zoom = 2.2;
-      clampPan();
-      applyZoom();
+      const p = stagePoint(e);
+      zoomAt(2.2, p.x, p.y, true);
     }
   });
   el.stage.addEventListener('click', (e) => {
     if (e.target.closest('.rd-missing')) return;
+    if (Date.now() - S.panAt < 320) return;
     if (S.mode !== 'vertical') return;
     if (e.target.closest('.tx-box')) return;
     toggleChrome();
@@ -886,7 +986,9 @@ function bind() {
     if (!S.active) return;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      if (S.mode === 'vertical') { resetZoom(false); return; }
+      clampPan();
+      applyZoom(false);
+      if (S.mode === 'vertical') { captureAnchor(); return; }
       const y = S.index;
       renderTrack();
       S.index = y;
@@ -907,6 +1009,7 @@ export function initReader() {
   el = {
     reader: $('#reader'),
     stage: $('#rd-stage'),
+    view: $('#rd-view'),
     flip: $('#rd-flip'),
     scroll: $('#rd-scroll'),
     hint: $('#rd-hint'),
