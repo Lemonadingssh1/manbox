@@ -9,7 +9,7 @@ on:
 jobs:
   ios:
     name: iOS IPA
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       # 配了证书就用签名版，否则只出未签名 IPA
       HAS_SIGNING: ${{ secrets.BUILD_CERTIFICATE_BASE64 != '' }}
