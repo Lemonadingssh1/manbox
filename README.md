@@ -3,11 +3,13 @@
 一个安静的私人漫画室：把书带进来，它只记你读到哪一页。不需要账号，没有推荐流。
 
 - **Windows**：Electron 无边框 Fluent 窗口 + NSIS 安装包
-- **Android**：Capacitor 打包的 APK（已签名）
-- **iOS**：Capacitor 工程 + Xcode / CI 构建
-- 三端共用同一套 IndexedDB 数据格式，配合自带的 Node 同步服务换设备接着读
+- **Android / HarmonyOS 4**：Capacitor 打包的 APK（已签名）
+- **iOS / iPadOS**：Capacitor 工程 + Xcode / CI 构建，同一个 IPA 通用
+- **Linux**：Electron AppImage / deb（GitHub Actions 构建）
+- **HarmonyOS NEXT**：`harmony/` 里的 ArkTS WebView 工程，用 DevEco Studio 签名编译
+- 六端共用同一套 IndexedDB 数据格式，配合自带的 Node 同步服务换设备接着读
 
-当前版本 **1.2.1**：阅读器缩放改为整幅画面放大（桌面可拖拽平移），修好整页 / 适宽切换、滚动模式进入后回跳、翻页闪图与继续阅读进度条；设置页改成多栏瀑布，取消大块空白。
+当前版本 **1.2.2**：滚动模式可以一直上下拖动，Electron 竖屏真正收成手机尺寸；新增出版日期与「一键填写信息」（粘贴 18comic 相册链接，自动识别作者、标签、出版日期、序列号，并繁转简）。
 
 ---
 
@@ -37,9 +39,11 @@
 
 | 平台 | 产物 | 位置 |
 | --- | --- | --- |
-| Windows x64 | `Manbox-Setup-1.2.1.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
-| Android | `Manbox-1.2.1.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
-| iOS | Xcode 工程，需在 macOS 上签名后安装 | `ios/App/App.xcodeproj` |
+| Windows x64 | `Manbox-Setup-1.2.2.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
+| Android / HarmonyOS 4 | `Manbox-1.2.2.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
+| iOS / iPadOS | `Manbox-1.2.2.ipa`（未签名，需自签安装） | `dist/ios/` |
+| Linux x64 | `Manbox-1.2.2-*.AppImage` / `.deb`（CI 构建，不含本地核心） | `dist/linux/` |
+| HarmonyOS NEXT | `harmony/` 工程 + `dist/harmony/` 离线包，需 DevEco Studio 配置签名后编译 | `harmony/` |
 
 Windows 首次运行若被 SmartScreen 拦下：更多信息 → 仍要运行（安装包暂未做代码签名）。
 

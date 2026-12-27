@@ -227,15 +227,15 @@ function bindElectron() {
   $('#cap-max').addEventListener('click', () => bridge.window('maximize'));
   $('#cap-close').addEventListener('click', () => bridge.window('close'));
 
-  // 竖屏模式：窗口收成手机比例，一屏读完整页
+  // 竖屏模式：窗口收成手机尺寸，界面与手机端一致
   const portrait = $('#cap-portrait');
-  if (portrait) {
-    portrait.addEventListener('click', async () => {
-      const on = await bridge.window('portrait');
-      portrait.classList.toggle('is-on', !!on);
-      document.body.classList.toggle('is-portrait', !!on);
-    });
-  }
+  const togglePortrait = async () => {
+    const on = await bridge.window('portrait');
+    if (portrait) portrait.classList.toggle('is-on', !!on);
+    document.body.classList.toggle('is-portrait', !!on);
+  };
+  if (portrait) portrait.addEventListener('click', togglePortrait);
+  $('#portrait-exit')?.addEventListener('click', togglePortrait);
 }
 
 function registerSW() {

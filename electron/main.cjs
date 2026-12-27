@@ -4,6 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
+const { fetchAlbum } = require('./album-meta.cjs');
 
 let win = null;
 let portrait = false;
@@ -299,22 +300,33 @@ ipcMain.handle('win:maximize', () => {
 });
 ipcMain.handle('win:close', () => win && win.close());
 
-/* 竖屏模式：把窗口收成手机比例，一屏读完整页 */
+/* 竖屏模式：把窗口收成手机尺寸，界面与手机端一致 */
 ipcMain.handle('win:portrait', () => {
   if (!win) return false;
   if (!portrait) {
     restoreBounds = win.getBounds();
-    const height = Math.max(640, Math.min(920, restoreBounds.height || 840));
-    const width = Math.round(height * 0.475);
+    const height = Math.max(640, Math.min(900, restoreBounds.height || 840));
+    const width = Math.round(height * 0.462);
     win.unmaximize();
+    win.setMinimumSize(360, 520);
     win.setSize(width, height, true);
     win.center();
     portrait = true;
   } else {
+    win.setMinimumSize(940, 620);
     if (restoreBounds) win.setBounds(restoreBounds, true);
     portrait = false;
   }
   return portrait;
+});
+
+/* 18comic 相册信息：主进程抓，绕开浏览器 CORS */
+ipcMain.handle('meta:album', async (_e, url) => {
+  try {
+    return { ok: true, data: await fetchAlbum(url) };
+  } catch (err) {
+    return { ok: false, error: err.message || '抓取失败' };
+  }
 });
 
 /* 找本机正在跑的同步服务：枚举局域网 IPv4，逐个探 /api/health */

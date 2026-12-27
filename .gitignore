@@ -4,6 +4,13 @@ www/
 data/
 native/target/
 build/icon.png
+harmony/entry/src/main/resources/rawfile/
+harmony/entry/src/main/resources/base/media/icon.png
+harmony/AppScope/resources/base/media/app_icon.png
+harmony/**/build/
+harmony/.hvigor/
+harmony/oh_modules/
+harmony/**/oh_modules/
 *.pfx
 *.p12
 *.cer

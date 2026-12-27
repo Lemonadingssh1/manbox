@@ -1,0 +1,29 @@
+{
+  "appId": "com.manbox.app",
+  "productName": "漫匣",
+  "copyright": "Copyright © 2026 Manbox",
+  "directories": {
+    "output": "dist",
+    "buildResources": "build"
+  },
+  "files": [
+    "index.html",
+    "manifest.webmanifest",
+    "sw.js",
+    "server.js",
+    "assets/**/*",
+    "icons/**/*",
+    "electron/**/*",
+    "package.json"
+  ],
+  "linux": {
+    "target": [
+      "AppImage",
+      "deb"
+    ],
+    "category": "Graphics",
+    "icon": "build/icon.png",
+    "executableName": "manbox",
+    "artifactName": "Manbox-${version}-${arch}.${ext}"
+  }
+}

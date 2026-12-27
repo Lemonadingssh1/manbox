@@ -11,6 +11,7 @@ import { readZipImages } from './zip.js';
 import { demoComics } from './demo.js';
 import { openReader, isReaderOpen } from './reader.js';
 import { prefs, savePrefs } from './prefs.js';
+import { fetchAlbumMeta } from './album.js';
 
 let comics = [];
 let filtered = [];
@@ -134,7 +135,7 @@ function applyFilter() {
   const q = ($('#search')?.value || '').trim().toLowerCase();
   filtered = q
     ? comics.filter((c) => {
-      const hay = [c.title, c.author, (c.tags || []).join(' '), c.serial].filter(Boolean).join(' ').toLowerCase();
+      const hay = [c.title, c.author, (c.tags || []).join(' '), c.serial, c.publishedAt].filter(Boolean).join(' ').toLowerCase();
       return hay.includes(q);
     })
     : comics;
@@ -394,7 +395,7 @@ function renderDetail(c) {
   const tags = (c.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
   $('#sheet-body').innerHTML = `
     ${detailCoverURL ? `<img class="dt-cover" src="${detailCoverURL}" alt="${esc(c.title)}" />` : ''}
-    <p class="dt-kicker">VOL ${esc(c.serial || '—')} · ${fmtDate(c.createdAt)}</p>
+    <p class="dt-kicker">VOL ${esc(c.serial || '—')}${c.publishedAt ? ` · 出版 ${esc(c.publishedAt)}` : ''} · ${fmtDate(c.createdAt)}</p>
     <h2 class="dt-title">${esc(c.title)}</h2>
     <p class="dt-author">${esc(c.author || '佚名')}</p>
     ${tags ? `<div class="dt-tags">${tags}</div>` : ''}
@@ -424,6 +425,14 @@ function renderEdit(c) {
     <p class="dt-kicker">EDIT · 编辑元数据</p>
     <h2 class="dt-title">编辑信息</h2>
     <div class="form-grid" style="margin-top:18px">
+      <div class="field album-fill">
+        <label for="ed-album">一键填写信息</label>
+        <div class="album-row">
+          <input id="ed-album" type="url" placeholder="https://18comic.vip/album/394020" spellcheck="false" />
+          <button class="btn sm" type="button" data-act="album-fill">识别</button>
+        </div>
+        <p class="album-hint" id="ed-album-hint">粘贴 18comic 相册链接，自动填作者、标签、出版日期和序列号。</p>
+      </div>
       <div class="field">
         <label for="ed-title">书名</label>
         <input id="ed-title" type="text" value="${esc(c.title)}" maxlength="80" />
@@ -437,6 +446,10 @@ function renderEdit(c) {
           <label for="ed-serial">序列号 / 卷</label>
           <input id="ed-serial" type="text" value="${esc(c.serial || '')}" placeholder="03" maxlength="16" />
         </div>
+      </div>
+      <div class="field">
+        <label for="ed-pub">出版日期</label>
+        <input id="ed-pub" type="date" value="${esc(c.publishedAt || '')}" />
       </div>
       <div class="field">
         <label>标签</label>
@@ -493,14 +506,50 @@ function renderTagPills() {
   });
 }
 
+async function fillAlbumMeta() {
+  const input = $('#ed-album');
+  const hint = $('#ed-album-hint');
+  const btn = document.querySelector('[data-act="album-fill"]');
+  const url = input ? input.value.trim() : '';
+  if (!url) {
+    toast('先粘贴 18comic 相册链接');
+    input?.focus();
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = '识别中…'; }
+  if (hint) { hint.classList.remove('is-error'); hint.textContent = '正在读取相册页……'; }
+  try {
+    const meta = await fetchAlbumMeta(url);
+    if (meta.serial && $('#ed-serial')) $('#ed-serial').value = meta.serial;
+    if (meta.author && $('#ed-author')) $('#ed-author').value = meta.author;
+    if (meta.publishedAt && $('#ed-pub')) $('#ed-pub').value = meta.publishedAt;
+    if (meta.tags.length) {
+      meta.tags.forEach((t) => {
+        if (t && !editTags.includes(t) && editTags.length < 12) editTags.push(t);
+      });
+      renderTagPills();
+    }
+    if (hint) {
+      hint.textContent = `已识别：作者 ${meta.author || '—'} · 标签 ${meta.tags.length} 个 · 出版 ${meta.publishedAt || '—'}`;
+    }
+    toast('信息已填入，确认后点保存');
+  } catch (err) {
+    if (hint) { hint.classList.add('is-error'); hint.textContent = `识别失败：${err.message}`; }
+    toast(err.message, 4200);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '识别'; }
+  }
+}
+
 async function saveDetail(id) {
   const c = await getComic(id);
   if (!c) return;
   const title = $('#ed-title')?.value.trim() || c.title;
   const author = $('#ed-author')?.value.trim() || '';
   const serial = $('#ed-serial')?.value.trim() || '';
+  const publishedAt = $('#ed-pub')?.value || '';
   const desc = $('#ed-desc')?.value.trim() || '';
-  Object.assign(c, { title, author, serial, desc, tags: [...editTags], updatedAt: Date.now() });
+  Object.assign(c, { title, author, serial, publishedAt, desc, tags: [...editTags], updatedAt: Date.now() });
   await putComic(c);
   await refresh();
   toast('已保存');
@@ -541,6 +590,8 @@ function bindSheet() {
     } else if (act === 'edit') {
       const c = await getComic(id);
       if (c) renderEdit(c);
+    } else if (act === 'album-fill') {
+      await fillAlbumMeta();
     } else if (act === 'cancel') {
       const c = await getComic(id);
       if (c) renderDetail(c);

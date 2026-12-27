@@ -237,6 +237,8 @@ function clampPan() {
   const W = el.stage.clientWidth || window.innerWidth;
   const H = el.stage.clientHeight || window.innerHeight;
   S.panX = clamp(S.panX, W - W * S.zoom, 0);
+  // 滚动模式纵向靠滚动，不做纵向平移，上下能一直拖
+  if (S.mode === 'vertical') { S.panY = 0; return; }
   S.panY = clamp(S.panY, H - H * S.zoom, 0);
 }
 
@@ -572,13 +574,14 @@ function onPointerDown(e) {
   }
 
   if (S.pointers.size === 1) {
-    // 滚动模式没放大时把滚动交给系统
-    if (S.mode === 'vertical' && S.zoom <= 1) return;
+    // 滚动模式没放大时，手指交给系统原生滚动；鼠标没有原生拖动滚动，这里自己滚
+    if (S.mode === 'vertical' && S.zoom <= 1 && e.pointerType === 'touch') return;
     S.drag = {
       x0: e.clientX, y0: e.clientY,
       time: Date.now(),
       moved: false,
       panX0: S.panX, panY0: S.panY,
+      scrollTop0: el.scroll.scrollTop,
     };
     if (S.mode !== 'vertical') el.flip.style.transition = 'none';
   }
@@ -612,6 +615,17 @@ function onPointerMove(e) {
   const dy = e.clientY - S.drag.y0;
   if (Math.abs(dx) > 6 || Math.abs(dy) > 6) S.drag.moved = true;
 
+  // 滚动模式：上下拖动直接滚文档，能一直滚到底；放大后左右拖动看两边
+  if (S.mode === 'vertical') {
+    if (S.zoom > 1) {
+      S.panX = S.drag.panX0 + dx;
+      clampPan();
+      applyZoom();
+    }
+    el.scroll.scrollTop = S.drag.scrollTop0 - dy;
+    return;
+  }
+
   if (S.zoom > 1) {
     el.reader.classList.add('is-panning');
     S.panX = S.drag.panX0 + dx;
@@ -620,8 +634,6 @@ function onPointerMove(e) {
     applyZoom();
     return;
   }
-
-  if (S.mode === 'vertical') return;
 
   if (Math.abs(dx) > Math.abs(dy)) {
     const w = stageW();
@@ -648,6 +660,7 @@ function onPointerUp(e) {
 
   if (S.mode === 'vertical') {
     S.drag = null;
+    if (start && start.moved) S.panAt = Date.now();
     return;
   }
 

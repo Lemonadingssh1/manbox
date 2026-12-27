@@ -1,0 +1,10 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "manbox",
+  "version": "1.2.2",
+  "description": "漫匣 HarmonyOS 壳：WebView 加载本地网页应用",
+  "main": "",
+  "author": "Manbox",
+  "license": "MIT",
+  "dependencies": {}
+}
