@@ -1,5 +1,6 @@
 /* 18comic 相册信息：桌面走主进程 / 本机服务，手机原生端直连抓取 */
 import { t2s } from './t2s.js';
+import { prefs } from './prefs.js';
 
 const HOST_RE = /(^|\.)18comic\.[a-z.]+$/i;
 
@@ -67,6 +68,17 @@ async function fromLocalServer(url) {
   return res.json();
 }
 
+async function fromHost(base, url) {
+  const res = await fetch(`${base.replace(/\/+$/, '')}/api/meta/album?url=${encodeURIComponent(url)}`, {
+    headers: { accept: 'application/json' },
+  });
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) throw new Error('这台电脑的漫匣版本还不支持识别');
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `电脑返回 ${res.status}`);
+  return data;
+}
+
 async function fetchDirect(url) {
   const res = await fetch(url, {
     headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' },
@@ -116,8 +128,10 @@ export async function fetchAlbumMeta(raw) {
       data = await fetchDirect(info.url);
     }
   } catch (err) {
-    // 只有静态托管、没有本机接口时才直连兜底；真实抓取错误直接抛给用户
+    // 静态托管没有本机接口时直连；手机端直连失败时借用同一 Wi-Fi 上的电脑
+    const host = String(prefs().lanHost || '').trim();
     if (err && err.noApi) data = await fetchDirect(info.url);
+    else if (host) data = await fromHost(host, info.url);
     else throw err;
   }
   return normalize(data || {}, info);
