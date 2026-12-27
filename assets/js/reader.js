@@ -36,6 +36,8 @@ const S = {
   aspects: {},
   userAt: 0,
   settleTimer: 0,
+  clockTimer: 0,
+  fullscreenEntered: false,
 };
 
 let el = {};
@@ -81,12 +83,63 @@ export async function openReader(comicId, startPage) {
   updateHud();
   showChrome();
   showHint();
+  startClock();
+  enterReaderFullscreen();
+}
+
+/* ---------- 阅读时钟 ---------- */
+function paintClock() {
+  if (!el.clock) return;
+  const show = prefs().readerClock !== false;
+  el.clock.hidden = !show;
+  if (!show) return;
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  el.clock.textContent = prefs().readerClockSeconds !== false
+    ? `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+    : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function startClock() {
+  stopClock();
+  paintClock();
+  S.clockTimer = setInterval(paintClock, 1000);
+}
+
+function stopClock() {
+  if (S.clockTimer) clearInterval(S.clockTimer);
+  S.clockTimer = 0;
+}
+
+/* ---------- 阅读全屏 ---------- */
+function enterReaderFullscreen() {
+  if (!prefs().readerFullscreen || !window.manbox?.window) return;
+  window.manbox.window('fullscreen', true)
+    .then((on) => { S.fullscreenEntered = !!on; })
+    .catch(() => {});
+}
+
+function exitReaderFullscreen() {
+  if (!window.manbox?.window) return;
+  const done = () => {
+    S.fullscreenEntered = false;
+    window.manbox.window('fullscreen', false).catch(() => {});
+  };
+  if (typeof window.manbox.windowState === 'function') {
+    window.manbox.windowState()
+      .then((state) => { if (state && state.fullscreen) done(); })
+      .catch(() => { if (S.fullscreenEntered) done(); });
+  } else if (S.fullscreenEntered) {
+    done();
+  }
 }
 
 export async function closeReader() {
   if (!S.active) return;
   await saveProgress(true);
   S.active = false;
+  stopClock();
+  exitReaderFullscreen();
   resetZoom(false);
   el.reader.hidden = true;
   document.body.classList.remove('is-locked', 'reader-open');
@@ -1161,6 +1214,7 @@ export function initReader() {
     localRun: $('#trans-local'),
     transClose: $('#trans-close'),
     transMeta: $('#trans-meta'),
+    clock: $('#rd-clock'),
   };
   // 手机端没有核心，只读同步过来的译图
   if (!coreAvailable() && el.localRun) el.localRun.hidden = true;

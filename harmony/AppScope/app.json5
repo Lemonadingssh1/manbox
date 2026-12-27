@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.manbox.app",
     "vendor": "manbox",
-    "versionCode": 10206,
-    "versionName": "1.2.6",
+    "versionCode": 10207,
+    "versionName": "1.2.7",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

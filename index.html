@@ -184,7 +184,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.2.6 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.2.7 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -427,6 +427,18 @@
               <span class="row-txt"><b data-i18n="settings.motion">界面动效</b><i data-i18n="settings.motionHint">翻页过渡与列表浮现。</i></span>
               <input type="checkbox" id="pref-motion" class="switch" checked />
             </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="settings.fullscreen">阅读时全屏</b><i data-i18n="settings.fullscreenHint">打开漫画时自动进入全屏（桌面版）。</i></span>
+              <input type="checkbox" id="pref-reader-fullscreen" class="switch" />
+            </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="settings.clock">显示时钟</b><i data-i18n="settings.clockHint">在阅读界面顶部显示当前时间。</i></span>
+              <input type="checkbox" id="pref-reader-clock" class="switch" />
+            </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="settings.clockSeconds">时钟精确到秒</b><i data-i18n="settings.clockSecondsHint">关闭后只显示时:分。</i></span>
+              <input type="checkbox" id="pref-reader-clock-seconds" class="switch" />
+            </div>
           </section>
 
           <section class="card">
@@ -532,7 +544,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.2.6</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.2.7</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
@@ -585,9 +597,25 @@
         <b id="rd-name">—</b>
         <i id="rd-sub">—</i>
       </div>
+      <span class="rd-clock" id="rd-clock" hidden>00:00:00</span>
       <button class="rd-icon" id="rd-sheet" aria-label="漫画信息" data-i18n-aria="reader.info">
         <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="5.6" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="18.4" r="1.5" fill="currentColor"/></svg>
       </button>
+      <div class="rd-window" id="rd-window">
+        <button class="rd-win" id="rd-win-portrait" type="button" title="竖屏 / 横屏" data-i18n-title="reader.portrait">
+          <svg viewBox="0 0 10 10"><rect x="3.1" y="1.1" width="3.8" height="7.8" rx="0.9" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+        </button>
+        <button class="rd-win" id="rd-win-min" type="button" title="最小化" data-i18n-title="reader.minimize">
+          <svg viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1"/></svg>
+        </button>
+        <button class="rd-win" id="rd-win-max" type="button" title="最大化 / 窗口化" data-i18n-title="reader.maximize">
+          <svg class="ic-max" viewBox="0 0 10 10"><rect x="1.2" y="1.2" width="7.6" height="7.6" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+          <svg class="ic-restore" viewBox="0 0 10 10"><rect x="1.2" y="2.8" width="6" height="6" fill="none" stroke="currentColor" stroke-width="1"/><path d="M3 2.8V1.2h5.8v5.8H8.8" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+        </button>
+        <button class="rd-win" id="rd-win-close" type="button" title="关闭" data-i18n-title="reader.close">
+          <svg viewBox="0 0 10 10"><path d="M1.4 1.4l7.2 7.2M8.6 1.4L1.4 8.6" stroke="currentColor" stroke-width="1"/></svg>
+        </button>
+      </div>
     </header>
 
     <div class="rd-stage" id="rd-stage">

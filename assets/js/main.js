@@ -9,7 +9,7 @@ import { detectCore } from './core.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.2.6';
+const APP_VERSION = '1.2.7';
 let currentView = 'library';
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
@@ -116,6 +116,31 @@ function bindSettings() {
     applyMotion(motion.checked);
     await savePrefs({ motion: motion.checked });
   });
+
+  // 阅读界面：全屏、时钟、秒
+  const readerFullscreen = $('#pref-reader-fullscreen');
+  if (readerFullscreen) {
+    readerFullscreen.checked = !!prefs().readerFullscreen;
+    readerFullscreen.addEventListener('change', () => savePrefs({ readerFullscreen: readerFullscreen.checked }));
+  }
+  const readerClock = $('#pref-reader-clock');
+  const clockSeconds = $('#pref-reader-clock-seconds');
+  const syncClockSeconds = () => {
+    if (!clockSeconds) return;
+    clockSeconds.disabled = !(readerClock && readerClock.checked);
+  };
+  if (readerClock) {
+    readerClock.checked = prefs().readerClock !== false;
+    readerClock.addEventListener('change', () => {
+      savePrefs({ readerClock: readerClock.checked });
+      syncClockSeconds();
+    });
+  }
+  if (clockSeconds) {
+    clockSeconds.checked = prefs().readerClockSeconds !== false;
+    clockSeconds.addEventListener('change', () => savePrefs({ readerClockSeconds: clockSeconds.checked }));
+  }
+  syncClockSeconds();
 
   // 隐私：模糊封面 / 模糊书名 / 书名换序号
   const privacyCover = $('#pref-privacy-cover');
@@ -279,19 +304,56 @@ function bindElectron() {
   const bridge = window.manbox;
   if (!bridge) return;
   document.body.classList.add('is-electron');
+
+  // 竖屏 / 最大化 / 全屏状态统一从主进程同步，按钮图标跟着变
+  const applyState = (state) => {
+    if (!state) return;
+    document.body.classList.toggle('is-portrait', !!state.portrait);
+    document.body.classList.toggle('is-maximized', !!state.maximized);
+    const cap = $('#cap-portrait');
+    if (cap) {
+      cap.classList.toggle('is-on', !!state.portrait);
+      cap.title = state.portrait ? t('reader.landscape') : t('reader.portrait');
+      cap.setAttribute('aria-label', cap.title);
+    }
+    const rdPortrait = $('#rd-win-portrait');
+    if (rdPortrait) {
+      rdPortrait.title = state.portrait ? t('reader.landscape') : t('reader.portrait');
+    }
+  };
+  const refreshState = () => {
+    if (typeof bridge.windowState === 'function') {
+      bridge.windowState().then(applyState).catch(() => {});
+    }
+  };
+
   $('#cap-min').addEventListener('click', () => bridge.window('minimize'));
-  $('#cap-max').addEventListener('click', () => bridge.window('maximize'));
+  $('#cap-max').addEventListener('click', () => bridge.window('maximize').catch(() => {}).finally(refreshState));
   $('#cap-close').addEventListener('click', () => bridge.window('close'));
 
-  // 竖屏模式：窗口收成手机尺寸，界面与手机端一致
-  const portrait = $('#cap-portrait');
   const togglePortrait = async () => {
-    const on = await bridge.window('portrait');
-    if (portrait) portrait.classList.toggle('is-on', !!on);
-    document.body.classList.toggle('is-portrait', !!on);
+    try {
+      const next = await bridge.window('portrait');
+      if (next && typeof next === 'object') applyState(next);
+      else refreshState();
+    } catch (e) {
+      refreshState();
+    }
   };
-  if (portrait) portrait.addEventListener('click', togglePortrait);
+  $('#cap-portrait')?.addEventListener('click', togglePortrait);
   $('#portrait-exit')?.addEventListener('click', togglePortrait);
+  $('#rd-win-portrait')?.addEventListener('click', togglePortrait);
+
+  // 阅读界面里的窗口按钮
+  $('#rd-win-min')?.addEventListener('click', () => bridge.window('minimize'));
+  $('#rd-win-max')?.addEventListener('click', () => bridge.window('maximize').catch(() => {}).finally(refreshState));
+  $('#rd-win-close')?.addEventListener('click', () => bridge.window('close'));
+
+  if (typeof bridge.onWindowState === 'function') bridge.onWindowState(applyState);
+  if (typeof bridge.onMaximizeChange === 'function') {
+    bridge.onMaximizeChange((max) => document.body.classList.toggle('is-maximized', !!max));
+  }
+  refreshState();
 }
 
 function registerSW() {

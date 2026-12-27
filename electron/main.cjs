@@ -1,5 +1,5 @@
 /* Electron 主进程：无边框 Fluent 窗口 + 自绘标题栏 + 内置译制核心 */
-const { app, BrowserWindow, ipcMain, Menu, shell, net } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, screen } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -8,6 +8,26 @@ const { spawn } = require('node:child_process');
 let win = null;
 let portrait = false;
 let restoreBounds = null;
+let restoreMaximized = false;
+let restoreFullscreen = false;
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function winState() {
+  if (!win || win.isDestroyed()) {
+    return { portrait: false, maximized: false, fullscreen: false };
+  }
+  return {
+    portrait,
+    maximized: win.isMaximized(),
+    fullscreen: win.isFullScreen(),
+  };
+}
+
+function sendWinState() {
+  if (!win || win.isDestroyed()) return;
+  try { win.webContents.send('win:state', winState()); } catch (e) { /* 窗口正在关闭 */ }
+}
 
 /* ---------- 内置译制核心（manbox-core.exe，无窗口常驻） ---------- */
 let core = null;
@@ -280,9 +300,12 @@ function createWindow() {
 
   const sendMax = () => {
     if (win && !win.isDestroyed()) win.webContents.send('win:maximized', win.isMaximized());
+    sendWinState();
   };
   win.on('maximize', sendMax);
   win.on('unmaximize', sendMax);
+  win.on('enter-full-screen', sendWinState);
+  win.on('leave-full-screen', sendWinState);
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) shell.openExternal(url);
@@ -291,33 +314,71 @@ function createWindow() {
 }
 
 ipcMain.handle('win:minimize', () => win && win.minimize());
-ipcMain.handle('win:maximize', () => {
+ipcMain.handle('win:maximize', async () => {
   if (!win) return false;
+  if (portrait) {
+    await togglePortrait(false);
+    if (!win.isMaximized()) win.maximize();
+    sendWinState();
+    return win.isMaximized();
+  }
   if (win.isMaximized()) win.unmaximize();
   else win.maximize();
+  sendWinState();
   return win.isMaximized();
 });
 ipcMain.handle('win:close', () => win && win.close());
-
-/* 竖屏模式：把窗口收成手机尺寸，界面与手机端一致 */
-ipcMain.handle('win:portrait', () => {
+ipcMain.handle('win:state', () => winState());
+ipcMain.handle('win:fullscreen', (_e, on) => {
   if (!win) return false;
-  if (!portrait) {
-    restoreBounds = win.getBounds();
-    const height = Math.max(640, Math.min(900, restoreBounds.height || 840));
+  win.setFullScreen(!!on);
+  sendWinState();
+  return win.isFullScreen();
+});
+
+async function togglePortrait(force) {
+  if (!win || win.isDestroyed()) return winState();
+  const next = typeof force === 'boolean' ? force : !portrait;
+  if (next === portrait) return winState();
+
+  if (next) {
+    // 先记住「正常」尺寸与窗口状态；最大化 / 全屏时 getBounds 不可靠
+    restoreBounds = win.getNormalBounds();
+    restoreMaximized = win.isMaximized();
+    restoreFullscreen = win.isFullScreen();
+    if (restoreFullscreen) {
+      win.setFullScreen(false);
+      await wait(140);
+    }
+    if (restoreMaximized) {
+      win.unmaximize();
+      await wait(90);
+    }
+    const display = screen.getDisplayMatching(restoreBounds || win.getBounds());
+    const area = display.workArea;
+    const height = Math.max(560, Math.min(900, area.height - 80));
     const width = Math.round(height * 0.462);
-    win.unmaximize();
     win.setMinimumSize(360, 520);
-    win.setSize(width, height, true);
-    win.center();
+    win.setBounds({
+      x: Math.round(area.x + (area.width - width) / 2),
+      y: Math.round(area.y + (area.height - height) / 2),
+      width,
+      height,
+    }, true);
     portrait = true;
   } else {
-    win.setMinimumSize(940, 620);
-    if (restoreBounds) win.setBounds(restoreBounds, true);
     portrait = false;
+    if (restoreBounds) win.setBounds(restoreBounds, true);
+    win.setMinimumSize(940, 620);
+    if (restoreMaximized) win.maximize();
+    if (restoreFullscreen) win.setFullScreen(true);
   }
-  return portrait;
-});
+  sendWinState();
+  return winState();
+}
+
+/* 竖屏模式：把窗口收成手机尺寸，界面与手机端一致 */
+ipcMain.handle('win:portrait', async () => togglePortrait());
 
 /* 找本机正在跑的同步服务：枚举局域网 IPv4，逐个探 /api/health */
 ipcMain.handle('sync:info', () => {

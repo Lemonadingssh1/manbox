@@ -2,12 +2,17 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('manbox', {
   isElectron: true,
-  window: (action) => {
+  window: (action, value) => {
     if (action === 'minimize') return ipcRenderer.invoke('win:minimize');
     if (action === 'maximize') return ipcRenderer.invoke('win:maximize');
     if (action === 'portrait') return ipcRenderer.invoke('win:portrait');
+    if (action === 'fullscreen') return ipcRenderer.invoke('win:fullscreen', !!value);
     if (action === 'close') return ipcRenderer.invoke('win:close');
     return Promise.resolve();
+  },
+  windowState: () => ipcRenderer.invoke('win:state'),
+  onWindowState: (cb) => {
+    ipcRenderer.on('win:state', (_e, state) => cb(state));
   },
   onMaximizeChange: (cb) => {
     ipcRenderer.on('win:maximized', (_e, value) => cb(value));

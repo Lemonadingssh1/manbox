@@ -23,6 +23,12 @@ let coverURLs = [];
 let detailCoverURL = null;
 let currentDetailId = null;
 let closeTimer = 0;
+let dragDepth = 0;
+
+function resetDragState() {
+  dragDepth = 0;
+  document.body.classList.remove('is-dragging');
+}
 let editTags = [];
 
 const continueLimit = 8;
@@ -446,6 +452,7 @@ async function renderSettingsData() {
 
 /* ---------- 导入 ---------- */
 export async function importFiles(fileList) {
+  resetDragState();
   const files = Array.from(fileList || []).filter((f) => !isWebPage(f));
   if (!files.length) {
     toast(t('import.pick'));
@@ -652,11 +659,55 @@ function renderDetail(c, volumes = []) {
   const volInput = $('#ed-volume-file');
   if (volInput) {
     volInput.addEventListener('change', () => {
-      const files = volInput.files;
-      if (files && files.length) addVolumes(files);
+      const files = Array.from(volInput.files || []);
       volInput.value = '';
+      if (files.length) addVolumes(files);
     });
   }
+
+  // 分卷条：直接把压缩包拖进来就会接在系列后面
+  const strip = $('.vol-strip');
+  if (strip) {
+    const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+    strip.addEventListener('dragenter', (e) => {
+      stop(e);
+      strip.classList.add('is-drop');
+      resetDragState();
+    });
+    strip.addEventListener('dragover', stop);
+    strip.addEventListener('dragleave', (e) => {
+      if (!strip.contains(e.relatedTarget)) strip.classList.remove('is-drop');
+    });
+    strip.addEventListener('drop', (e) => {
+      stop(e);
+      strip.classList.remove('is-drop');
+      resetDragState();
+      const files = Array.from(e.dataTransfer?.files || []);
+      const pages = files.filter(isWebPage);
+      const zips = files.filter((f) => /\.(zip|cbz)$/i.test(f.name));
+      if (zips.length) addVolumes(zips);
+      else if (pages.length) handlePageDrop(pages[0]);
+      else toast(t('series.needZip'), 4200);
+    });
+  }
+}
+
+/* 拖入网页文件：编辑面板直接填；详情里先切到编辑再填 */
+async function handlePageDrop(file) {
+  if ($('#ed-album-file')) {
+    fillAlbumFile(file);
+    return;
+  }
+  if (currentDetailId) {
+    const c = await getComic(currentDetailId);
+    if (c) {
+      renderEdit(c);
+      await new Promise((r) => setTimeout(r, 80));
+      fillAlbumFile(file);
+      return;
+    }
+  }
+  toast(t('edit.dropFileHint'), 4200);
 }
 
 /* 把当前这本标记成多卷系列的第一卷 */
@@ -675,11 +726,15 @@ async function makeSeries(c) {
 
 /* 一次可以选多个压缩包，一个包算一卷，按顺序接在后面 */
 async function addVolumes(files) {
-  const c = currentDetailId ? await getComic(currentDetailId) : null;
-  if (!c || !c.seriesId) return;
+  // 先拿到文件列表再等数据库：清空 input 会把 FileList 一起清掉
   const list = Array.from(files || []).filter((f) => /\.(zip|cbz)$/i.test(f.name));
   if (!list.length) {
     toast(t('series.needZip'), 4200);
+    return;
+  }
+  const c = currentDetailId ? await getComic(currentDetailId) : null;
+  if (!c || !c.seriesId) {
+    toast(t('series.needSeries'), 4200);
     return;
   }
   const existing = comics.filter((x) => x.seriesId === c.seriesId);
@@ -1065,8 +1120,7 @@ function bindToolbar() {
 
   $('#btn-demo')?.addEventListener('click', importDemo);
 
-  // 拖拽导入
-  let dragDepth = 0;
+  // 拖拽：网页文件优先，漫画按落点分流
   window.addEventListener('dragenter', (e) => {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
     dragDepth++;
@@ -1079,20 +1133,34 @@ function bindToolbar() {
     dragDepth = Math.max(0, dragDepth - 1);
     if (!dragDepth) document.body.classList.remove('is-dragging');
   });
+  // 拖拽结束 / 失焦 / 任何落点都强制收掉拖拽提示，避免卡在「松手」画面
+  window.addEventListener('dragend', resetDragState);
+  window.addEventListener('blur', resetDragState);
+  window.addEventListener('drop', resetDragState, true);
+
   window.addEventListener('drop', (e) => {
     e.preventDefault();
-    dragDepth = 0;
-    document.body.classList.remove('is-dragging');
+    resetDragState();
     const files = Array.from(e.dataTransfer?.files || []);
     if (!files.length) return;
-    // 网页文件不是漫画：编辑面板开着就填信息，否则提示去哪用
     const pages = files.filter(isWebPage);
     const rest = files.filter((f) => !isWebPage(f));
-    if (pages.length) {
-      if ($('#ed-album-file')) fillAlbumFile(pages[0]);
-      else toast(t('edit.dropFileHint'), 4200);
+    // 网页文件永远先按相册信息处理，不会进漫画导入
+    if (pages.length) handlePageDrop(pages[0]);
+    if (!rest.length) return;
+
+    const inSheet = !!(e.target.closest && e.target.closest('.sheet'));
+    if (inSheet) {
+      const zips = rest.filter((f) => /\.(zip|cbz)$/i.test(f.name));
+      if (zips.length) {
+        if ($('.vol-strip')) addVolumes(zips);
+        else toast(t('series.needSeries'), 4200);
+      } else {
+        toast(t('series.needZip'), 4200);
+      }
+      return;
     }
-    if (rest.length) importFiles(rest);
+    importFiles(rest);
   });
 
   window.addEventListener('manbox:reader-detail', (e) => {

@@ -1620,7 +1620,7 @@ body.is-dragging::after {
 .dlg-scrim {
   position: fixed;
   inset: 0;
-  z-index: 190;
+  z-index: 1190;
   background: rgba(12, 12, 14, .38);
   backdrop-filter: blur(4px);
   opacity: 0;
@@ -1630,7 +1630,7 @@ body.is-dragging::after {
 .confirm {
   position: fixed;
   inset: 0;
-  z-index: 200;
+  z-index: 1200;
   display: grid;
   place-items: center;
   padding: 24px;
@@ -1686,6 +1686,51 @@ body.is-dragging::after {
   filter: brightness(1.07);
 }
 body.is-dialog { overflow: hidden; }
+
+/* 阅读器顶部：时钟与桌面窗口按钮 */
+.rd-clock {
+  flex: 0 0 auto;
+  margin: 0 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .26);
+  font-size: 12px;
+  letter-spacing: .04em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, .78);
+  pointer-events: none;
+  white-space: nowrap;
+  backdrop-filter: blur(6px);
+}
+.rd-clock[hidden] { display: none; }
+.rd-window {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+}
+body.is-electron .rd-window { display: flex; }
+.rd-win {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: rgba(255, 255, 255, .66);
+}
+.rd-win:hover { background: rgba(255, 255, 255, .14); color: #fff; }
+.rd-win svg { width: 12px; height: 12px; }
+.rd-win .ic-restore { display: none; }
+body.is-maximized .rd-win .ic-max { display: none; }
+body.is-maximized .rd-win .ic-restore { display: block; }
+body.is-portrait #rd-win-portrait { background: rgba(96, 205, 255, .22); color: #9fdcff; }
+
+/* 阅读器 / 详情里拖入分卷 */
+.vol-strip.is-drop {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  box-shadow: 0 0 0 1px var(--accent-soft-2);
+}
 
 /* ---------- 隐私模式 ---------- */
 body.privacy-cover .book-cover,

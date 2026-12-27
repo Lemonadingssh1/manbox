@@ -10,6 +10,9 @@ export const PREFS_DEFAULT = {
   mode: 'ltr',
   fit: 'contain',
   motion: true,
+  readerFullscreen: false,
+  readerClock: true,
+  readerClockSeconds: true,
   // 书架排列与隐私
   sortBy: 'created',
   sortDir: 'desc',
