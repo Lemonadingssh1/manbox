@@ -1310,6 +1310,11 @@ body.is-electron .rd-top .rd-icon { -webkit-app-region: no-drag; }
 body.is-electron.is-portrait .portrait-exit { display: inline-flex; }
 body.reader-open .portrait-exit { display: none; }
 .portrait-exit:hover { background: rgba(50, 50, 50, .82); }
+/* 竖屏时标题栏隐藏了，用页面标题那一行拖动窗口 */
+body.is-electron.is-portrait .page-head { -webkit-app-region: drag; }
+body.is-electron.is-portrait .page-actions,
+body.is-electron.is-portrait .page-head button,
+body.is-electron.is-portrait .page-head input { -webkit-app-region: no-drag; }
 
 /* ---------- Toast ---------- */
 .toast {
