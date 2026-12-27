@@ -369,6 +369,14 @@ async function handleAir(req, res, pathname, url) {
     return;
   }
 
+  const coverMatch = pathname.match(/^\/api\/air\/packet\/([A-Za-z0-9_-]{6,32})\/cover\/([^/]+)$/);
+  if (coverMatch) {
+    const [, id, comicId] = coverMatch;
+    if (!idOk(comicId)) { sendJSON(res, 400, { error: 'bad id' }); return; }
+    await handleImage(req, res, path.join(airPacketDir(id), 'cover', `${comicId}.bin`), MAX_PAGE);
+    return;
+  }
+
   const fileMatch = pathname.match(/^\/api\/air\/packet\/([A-Za-z0-9_-]{6,32})\/(page|tr)\/([^/]+)\/(\d+)$/);
   if (fileMatch) {
     const [, id, kind, comicId, idx] = fileMatch;
@@ -395,6 +403,16 @@ async function handleAir(req, res, pathname, url) {
   if (pathname === '/api/air/inbox') {
     const asked = String(url.searchParams.get('deviceId') || '');
     sendJSON(res, 200, { packets: airPacketsFor(idOk(asked) ? asked : device.id) });
+    return;
+  }
+
+  const inboxCoverMatch = pathname.match(/^\/api\/air\/inbox\/([A-Za-z0-9_-]{6,32})\/cover\/([^/]+)$/);
+  if (inboxCoverMatch) {
+    const [, id, comicId] = inboxCoverMatch;
+    if (!idOk(comicId)) { sendJSON(res, 400, { error: 'bad id' }); return; }
+    const dir = airPacketDir(id);
+    if (!fs.existsSync(dir)) { sendJSON(res, 404, { error: 'no packet' }); return; }
+    await handleImage(req, res, path.join(dir, 'cover', `${comicId}.bin`), MAX_PAGE);
     return;
   }
 

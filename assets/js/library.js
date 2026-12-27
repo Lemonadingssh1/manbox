@@ -74,6 +74,45 @@ export async function refresh() {
   applyFilter();
   renderNavCount();
   renderSettingsData();
+  repairBooks().then((fixed) => {
+    if (!fixed) return;
+    applyFilter();
+    renderNavCount();
+  }).catch(() => {});
+}
+
+/* 从别的设备同步过来的书可能缺封面与体积，这里补齐（只跑一次） */
+let repairing = false;
+async function repairBooks() {
+  if (repairing) return 0;
+  const need = comics.filter((c) => !c.cover || !c.bytes);
+  if (!need.length) return 0;
+  repairing = true;
+  let fixed = 0;
+  try {
+    for (const c of need) {
+      let changed = false;
+      if (!c.bytes) {
+        let bytes = 0;
+        for (let i = 0; i < (c.pageCount || 0); i++) {
+          const blob = await getPage(c.id, i).catch(() => null);
+          if (blob) bytes += blob.size;
+        }
+        if (bytes) { c.bytes = bytes; changed = true; }
+      }
+      if (!c.cover) {
+        const first = await getPage(c.id, 0).catch(() => null);
+        if (first) { c.cover = await makeCover(first); changed = true; }
+      }
+      if (changed) {
+        await putComic(c);
+        fixed++;
+      }
+    }
+  } finally {
+    repairing = false;
+  }
+  return fixed;
 }
 
 function renderNavCount() {

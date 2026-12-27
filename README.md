@@ -7,7 +7,7 @@
 - **iOS**：Capacitor 工程 + Xcode / CI 构建
 - 三端共用同一套 IndexedDB 数据格式，配合自带的 Node 同步服务换设备接着读
 
-当前版本 **2.0.0**：重做局域网同步 —— 发送 / 接收 / 完全同步三种方式、扫描动画、按设备收发，同步码整套删掉。内置译制核心保留。
+当前版本 **1.2.0**：重做局域网同步（发送 / 接收 / 完全同步，去掉同步码），并集中修了手机端排版、封面与阅读器缩放。内置译制核心保留。
 
 ---
 
@@ -37,8 +37,8 @@
 
 | 平台 | 产物 | 位置 |
 | --- | --- | --- |
-| Windows x64 | `Manbox-Setup-2.0.0.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
-| Android | `Manbox-2.0.0.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
+| Windows x64 | `Manbox-Setup-1.2.0.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
+| Android | `Manbox-1.2.0.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
 | iOS | Xcode 工程，需在 macOS 上签名后安装 | `ios/App/App.xcodeproj` |
 
 Windows 首次运行若被 SmartScreen 拦下：更多信息 → 仍要运行（安装包暂未做代码签名）。

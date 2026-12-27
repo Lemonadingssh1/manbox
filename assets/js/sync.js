@@ -636,13 +636,24 @@ async function consumeInbox() {
 
 async function importPacket(packet, key) {
   const base = packet._base || S.base;
-  const total = packet.comics.reduce((s, c) => s + (c.pageCount || 0) + (c.tr ? c.pageCount || 0 : 0), 0);
+  const total = packet.comics.reduce(
+    (s, c) => s + (c.pageCount || 0) + (c.tr ? c.pageCount || 0 : 0) + (c.hasCover ? 1 : 0),
+    0,
+  );
   let done = 0;
   let bytes = 0;
   taskSet(key, { name: packet.from.name, action: t('sync.modeRecv'), state: 'run', done, total, bytes });
   try {
     for (const comic of packet.comics) {
       const local = await getComic(comic.id);
+      // 封面单独传，几十 KB，但有它书架才好看
+      let cover = null;
+      if (comic.hasCover) {
+        cover = await getBlob(`${base}/api/air/inbox/${packet.id}/cover/${encodeURIComponent(comic.id)}`);
+        done++;
+        if (cover) bytes += cover.size;
+        taskSet(key, { done, bytes });
+      }
       const meta = {
         id: comic.id,
         title: comic.title || '未命名',
@@ -660,7 +671,7 @@ async function importPacket(packet, key) {
         fit: comic.fit || 'contain',
       };
       if (!local) {
-        await putComic({ ...meta, cover: null, existed: true });
+        await putComic({ ...meta, cover, existed: true });
       } else {
         const next = { ...local };
         if ((comic.updatedAt || 0) > (local.updatedAt || 0)) Object.assign(next, meta);
@@ -669,15 +680,18 @@ async function importPacket(packet, key) {
           next.progress = comic.progress || 0;
           next.readAt = comic.readAt;
         }
+        if (cover) next.cover = cover;
         await putComic(next);
       }
 
+      let comicBytes = 0;
       const pages = comic.pageCount || 0;
       for (let i = 0; i < pages; i++) {
         const blob = await getBlob(`${base}/api/air/inbox/${packet.id}/page/${encodeURIComponent(comic.id)}/${i}`);
         if (blob) {
           await putPage(comic.id, i, blob);
           bytes += blob.size;
+          comicBytes += blob.size;
         }
         done++;
         if (done % 2 === 0 || done === total) taskSet(key, { done, bytes });
@@ -688,6 +702,15 @@ async function importPacket(packet, key) {
           if (blob) await putTrPage(comic.id, i, blob, { engine: 'lan' });
           done++;
           if (done % 2 === 0 || done === total) taskSet(key, { done, bytes });
+        }
+      }
+      // 落一下体积，详情页不再显示 0 MB
+      const fresh = await getComic(comic.id);
+      if (fresh) {
+        const size = Math.max(fresh.bytes || 0, comicBytes + (cover ? cover.size : 0));
+        if (size !== fresh.bytes) {
+          fresh.bytes = size;
+          await putComic(fresh);
         }
       }
     }
@@ -824,6 +847,8 @@ async function buildManifest(books) {
       pageCount: comic.pageCount || 0,
       pages: comic.pageCount || 0,
       tr: comic.trPages || 0,
+      bytes: comic.bytes || 0,
+      hasCover: !!comic.cover,
       createdAt: comic.createdAt || 0,
       updatedAt: comic.updatedAt || 0,
       readAt: comic.readAt || 0,
@@ -852,7 +877,7 @@ async function sendPacket(dev, books, key, action) {
   if (!created || !created.id) throw new Error('对方没有建包');
 
   const total = books.reduce(
-    (sum, c) => sum + (S.withPages ? (c.pageCount || 0) : 0) + (S.withTr ? (c.trPages || 0) : 0),
+    (sum, c) => sum + (S.withPages ? (c.pageCount || 0) : 0) + (S.withTr ? (c.trPages || 0) : 0) + (c.cover ? 1 : 0),
     0,
   );
   let done = 0;
@@ -860,6 +885,16 @@ async function sendPacket(dev, books, key, action) {
   taskSet(key, { name: dev.name, action, state: 'run', done, total, bytes, note: '' });
 
   for (const comic of books) {
+    // 封面很小，但少了书架就会空一块，始终带上
+    if (comic.cover) {
+      const ok = await putBlob(
+        `${base}/api/air/packet/${created.id}/cover/${encodeURIComponent(comic.id)}`,
+        comic.cover,
+      );
+      if (ok) bytes += comic.cover.size;
+      done++;
+      taskSet(key, { done, bytes });
+    }
     if (S.withPages) {
       for (let i = 0; i < (comic.pageCount || 0); i++) {
         const blob = await getPage(comic.id, i).catch(() => null);

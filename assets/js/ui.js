@@ -83,6 +83,16 @@ export function fitText(el, { max = 16, min = 8 } = {}) {
   }
 }
 
+/* 滑块按选中按钮的真实位置与宽度摆放：几个按钮宽度不一样时也能对齐 */
+function placePill(sel) {
+  const on = $('button.is-on', sel) || $('button', sel);
+  if (!on || !on.offsetWidth) return;
+  sel.style.setProperty('--x', `${on.offsetLeft}px`);
+  sel.style.setProperty('--w', `${on.offsetWidth}px`);
+}
+
+const pillWatches = new WeakSet();
+
 /* 分段控件：更新选中项与滑动指示块 */
 export function setSelector(sel, value, attr = 'data-value') {
   if (!sel) return;
@@ -92,6 +102,14 @@ export function setSelector(sel, value, attr = 'data-value') {
   buttons.forEach((b, i) => b.classList.toggle('is-on', i === index));
   sel.style.setProperty('--n', buttons.length);
   sel.style.setProperty('--i', index);
+  placePill(sel);
+  // 控件在隐藏的页面里初始化时量不到宽度，等它显示出来再量一次
+  if (!pillWatches.has(sel) && typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => placePill(sel));
+    ro.observe(sel);
+    buttons.forEach((b) => ro.observe(b));
+    pillWatches.add(sel);
+  }
 }
 
 export function selectorValue(sel) {
