@@ -114,6 +114,21 @@
           </div>
         </header>
 
+        <div class="lib-tools">
+          <label class="sortbox">
+            <span>排序</span>
+            <select id="lib-sort" aria-label="书架排序方式">
+              <option value="created">最近添加</option>
+              <option value="serial">序列号</option>
+              <option value="published">出版日期</option>
+              <option value="title">作品名</option>
+              <option value="author">作者</option>
+            </select>
+          </label>
+          <button class="sort-dir" id="lib-sort-dir" type="button" aria-label="切换升序或降序" title="升序 / 降序">↓</button>
+          <div class="tag-filter" id="tag-filter" aria-label="按标签筛选"></div>
+        </div>
+
         <section class="hero" id="continue-wrap" hidden>
           <div class="hero-head">
             <h2 data-i18n="library.hero">继续阅读</h2>
@@ -155,7 +170,7 @@
         </section>
 
         <footer class="page-foot">
-          <span>漫匣 1.2.3 · 本地优先</span>
+          <span>漫匣 1.2.4 · 本地优先</span>
           <span>左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -351,6 +366,25 @@
 
           <section class="card">
             <div class="card-head">
+              <h2>隐私</h2>
+              <p>公共场合用：遮住封面和书名，书架只留序号。</p>
+            </div>
+            <div class="row">
+              <span class="row-txt"><b>模糊封面</b><i>书架、详情里的封面变模糊。</i></span>
+              <input type="checkbox" id="pref-privacy-cover" class="switch" />
+            </div>
+            <div class="row">
+              <span class="row-txt"><b>模糊书名</b><i>书名与标题文字模糊显示。</i></span>
+              <input type="checkbox" id="pref-privacy-title" class="switch" />
+            </div>
+            <div class="row">
+              <span class="row-txt"><b>书名用序号代替</b><i>书架显示序列号，原名只在编辑里出现。</i></span>
+              <input type="checkbox" id="pref-serial-title" class="switch" />
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
               <h2 data-i18n="settings.reading">阅读</h2>
               <p data-i18n="settings.readingHint">翻页方向与画面适配，打开新书时默认生效。</p>
             </div>
@@ -480,6 +514,7 @@
               <p>一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
+              <li><b>版本</b><span id="app-version">1.2.4</span></li>
               <li><b>三端</b><span>Windows 安装包 / Android APK / iOS IPA，共用一套书库格式</span></li>
               <li><b>导入</b><span>零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b>译制</b><span>Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>

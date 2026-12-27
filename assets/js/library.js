@@ -22,6 +22,7 @@ let currentDetailId = null;
 let editTags = [];
 
 const continueLimit = 8;
+const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
 
 /* ---------- 工具 ---------- */
 function cleanTitle(name) {
@@ -33,8 +34,40 @@ function cleanTitle(name) {
     .trim();
 }
 
+/* 书架上显示的名字：隐私模式可以换成序列号 */
+function bookTitle(c, index = 0) {
+  if (prefs().serialAsTitle) {
+    const s = String(c.serial || '').trim();
+    return s || String(index + 1).padStart(2, '0');
+  }
+  return c.title || '未命名';
+}
+
+function sortKey(c, key) {
+  if (key === 'serial') return String(c.serial || '').trim();
+  if (key === 'published') return String(c.publishedAt || '').trim();
+  if (key === 'title') return String(c.title || '').trim();
+  if (key === 'author') return String(c.author || '').trim();
+  return '';
+}
+
 function orderComics(list) {
-  return list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const key = prefs().sortBy || 'created';
+  const dir = prefs().sortDir === 'asc' ? 1 : -1;
+  return list.sort((a, b) => {
+    if (key === 'created') return ((a.createdAt || 0) - (b.createdAt || 0)) * dir;
+    const av = sortKey(a, key);
+    const bv = sortKey(b, key);
+    if (!av && !bv) return (b.createdAt || 0) - (a.createdAt || 0);
+    if (!av) return 1;
+    if (!bv) return -1;
+    if (key === 'serial') {
+      const na = Number(av.replace(/[^\d.]/g, ''));
+      const nb = Number(bv.replace(/[^\d.]/g, ''));
+      if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return (na - nb) * dir;
+    }
+    return collator.compare(av, bv) * dir;
+  });
 }
 
 async function makeCover(blob) {
@@ -71,7 +104,7 @@ function revokeCovers() {
 
 /* ---------- 渲染 ---------- */
 export async function refresh() {
-  comics = orderComics(await listComics());
+  comics = await listComics();
   applyFilter();
   renderNavCount();
   renderSettingsData();
@@ -133,15 +166,50 @@ function renderNavCount() {
 
 function applyFilter() {
   const q = ($('#search')?.value || '').trim().toLowerCase();
-  filtered = q
-    ? comics.filter((c) => {
-      const hay = [c.title, c.author, (c.tags || []).join(' '), c.serial, c.publishedAt].filter(Boolean).join(' ').toLowerCase();
-      return hay.includes(q);
-    })
-    : comics;
+  const picked = (prefs().tagFilter || []).filter(Boolean);
+  const base = comics.filter((c) => {
+    if (picked.length && !picked.some((t) => (c.tags || []).includes(t))) return false;
+    if (!q) return true;
+    const hay = [c.title, c.author, (c.tags || []).join(' '), c.serial, c.publishedAt].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+  filtered = orderComics(base);
   renderBooks();
   renderContinue();
   renderEmpty();
+  renderTagFilter();
+  updateSortUi();
+}
+
+/* 标签筛选条：按使用次数取前几个，选中的一定保留 */
+function renderTagFilter() {
+  const box = $('#tag-filter');
+  if (!box) return;
+  const counts = new Map();
+  comics.forEach((c) => (c.tags || []).forEach((t) => {
+    const name = String(t || '').trim();
+    if (name) counts.set(name, (counts.get(name) || 0) + 1);
+  }));
+  const selected = new Set(prefs().tagFilter || []);
+  const tags = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]))
+    .slice(0, 14)
+    .map(([t]) => t);
+  selected.forEach((t) => { if (!tags.includes(t)) tags.push(t); });
+  box.hidden = !tags.length;
+  box.innerHTML = `<button class="tag-chip ${selected.size ? '' : 'is-on'}" data-tag="" type="button">全部</button>`
+    + tags.map((t) => `<button class="tag-chip ${selected.has(t) ? 'is-on' : ''}" data-tag="${esc(t)}" type="button">${esc(t)}</button>`).join('');
+}
+
+function updateSortUi() {
+  const sel = $('#lib-sort');
+  if (sel) sel.value = prefs().sortBy || 'created';
+  const dir = $('#lib-sort-dir');
+  if (dir) {
+    const asc = prefs().sortDir === 'asc';
+    dir.textContent = asc ? '↑' : '↓';
+    dir.setAttribute('aria-label', asc ? '当前升序，点按切换为降序' : '当前降序，点按切换为升序');
+  }
 }
 
 function renderEmpty() {
@@ -175,10 +243,11 @@ function renderBooks() {
     const progress = c.progress || 0;
     const vol = c.serial ? String(c.serial) : null;
     const tags = (c.tags || []).slice(0, 2);
+    const shown = bookTitle(c, i);
     return `
       <article class="book ${progress > 0.001 ? 'has-progress' : ''}" data-id="${c.id}" tabindex="0" style="--d:${Math.min(i, 12) * 26}ms">
         <div class="book-cover">
-          ${c.cover ? `<img src="${coverURL(c.cover)}" alt="${esc(c.title)}" loading="lazy" />` : ''}
+          ${c.cover ? `<img src="${coverURL(c.cover)}" alt="${esc(shown)}" loading="lazy" />` : ''}
           ${vol ? `<span class="vol">VOL ${esc(vol)}</span>` : ''}
           ${progress > 0.001 ? `<span class="book-progress"><i style="width:${Math.min(100, progress * 100)}%"></i></span>` : ''}
           <button class="book-read" data-read="${c.id}" type="button">
@@ -187,7 +256,7 @@ function renderBooks() {
           </button>
         </div>
         <div class="book-meta">
-          <h3 title="${esc(c.title)}">${esc(c.title)}</h3>
+          <h3 title="${esc(shown)}">${esc(shown)}</h3>
           <p class="author">${esc(c.author || '佚名')}${c.pageCount ? ` · ${c.pageCount} 页` : ''}</p>
           ${tags.length ? `<div class="tags">${tags.map((t, idx) => `<span class="tag ${idx ? 'neutral' : ''}">${esc(t)}</span>`).join('')}</div>` : ''}
         </div>
@@ -203,12 +272,13 @@ function renderBooks() {
     const h = 236 + ((c.pageCount || 0) % 6) * 16;
     const w = 48 + ((c.pageCount || 0) % 4) * 6;
     const progress = clamp((c.progress || 0) * 100, 0, 100);
+    const shown = bookTitle(c, i);
     return `
-      <button class="spine" data-id="${c.id}" title="${esc(c.title)}" type="button"
+      <button class="spine" data-id="${c.id}" title="${esc(shown)}" type="button"
         style="--h:${h}px;--w:${w}px;animation-delay:${Math.min(i, 12) * 22}ms">
         ${c.cover ? `<span class="spine-img" style="background-image:url('${coverURL(c.cover)}')"></span>` : ''}
         <span class="spine-shade"></span>
-        <span class="spine-title">${esc(c.title)}</span>
+        <span class="spine-title">${esc(shown)}</span>
         <span class="spine-vol">${esc(c.serial || String(i + 1).padStart(2, '0'))}</span>
         <span class="spine-prog" style="height:${progress}%"></span>
       </button>`;
@@ -233,7 +303,7 @@ function renderContinue() {
       <button class="cont-card" data-open="${c.id}" type="button">
         ${c.cover ? `<img src="${coverURL(c.cover)}" alt="" />` : ''}
         <span class="cont-txt">
-          <b>${esc(c.title)}</b>
+          <b>${esc(bookTitle(c))}</b>
           <i>第 ${(c.lastPage || 0) + 1} 页 · ${pct}%</i>
           <span class="cont-bar"><span class="cont-fill" style="width:${pct}%"></span></span>
         </span>
@@ -398,10 +468,11 @@ export function closeDetail() {
 function renderDetail(c) {
   const pct = Math.round((c.progress || 0) * 100);
   const tags = (c.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
+  const shown = bookTitle(c);
   $('#sheet-body').innerHTML = `
-    ${detailCoverURL ? `<img class="dt-cover" src="${detailCoverURL}" alt="${esc(c.title)}" />` : ''}
+    ${detailCoverURL ? `<img class="dt-cover" src="${detailCoverURL}" alt="${esc(shown)}" />` : ''}
     <p class="dt-kicker">VOL ${esc(c.serial || '—')}${c.publishedAt ? ` · 出版 ${esc(c.publishedAt)}` : ''} · ${fmtDate(c.createdAt)}</p>
-    <h2 class="dt-title">${esc(c.title)}</h2>
+    <h2 class="dt-title">${esc(shown)}</h2>
     <p class="dt-author">${esc(c.author || '佚名')}</p>
     ${tags ? `<div class="dt-tags">${tags}</div>` : ''}
     <div class="dt-stats">
@@ -685,6 +756,25 @@ function bindToolbar() {
   });
 
   $('#search').addEventListener('input', debounce(() => applyFilter(), 140));
+
+  $('#lib-sort')?.addEventListener('change', (e) => {
+    savePrefs({ sortBy: e.target.value });
+    applyFilter();
+  });
+  $('#lib-sort-dir')?.addEventListener('click', () => {
+    savePrefs({ sortDir: prefs().sortDir === 'asc' ? 'desc' : 'asc' });
+    applyFilter();
+  });
+  $('#tag-filter')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tag]');
+    if (!btn) return;
+    const tag = btn.dataset.tag || '';
+    const cur = [...(prefs().tagFilter || [])];
+    if (!tag) savePrefs({ tagFilter: [] });
+    else if (cur.includes(tag)) savePrefs({ tagFilter: cur.filter((t) => t !== tag) });
+    else savePrefs({ tagFilter: [...cur, tag] });
+    applyFilter();
+  });
 
   $('#view-seg').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-view]');

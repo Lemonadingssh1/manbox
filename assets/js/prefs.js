@@ -10,6 +10,13 @@ export const PREFS_DEFAULT = {
   mode: 'ltr',
   fit: 'contain',
   motion: true,
+  // 书架排列与隐私
+  sortBy: 'created',
+  sortDir: 'desc',
+  tagFilter: [],
+  privacyCover: false,
+  privacyTitle: false,
+  serialAsTitle: false,
   ocrLang: 'jpn+eng',
   mtProvider: 'auto',
   aiBase: '',

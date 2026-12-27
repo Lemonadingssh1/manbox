@@ -9,7 +9,14 @@ import { detectCore } from './core.js';
 import { setLang, t } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
+const APP_VERSION = '1.2.4';
 let currentView = 'library';
+
+/* 隐私模式：模糊封面 / 标题 */
+function applyPrivacy() {
+  document.body.classList.toggle('privacy-cover', !!prefs().privacyCover);
+  document.body.classList.toggle('privacy-title', !!prefs().privacyTitle);
+}
 
 function systemTheme() {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -107,6 +114,32 @@ function bindSettings() {
     applyMotion(motion.checked);
     await savePrefs({ motion: motion.checked });
   });
+
+  // 隐私：模糊封面 / 模糊书名 / 书名换序号
+  const privacyCover = $('#pref-privacy-cover');
+  if (privacyCover) {
+    privacyCover.checked = !!prefs().privacyCover;
+    privacyCover.addEventListener('change', () => {
+      savePrefs({ privacyCover: privacyCover.checked });
+      applyPrivacy();
+    });
+  }
+  const privacyTitle = $('#pref-privacy-title');
+  if (privacyTitle) {
+    privacyTitle.checked = !!prefs().privacyTitle;
+    privacyTitle.addEventListener('change', () => {
+      savePrefs({ privacyTitle: privacyTitle.checked });
+      applyPrivacy();
+    });
+  }
+  const serialTitle = $('#pref-serial-title');
+  if (serialTitle) {
+    serialTitle.checked = !!prefs().serialAsTitle;
+    serialTitle.addEventListener('change', async () => {
+      await savePrefs({ serialAsTitle: serialTitle.checked });
+      await refresh();
+    });
+  }
 
   const ocr = $('#ocr-lang');
   ocr.value = prefs().ocrLang || 'jpn+eng';
@@ -278,6 +311,9 @@ async function boot() {
   setLang(prefs().lang || 'zh');
   applyTheme(resolveTheme(prefs().themeMode || 'system'));
   applyMotion(prefs().motion !== false);
+  applyPrivacy();
+  const versionEl = $('#app-version');
+  if (versionEl) versionEl.textContent = APP_VERSION;
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
     if ((prefs().themeMode || 'system') === 'system') applyTheme(systemTheme());
   });

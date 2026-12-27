@@ -32,6 +32,9 @@ const S = {
   showTr: true,
   trPages: new Set(),
   scrollSettle: 0,
+  aspects: {},
+  userAt: 0,
+  settleTimer: 0,
 };
 
 let el = {};
@@ -50,6 +53,7 @@ export async function openReader(comicId, startPage) {
   if (!comic) { toast('这本漫画不在了'); return; }
   S.comic = comic;
   S.pages = comic.pageCount || 0;
+  S.aspects = { ...(comic.aspects || {}) };
   if (!S.pages) { toast('这本书没有可读的页面'); return; }
   S.mode = comic.mode || prefs().mode || 'ltr';
   S.fit = comic.fit || prefs().fit || 'contain';
@@ -155,6 +159,15 @@ function pruneCache() {
   }
 }
 
+function placeholderH(idx) {
+  const ratio = clamp(Number(S.aspects[idx]) || 1.42, 0.35, 4);
+  const baseW = Math.min(880, (el.scroll && el.scroll.clientWidth) || stageW());
+  const full = baseW * ratio;
+  if (S.fit === 'width') return Math.round(full);
+  const cap = (el.stage && el.stage.clientHeight) || window.innerHeight || full;
+  return Math.round(Math.min(full, cap));
+}
+
 function makePage(idx, { lazy = false } = {}) {
   const cacheable = S.mode !== 'vertical';
   if (cacheable) {
@@ -169,6 +182,10 @@ function makePage(idx, { lazy = false } = {}) {
   page.className = 'rd-page';
   page.dataset.idx = String(idx);
   if (S.fit === 'width') page.classList.add('fit-width');
+  if (S.mode === 'vertical') {
+    // 已知比例就先占好高度，图片加载完页面不会跳
+    page.style.minHeight = `${placeholderH(idx)}px`;
+  }
   const zoom = document.createElement('div');
   zoom.className = 'rd-zoom';
   const img = document.createElement('img');
@@ -201,6 +218,20 @@ function renderMissing(page, idx) {
   });
 }
 
+let aspectPending = {};
+const flushAspects = debounce(async () => {
+  if (!S.comic || !Object.keys(aspectPending).length) return;
+  const patch = aspectPending;
+  aspectPending = {};
+  try {
+    const fresh = await getComic(S.comic.id);
+    if (!fresh) return;
+    fresh.aspects = { ...(fresh.aspects || {}), ...patch };
+    await putComic(fresh);
+    S.comic.aspects = fresh.aspects;
+  } catch (e) { /* 记录失败不影响阅读 */ }
+}, 1200);
+
 function loadPage(page, idx) {
   if (page.dataset.loaded === '1') return;
   page.dataset.loaded = '1';
@@ -211,8 +242,22 @@ function loadPage(page, idx) {
     img.addEventListener('load', () => {
       img.classList.add('is-ready');
       page.classList.add('is-ready');
+      if (S.mode === 'vertical') {
+        page.style.minHeight = '';
+        const nw = img.naturalWidth;
+        const nh = img.naturalHeight;
+        if (nw > 0 && nh > 0) {
+          const ratio = nh / nw;
+          const old = Number(S.aspects[idx]);
+          if (!old || Math.abs(old - ratio) > 0.012) {
+            S.aspects[idx] = ratio;
+            aspectPending[idx] = ratio;
+            flushAspects();
+          }
+        }
+        requestAnimationFrame(settleAfterLayout);
+      }
       if (S.tr && S.trIdx === idx) paintOverlay(page, S.tr);
-      if (S.mode === 'vertical') requestAnimationFrame(settleAfterLayout);
     }, { once: true });
     img.addEventListener('error', () => {
       img.classList.remove('is-ready');
@@ -304,6 +349,41 @@ function snapBack() {
   el.flip.style.transform = `translate3d(${-w}px,0,0)`;
 }
 
+function makeBlind() {
+  const blind = document.createElement('div');
+  blind.className = 'rd-page';
+  blind.dataset.blind = '1';
+  return blind;
+}
+
+function pageNodeFor(idx) {
+  if (idx < 0 || idx >= S.pages) return makeBlind();
+  return makePage(idx);
+}
+
+/* 翻页完成后只换掉两边的一页，中间的图片节点不摘下来，避免重绘闪烁 */
+function rotateTrack(visualSign) {
+  const w = stageW();
+  const leftIdx = S.mode === 'rtl' ? S.index + 1 : S.index - 1;
+  const rightIdx = S.mode === 'rtl' ? S.index - 1 : S.index + 1;
+  const order = [leftIdx, S.index, rightIdx];
+  el.flip.style.transition = 'none';
+  el.flip.style.transform = `translate3d(${-w}px,0,0)`;
+  if (visualSign < 0) {
+    const first = el.flip.firstElementChild;
+    if (first) first.remove();
+    el.flip.appendChild(pageNodeFor(order[2]));
+  } else {
+    const last = el.flip.lastElementChild;
+    if (last) last.remove();
+    el.flip.insertBefore(pageNodeFor(order[0]), el.flip.firstElementChild);
+  }
+  cleanupURLs();
+  pruneCache();
+  preloadNeighbors();
+  resetZoom(false);
+}
+
 function commitFlip(visualSign) {
   const w = stageW();
   const newIndex = S.mode === 'rtl' ? S.index + visualSign : S.index - visualSign;
@@ -317,7 +397,7 @@ function commitFlip(visualSign) {
   setTimeout(() => {
     if (!S.active) return;
     S.index = newIndex;
-    renderTrack();
+    rotateTrack(visualSign);
     afterIndexChange(prev);
   }, 310);
 }
@@ -342,6 +422,12 @@ function captureAnchor() {
 /* 上面的图片陆续加载会改变高度，这里补偿滚动位置，避免画面自己往上跑 */
 function settleAfterLayout() {
   if (!anchor || !anchor.el || S.mode !== 'vertical' || !S.active) return;
+  // 用户正在拖动 / 滚动时先别抢滚动位置，等停手再补一次
+  if (Date.now() - S.userAt < 320) {
+    clearTimeout(S.settleTimer);
+    S.settleTimer = setTimeout(() => settleAfterLayout(), 360);
+    return;
+  }
   const top = anchor.el.offsetTop;
   const d = top - anchor.top;
   if (d) el.scroll.scrollTop += d;
@@ -556,6 +642,7 @@ function tapAt(x) {
 
 function onPointerDown(e) {
   if (!S.active) return;
+  S.userAt = Date.now();
   if (e.target.closest('.tx-box')) return;
   S.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   try { el.stage.setPointerCapture?.(e.pointerId); } catch (err) { /* 合成事件或指针已释放 */ }
@@ -589,6 +676,7 @@ function onPointerDown(e) {
 
 function onPointerMove(e) {
   if (!S.active) return;
+  S.userAt = Date.now();
   if (!S.pointers.has(e.pointerId)) return;
   S.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -681,7 +769,7 @@ function onPointerUp(e) {
     return;
   }
 
-  const threshold = Math.max(56, w * 0.15);
+  const threshold = Math.max(56, Math.min(140, w * 0.15));
   if (dx <= -threshold) commitFlip(-1);
   else if (dx >= threshold) commitFlip(1);
   else snapBack();
@@ -689,6 +777,7 @@ function onPointerUp(e) {
 
 function onWheel(e) {
   if (!S.active) return;
+  S.userAt = Date.now();
   if (e.ctrlKey || e.metaKey) {
     e.preventDefault();
     const p = stagePoint(e);
@@ -934,7 +1023,12 @@ function bind() {
     const want = S.fit === 'width';
     if (S.mode === 'vertical') {
       const cur = el.scroll.querySelector(`.rd-page[data-idx="${S.index}"]`);
-      $$('.rd-page', el.scroll).forEach((p) => p.classList.toggle('fit-width', want));
+      $$('.rd-page', el.scroll).forEach((p) => {
+        p.classList.toggle('fit-width', want);
+        if (!p.classList.contains('is-ready')) {
+          p.style.minHeight = `${placeholderH(Number(p.dataset.idx))}px`;
+        }
+      });
       // 换了适配方式高度会变，保持当前页还停在原位
       if (cur) {
         el.scroll.scrollTop = Math.max(0, cur.offsetTop);

@@ -6,7 +6,8 @@
   "android": {
     "allowMixedContent": true,
     "webContentsDebuggingEnabled": false,
-    "adjustMarginsForEdgeToEdge": "auto"
+    "adjustMarginsForEdgeToEdge": "auto",
+    "overScrollMode": "never"
   },
   "ios": {
     "contentInset": "never",
