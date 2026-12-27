@@ -1,0 +1,18 @@
+name: diag
+
+on:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    name: Linux smoke
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "linux ok"
+      - run: uname -a
+  macos:
+    name: macOS smoke
+    runs-on: macos-14
+    steps:
+      - run: echo "macos ok"
+      - run: sw_vers
