@@ -24,6 +24,7 @@
     "category": "Graphics",
     "icon": "build/icon.png",
     "executableName": "manbox",
+    "maintainer": "Manbox <manbox@users.noreply.github.com>",
     "artifactName": "Manbox-${version}-${arch}.${ext}"
   }
 }
