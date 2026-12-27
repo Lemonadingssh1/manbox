@@ -378,7 +378,12 @@ export async function openDetail(id) {
   requestAnimationFrame(() => sheet.classList.add('is-open'));
 }
 
-function closeDetail() {
+export function isDetailOpen() {
+  const sheet = $('#sheet');
+  return !!(sheet && !sheet.hidden && currentDetailId);
+}
+
+export function closeDetail() {
   const sheet = $('#sheet');
   const scrim = $('#scrim');
   sheet.classList.remove('is-open');
@@ -428,7 +433,7 @@ function renderEdit(c) {
       <div class="field album-fill">
         <label for="ed-album">一键填写信息</label>
         <div class="album-row">
-          <input id="ed-album" type="url" placeholder="https://18comic.vip/album/394020" spellcheck="false" />
+          <input id="ed-album" type="url" placeholder="粘贴 18comic 相册链接" spellcheck="false" />
           <button class="btn sm" type="button" data-act="album-fill">识别</button>
         </div>
         <p class="album-hint" id="ed-album-hint">粘贴 18comic 相册链接，自动填作者、标签、出版日期和序列号。</p>
@@ -449,7 +454,7 @@ function renderEdit(c) {
       </div>
       <div class="field">
         <label for="ed-pub">出版日期</label>
-        <input id="ed-pub" type="date" value="${esc(c.publishedAt || '')}" />
+        <input id="ed-pub" type="text" inputmode="numeric" maxlength="10" placeholder="YYYY-MM-DD" value="${esc(c.publishedAt || '')}" spellcheck="false" />
       </div>
       <div class="field">
         <label>标签</label>
@@ -491,6 +496,17 @@ function renderEdit(c) {
     renderTagPills();
   });
   setTimeout(() => $('#ed-title')?.focus(), 60);
+  // 出版日期只允许 YYYY-MM-DD，年份最多 4 位，输入时自动补横线
+  const pub = $('#ed-pub');
+  if (pub) {
+    pub.addEventListener('input', () => {
+      const digits = pub.value.replace(/\D/g, '').slice(0, 8);
+      let out = digits;
+      if (digits.length > 4) out = `${digits.slice(0, 4)}-${digits.slice(4)}`;
+      if (digits.length > 6) out = `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`;
+      pub.value = out;
+    });
+  }
 }
 
 function renderTagPills() {
@@ -520,6 +536,7 @@ async function fillAlbumMeta() {
   if (hint) { hint.classList.remove('is-error'); hint.textContent = '正在读取相册页……'; }
   try {
     const meta = await fetchAlbumMeta(url);
+    if (meta.title && $('#ed-title')) $('#ed-title').value = meta.title;
     if (meta.serial && $('#ed-serial')) $('#ed-serial').value = meta.serial;
     if (meta.author && $('#ed-author')) $('#ed-author').value = meta.author;
     if (meta.publishedAt && $('#ed-pub')) $('#ed-pub').value = meta.publishedAt;
@@ -530,7 +547,7 @@ async function fillAlbumMeta() {
       renderTagPills();
     }
     if (hint) {
-      hint.textContent = `已识别：作者 ${meta.author || '—'} · 标签 ${meta.tags.length} 个 · 出版 ${meta.publishedAt || '—'}`;
+      hint.textContent = `已识别：${meta.title || '—'} · 作者 ${meta.author || '—'} · 标签 ${meta.tags.length} 个 · 出版 ${meta.publishedAt || '—'}`;
     }
     toast('信息已填入，确认后点保存');
   } catch (err) {
@@ -547,8 +564,19 @@ async function saveDetail(id) {
   const title = $('#ed-title')?.value.trim() || c.title;
   const author = $('#ed-author')?.value.trim() || '';
   const serial = $('#ed-serial')?.value.trim() || '';
-  const publishedAt = $('#ed-pub')?.value || '';
+  const publishedAt = $('#ed-pub')?.value.trim() || '';
   const desc = $('#ed-desc')?.value.trim() || '';
+  if (publishedAt) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(publishedAt)) {
+      toast('出版日期写成 2022-11-05 这种格式');
+      return;
+    }
+    const [, mm, dd] = publishedAt.split('-').map(Number);
+    if (mm < 1 || mm > 12 || dd < 1 || dd > 31) {
+      toast('出版日期不太对，检查一下月份和日期');
+      return;
+    }
+  }
   Object.assign(c, { title, author, serial, publishedAt, desc, tags: [...editTags], updatedAt: Date.now() });
   await putComic(c);
   await refresh();

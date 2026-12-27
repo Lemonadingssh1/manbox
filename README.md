@@ -9,7 +9,7 @@
 - **HarmonyOS NEXT**：`harmony/` 里的 ArkTS WebView 工程，用 DevEco Studio 签名编译
 - 六端共用同一套 IndexedDB 数据格式，配合自带的 Node 同步服务换设备接着读
 
-当前版本 **1.2.2**：滚动模式可以一直上下拖动，Electron 竖屏真正收成手机尺寸；新增出版日期与「一键填写信息」（粘贴 18comic 相册链接，自动识别作者、标签、出版日期、序列号，并繁转简）。
+当前版本 **1.2.3**：滚动模式可以一直上下拖动，Electron 竖屏真正收成手机尺寸；新增出版日期与「一键填写信息」（粘贴 18comic 相册链接，自动识别书名、作者、标签、出版日期和序列号，繁体转简体）；手机端也能自动识别 Wi-Fi 网段；Android 返回键按层级返回。
 
 ---
 
@@ -19,7 +19,8 @@
 | --- | --- |
 | ZIP 导入 | 零依赖 ZIP 解析（store / deflate，中文文件名 GBK 兜底），按自然顺序排页 |
 | 书架 | 网格 / 书脊双视图，封面、标题、作者、卷号、标签、出版日期、简介可编辑 |
-| 一键填写 | 粘贴 18comic 相册链接，自动识别作者、标签、出版日期与序列号，繁体转简体 |
+| 一键填写 | 粘贴 18comic 相册链接，自动识别书名、作者、标签、出版日期与序列号，繁体转简体 |
+| 返回键 | Android 物理返回键先关阅读器、再关详情、再回书架，最后才退出 |
 | 阅读 | 左滑（西文）/ 右滑（日漫）/ 上下滚动（条漫），整页与适宽两种适配 |
 | 手势 | 双指缩放（1–4×）、双击放大、拖拽平移、滚轮翻页 |
 | 进度 | 每本书记住页码与百分比，书架首屏「接着读」 |
@@ -40,10 +41,10 @@
 
 | 平台 | 产物 | 位置 |
 | --- | --- | --- |
-| Windows x64 | `Manbox-Setup-1.2.2.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
-| Android / HarmonyOS 4 | `Manbox-1.2.2.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
-| iOS / iPadOS | `Manbox-1.2.2.ipa`（未签名，需自签安装） | `dist/ios/` |
-| Linux x64 | `Manbox-1.2.2-*.AppImage` / `.deb`（CI 构建，不含本地核心） | `dist/linux/` |
+| Windows x64 | `Manbox-Setup-1.2.3.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
+| Android / HarmonyOS 4 | `Manbox-1.2.3.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
+| iOS / iPadOS | `Manbox-1.2.3.ipa`（未签名，需自签安装） | `dist/ios/` |
+| Linux x64 | `Manbox-1.2.3-*.AppImage` / `.deb`（CI 构建，不含本地核心） | `dist/linux/` |
 | HarmonyOS NEXT | `harmony/` 工程 + `dist/harmony/` 离线包，需 DevEco Studio 配置签名后编译 | `harmony/` |
 
 Windows 首次运行若被 SmartScreen 拦下：更多信息 → 仍要运行（安装包暂未做代码签名）。

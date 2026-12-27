@@ -334,10 +334,57 @@ function radarBlips(devices) {
 }
 
 /* ---------- 搜索 ---------- */
+/* 手机 / 平板 / 浏览器拿不到网卡列表，用 WebRTC 的本机候选地址推网段 */
+let localSubnetPromise = null;
+function detectLocalSubnet() {
+  if (localSubnetPromise) return localSubnetPromise;
+  localSubnetPromise = new Promise((resolve) => {
+    if (typeof RTCPeerConnection !== 'function') { localSubnetPromise = null; resolve(''); return; }
+    let pc;
+    try {
+      pc = new RTCPeerConnection({ iceServers: [] });
+    } catch (e) {
+      localSubnetPromise = null;
+      resolve('');
+      return;
+    }
+    const ips = new Set();
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      try { pc.close(); } catch (e) { /* 忽略 */ }
+      const list = [...ips];
+      const priv = list.find((ip) => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip));
+      const pick = priv || list[0] || '';
+      if (!pick) localSubnetPromise = null;
+      resolve(pick ? pick.split('.').slice(0, 3).join('.') : '');
+    };
+    pc.onicecandidate = (e) => {
+      const c = e.candidate && e.candidate.candidate;
+      if (!c) { finish(); return; }
+      const m = c.match(/(\d{1,3}(?:\.\d{1,3}){3})/);
+      if (m && !/^(0\.|127\.)/.test(m[1])) ips.add(m[1]);
+    };
+    try { pc.createDataChannel('manbox'); } catch (e) { /* 忽略 */ }
+    pc.createOffer().then((offer) => pc.setLocalDescription(offer)).catch(() => finish());
+    setTimeout(finish, 1600);
+  });
+  return localSubnetPromise;
+}
+
 async function resolveSubnet() {
   const input = $('#lan-subnet');
   const raw = (input && input.value ? input.value : '').trim();
   if (/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(raw) && !raw.startsWith('127.')) return raw;
+  // 手机 / 平板 / 浏览器：先按当前 Wi-Fi 的真实地址推网段，换网也不会用旧值
+  if (!isDesktop()) {
+    const local = await detectLocalSubnet();
+    if (local) {
+      if (prefs().lanSubnet !== local) savePrefs({ lanSubnet: local }).catch(() => {});
+      return local;
+    }
+  }
   const saved = (prefs().lanSubnet || '').trim();
   if (/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(saved) && !saved.startsWith('127.')) return saved;
   // 服务端知道自己电脑的局域网地址，用它推网段最准
@@ -352,6 +399,11 @@ async function resolveSubnet() {
   }
   const host = hostOf(S.base || prefs().lanHost || '');
   if (host && !host.startsWith('127.')) return host.split('.').slice(0, 3).join('.');
+  const local = await detectLocalSubnet();
+  if (local) {
+    if (prefs().lanSubnet !== local) savePrefs({ lanSubnet: local }).catch(() => {});
+    return local;
+  }
   return '';
 }
 

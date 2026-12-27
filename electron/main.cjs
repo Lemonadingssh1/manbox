@@ -1,5 +1,5 @@
 /* Electron 主进程：无边框 Fluent 窗口 + 自绘标题栏 + 内置译制核心 */
-const { app, BrowserWindow, ipcMain, Menu, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, net } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -320,10 +320,10 @@ ipcMain.handle('win:portrait', () => {
   return portrait;
 });
 
-/* 18comic 相册信息：主进程抓，绕开浏览器 CORS */
+/* 18comic 相册信息：主进程用 Chromium 网络栈抓，自动走系统代理，也不受 CORS 限制 */
 ipcMain.handle('meta:album', async (_e, url) => {
   try {
-    return { ok: true, data: await fetchAlbum(url) };
+    return { ok: true, data: await fetchAlbum(url, { fetchImpl: (u, o) => net.fetch(u, o) }) };
   } catch (err) {
     return { ok: false, error: err.message || '抓取失败' };
   }

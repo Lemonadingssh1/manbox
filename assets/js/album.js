@@ -32,6 +32,7 @@ export function parseAlbumHTML(html, url) {
     if (t && !tags.includes(t)) tags.push(t);
   });
   const authorNode = doc.querySelector('[itemprop="author"] a') || doc.querySelector('[itemprop="author"]');
+  const titleNode = doc.querySelector('#book-name') || doc.querySelector('h1.book-name') || doc.querySelector('h1');
   let publishedAt = '';
   const dateNode = doc.querySelector('[itemprop="datePublished"]');
   if (dateNode) publishedAt = dateNode.getAttribute('content') || textOf(dateNode);
@@ -43,6 +44,7 @@ export function parseAlbumHTML(html, url) {
   return {
     url: info.url,
     serial: info.serial,
+    title: textOf(titleNode),
     author: textOf(authorNode),
     tags: tags.slice(0, 24),
     publishedAt: String(publishedAt || '').slice(0, 10),
@@ -106,6 +108,7 @@ function normalize(data, info) {
   return {
     url: data.url || info.url,
     serial: String(data.serial || info.serial || ''),
+    title: t2s(clean(data.title)),
     author,
     tags,
     publishedAt: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',

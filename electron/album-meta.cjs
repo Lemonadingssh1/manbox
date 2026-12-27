@@ -51,6 +51,10 @@ function parseAlbumHTML(html, url) {
   const text = String(html || '');
   const tags = [...new Set(textsOf(blockByItemprop(text, 'genre')))].slice(0, 24);
   const author = textsOf(blockByItemprop(text, 'author'))[0] || '';
+  let title = '';
+  const nameTag = text.match(/<h1[^>]*(?:id=["']book-name["']|class=["'][^"']*book-name[^"']*["'])[^>]*>([\s\S]*?)<\/h1>/i)
+    || text.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  if (nameTag) title = stripTags(nameTag[1]);
   let publishedAt = '';
   const dateTag = text.match(/<span[^>]*itemprop=["']datePublished["'][^>]*>/i);
   if (dateTag) {
@@ -65,6 +69,7 @@ function parseAlbumHTML(html, url) {
   return {
     url: info.url,
     serial: info.serial,
+    title,
     author,
     tags,
     publishedAt,
@@ -72,21 +77,23 @@ function parseAlbumHTML(html, url) {
   };
 }
 
-async function fetchAlbum(raw, { timeout = 15000 } = {}) {
+async function fetchAlbum(raw, { timeout = 15000, fetchImpl = null } = {}) {
   const info = parseAlbumUrl(raw);
   if (!info) throw new Error('链接要是 18comic 的相册地址，例如 https://18comic.vip/album/394020');
+  const doFetch = typeof fetchImpl === 'function' ? fetchImpl : fetch;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   try {
-    const res = await fetch(info.url, {
+    const opts = {
       headers: {
         'user-agent': UA,
         accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'accept-language': 'zh-CN,zh;q=0.9,ja;q=0.8',
       },
       redirect: 'follow',
-      signal: ctrl.signal,
-    });
+    };
+    if (!fetchImpl) opts.signal = ctrl.signal;
+    const res = await doFetch(info.url, opts);
     if (!res.ok) throw new Error(`站点返回 ${res.status}，可能被防盗链或 Cloudflare 拦住了`);
     const html = await res.text();
     if (!/itemprop=["'](?:genre|author|datePublished)["']/i.test(html)) {
@@ -95,6 +102,9 @@ async function fetchAlbum(raw, { timeout = 15000 } = {}) {
     return parseAlbumHTML(html, info.url);
   } catch (err) {
     if (err.name === 'AbortError') throw new Error('抓取超时，检查网络或稍后再试');
+    if (/fetch failed|failed to fetch|network|ENOTFOUND|ECONN/i.test(err.message || '')) {
+      throw new Error('连不上 18comic：检查网络；如果电脑要走代理，开着代理再试');
+    }
     throw err;
   } finally {
     clearTimeout(timer);

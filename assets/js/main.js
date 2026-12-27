@@ -1,8 +1,8 @@
 /* 应用入口：导航、主题、设置、PWA、原生窗口桥 */
 import { $, $$, toast, setSelector, blobToDataURL, download, fmtDate } from './ui.js';
 import { loadPrefs, prefs, savePrefs } from './prefs.js';
-import { initLibrary, refresh } from './library.js';
-import { initReader, isReaderOpen } from './reader.js';
+import { initLibrary, refresh, isDetailOpen, closeDetail } from './library.js';
+import { initReader, isReaderOpen, closeReader } from './reader.js';
 import { initSync } from './sync.js';
 import { listComics, clearAll } from './db.js';
 import { detectCore } from './core.js';
@@ -261,6 +261,16 @@ function bindGlobalKeys() {
   });
 }
 
+/* 手机返回键：阅读器 → 详情 → 书架，逐级返回，最后才退出 */
+function installBackHandler() {
+  window.manboxBack = () => {
+    if (isReaderOpen()) { closeReader(); return true; }
+    if (isDetailOpen()) { closeDetail(); return true; }
+    if (currentView !== 'library') { nav('library'); return true; }
+    return false;
+  };
+}
+
 async function boot() {
   await loadPrefs();
 
@@ -284,6 +294,7 @@ async function boot() {
   registerSW();
 
   nav('library');
+  installBackHandler();
 
   // Esc 关闭抽屉（阅读器打开时保留）
   document.addEventListener('keydown', (e) => {
