@@ -184,7 +184,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.2.5 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.2.6 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -532,7 +532,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.2.5</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.2.6</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
@@ -638,6 +638,20 @@
 
   <!-- 浮层 -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- 自定义确认弹窗（替代系统 confirm） -->
+  <div class="dlg-scrim" id="confirm-scrim" hidden></div>
+  <div class="confirm" id="confirm" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+    <div class="confirm-card">
+      <span class="confirm-kicker" id="confirm-kicker">需要确认</span>
+      <h3 id="confirm-title">确定吗？</h3>
+      <p id="confirm-text"></p>
+      <div class="confirm-actions">
+        <button class="btn" id="confirm-cancel" type="button">取消</button>
+        <button class="btn danger" id="confirm-ok" type="button">确定</button>
+      </div>
+    </div>
+  </div>
 
   <div class="busy" id="busy" hidden>
     <div class="busy-card">

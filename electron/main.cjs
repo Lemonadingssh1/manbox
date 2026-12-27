@@ -4,7 +4,6 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
-const { fetchAlbum } = require('./album-meta.cjs');
 
 let win = null;
 let portrait = false;
@@ -318,15 +317,6 @@ ipcMain.handle('win:portrait', () => {
     portrait = false;
   }
   return portrait;
-});
-
-/* 18comic 相册信息：主进程用 Chromium 网络栈抓，自动走系统代理，也不受 CORS 限制 */
-ipcMain.handle('meta:album', async (_e, url) => {
-  try {
-    return { ok: true, data: await fetchAlbum(url, { fetchImpl: (u, o) => net.fetch(u, o) }) };
-  } catch (err) {
-    return { ok: false, error: err.message || '抓取失败' };
-  }
 });
 
 /* 找本机正在跑的同步服务：枚举局域网 IPv4，逐个探 /api/health */

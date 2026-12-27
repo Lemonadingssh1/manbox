@@ -1,4 +1,5 @@
 /* 零依赖 ZIP 读取 / 写入（store + deflate），带中文文件名兜底 */
+import { t } from './i18n.js';
 
 export const IMAGE_RE = /\.(jpe?g|png|webp|gif|avif|bmp|svg)$/i;
 
@@ -41,6 +42,15 @@ export function naturalNameCompare(a, b) {
  * @param {(done:number,total:number,name:string)=>void} onProgress
  */
 export async function readZipImages(file, onProgress) {
+  if (file.size > 2 * 1024 * 1024 * 1024) throw new Error(t('zip.tooLarge'));
+  // 先看文件头，不是 ZIP 立刻报错，别让进度层卡在解包上
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  const sig = head.length >= 4
+    ? ((head[0] | (head[1] << 8) | (head[2] << 16) | (head[3] << 24)) >>> 0)
+    : 0;
+  if (sig !== 0x04034b50 && sig !== 0x06054b50 && sig !== 0x08074b50) {
+    throw new Error(t('zip.notZip'));
+  }
   const buf = await file.arrayBuffer();
   const view = new DataView(buf);
   const len = buf.byteLength;
@@ -50,11 +60,11 @@ export async function readZipImages(file, onProgress) {
   for (let i = len - 22; i >= scanFrom; i--) {
     if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   }
-  if (eocd < 0) throw new Error('不是有效的 ZIP 文件（找不到目录结尾）');
+  if (eocd < 0) throw new Error(t('zip.notZip'));
 
   const totalEntries = view.getUint16(eocd + 10, true);
   const cdOffset = view.getUint32(eocd + 16, true);
-  if (cdOffset === 0xffffffff) throw new Error('暂不支持 ZIP64 格式，请重新压缩为普通 ZIP');
+  if (cdOffset === 0xffffffff) throw new Error(t('zip.zip64'));
 
   const images = [];
   let unsupported = 0;
@@ -106,7 +116,7 @@ export async function readZipImages(file, onProgress) {
   }
 
   if (!images.length) {
-    throw new Error(unsupported ? '压缩包里的图片格式暂不支持' : '压缩包里没有找到图片');
+    throw new Error(unsupported ? t('zip.unsupportedImages') : t('zip.noImages'));
   }
 
   images.sort((a, b) => naturalNameCompare(a.name, b.name));

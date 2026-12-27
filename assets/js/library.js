@@ -2,6 +2,7 @@
 import {
   $, $$, esc, toast, busyStart, busyProgress, busyEnd,
   fmtNum, fmtDate, fmtBytes, debounce, setSelector, selectorValue, clamp, naturalCompare,
+  confirmDialog,
 } from './ui.js';
 import {
   listComics, getComic, putComic, deleteComic, putPage, getPage,
@@ -11,28 +12,37 @@ import { readZipImages } from './zip.js';
 import { demoComics } from './demo.js';
 import { openReader, isReaderOpen } from './reader.js';
 import { prefs, savePrefs } from './prefs.js';
-import { fetchAlbumMeta, parseAlbumFile } from './album.js';
+import { parseAlbumFile } from './album.js';
 import { t, tf } from './i18n.js';
 
 let comics = [];
 let filtered = [];
+let groups = [];
 let view = 'grid';
 let coverURLs = [];
 let detailCoverURL = null;
 let currentDetailId = null;
+let closeTimer = 0;
 let editTags = [];
 
 const continueLimit = 8;
 const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
 
+function isWebPage(file) {
+  return /\.(html?|xhtml)$/i.test(file.name || '') || /text\/html/i.test(file.type || '');
+}
+
 /* ---------- 工具 ---------- */
 function cleanTitle(name) {
-  return String(name)
+  const raw = String(name)
     .replace(/\.(zip|cbz)$/i, '')
     .replace(/[_]+/g, ' ')
     .replace(/\s*-\s*副本$/, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+  // 文件名里的 [汉化组] / [作者] 自动去掉，【】保持不变
+  const stripped = raw.replace(/\[[^\]]*\]/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  return stripped || raw;
 }
 
 /* 书架上显示的名字：隐私模式可以换成序列号 */
@@ -44,6 +54,59 @@ function bookTitle(c, index = 0) {
   return c.title || t('common.untitled');
 }
 
+/* ---------- 多卷漫画 ---------- */
+function volumeNoOf(c) {
+  return Number(c.volumeNo) || 1;
+}
+
+function seriesTitleOf(rep) {
+  return rep.seriesTitle || rep.title || t('common.untitled');
+}
+
+/* 书架上按系列分组：同一 seriesId 只出现一张卡 */
+function groupComics(list) {
+  const map = new Map();
+  const out = [];
+  list.forEach((c) => {
+    if (!c.seriesId) {
+      out.push({ key: c.id, rep: c, volumes: [c] });
+      return;
+    }
+    let g = map.get(c.seriesId);
+    if (!g) {
+      g = { key: c.seriesId, rep: c, volumes: [] };
+      map.set(c.seriesId, g);
+      out.push(g);
+    }
+    g.volumes.push(c);
+  });
+  out.forEach((g) => {
+    if (g.volumes.length > 1) g.volumes.sort((a, b) => volumeNoOf(a) - volumeNoOf(b));
+    // 默认打开第一卷，而不是最近添加的那卷
+    g.rep = g.volumes[0];
+  });
+  return out;
+}
+
+function groupTitle(g) {
+  if (prefs().serialAsTitle) {
+    const s = String(g.rep.serial || '').trim();
+    return s || String(volumeNoOf(g.rep)).padStart(2, '0');
+  }
+  return seriesTitleOf(g.rep);
+}
+
+/* 组里最近读的一卷，用来决定「继续」按钮和进度条 */
+function groupReading(g) {
+  return g.volumes.reduce((best, v) => ((v.readAt || 0) > (best.readAt || 0) ? v : best), g.rep);
+}
+
+function volumeLabel(c) {
+  if (!c.seriesId) return bookTitle(c);
+  if (prefs().serialAsTitle) return bookTitle(c);
+  return `${seriesTitleOf(c)} · ${tf('series.volumeNo', { n: volumeNoOf(c) })}`;
+}
+
 function sortKey(c, key) {
   if (key === 'serial') return String(c.serial || '').trim();
   if (key === 'published') return String(c.publishedAt || '').trim();
@@ -52,23 +115,25 @@ function sortKey(c, key) {
   return '';
 }
 
-function orderComics(list) {
+function compareComics(a, b) {
   const key = prefs().sortBy || 'created';
   const dir = prefs().sortDir === 'asc' ? 1 : -1;
-  return list.sort((a, b) => {
-    if (key === 'created') return ((a.createdAt || 0) - (b.createdAt || 0)) * dir;
-    const av = sortKey(a, key);
-    const bv = sortKey(b, key);
-    if (!av && !bv) return (b.createdAt || 0) - (a.createdAt || 0);
-    if (!av) return 1;
-    if (!bv) return -1;
-    if (key === 'serial') {
-      const na = Number(av.replace(/[^\d.]/g, ''));
-      const nb = Number(bv.replace(/[^\d.]/g, ''));
-      if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return (na - nb) * dir;
-    }
-    return collator.compare(av, bv) * dir;
-  });
+  if (key === 'created') return ((a.createdAt || 0) - (b.createdAt || 0)) * dir;
+  const av = sortKey(a, key);
+  const bv = sortKey(b, key);
+  if (!av && !bv) return (b.createdAt || 0) - (a.createdAt || 0);
+  if (!av) return 1;
+  if (!bv) return -1;
+  if (key === 'serial') {
+    const na = Number(av.replace(/[^\d.]/g, ''));
+    const nb = Number(bv.replace(/[^\d.]/g, ''));
+    if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return (na - nb) * dir;
+  }
+  return collator.compare(av, bv) * dir;
+}
+
+function orderComics(list) {
+  return list.sort(compareComics);
 }
 
 async function makeCover(blob) {
@@ -151,31 +216,36 @@ async function repairBooks() {
 }
 
 function renderNavCount() {
-  const el = $('#nav-count');
-  if (el) el.textContent = comics.length || '';
+  const navCount = $('#nav-count');
+  if (navCount) navCount.textContent = groups.length || '';
   const stats = $('#stats');
   if (stats) {
     const pages = comics.reduce((s, c) => s + (c.pageCount || 0), 0);
     const read = comics.reduce((s, c) => s + (c.readAt ? Math.min((c.lastPage || 0) + 1, c.pageCount || 0) : 0), 0);
     stats.textContent = comics.length
-      ? tf('library.stats', { n: comics.length, p: fmtNum(pages), r: pages ? Math.round((read / pages) * 100) : 0 })
+      ? tf('library.stats', { n: groups.length, p: fmtNum(pages), r: pages ? Math.round((read / pages) * 100) : 0 })
       : t('library.statsEmpty');
   }
   const note = $('#shelf-note');
-  if (note) note.textContent = tf('common.books', { n: filtered.length });
+  if (note) note.textContent = tf('common.books', { n: groups.length });
 }
 
 function applyFilter() {
   const q = ($('#search')?.value || '').trim().toLowerCase();
   // 隐私模式隐藏标签时，筛选也一并停用，避免书架莫名其妙变空
   const picked = prefs().privacyTags ? [] : (prefs().tagFilter || []).filter(Boolean);
-  const base = comics.filter((c) => {
+  const matched = comics.filter((c) => {
     if (picked.length && !picked.some((t) => (c.tags || []).includes(t))) return false;
     if (!q) return true;
-    const hay = [c.title, c.author, (c.tags || []).join(' '), c.serial, c.publishedAt].filter(Boolean).join(' ').toLowerCase();
+    const hay = [c.title, c.author, c.seriesTitle, (c.tags || []).join(' '), c.serial, c.publishedAt].filter(Boolean).join(' ').toLowerCase();
     return hay.includes(q);
   });
+  // 命中任意一卷就把整个系列一起带上，书架上仍然只有一张卡
+  const hitSeries = new Set(matched.filter((c) => c.seriesId).map((c) => c.seriesId));
+  const base = comics.filter((c) => matched.includes(c) || (c.seriesId && hitSeries.has(c.seriesId)));
   filtered = orderComics(base);
+  groups = groupComics(filtered);
+  groups.sort((a, b) => compareComics(a.rep, b.rep));
   renderBooks();
   renderContinue();
   renderEmpty();
@@ -261,7 +331,7 @@ function renderEmpty() {
   const grid = $('#grid');
   const shelf = $('#shelf');
   if (!empty) return;
-  const none = !filtered.length;
+  const none = !groups.length;
   empty.hidden = !none;
   if (none) {
     empty.querySelector('.empty-title').textContent = t(comics.length ? 'library.emptyTitleFiltered' : 'library.emptyTitle');
@@ -281,47 +351,55 @@ function renderBooks() {
   const shelf = $('#shelf');
   if (!grid || !shelf) return;
 
-  grid.innerHTML = filtered.map((c, i) => {
-    const progress = c.progress || 0;
-    const vol = c.serial ? String(c.serial) : null;
-    const tags = (c.tags || []).slice(0, 2);
-    const shown = bookTitle(c, i);
+  grid.innerHTML = groups.map((g, i) => {
+    const reading = groupReading(g);
+    const progress = reading.progress || 0;
+    const count = g.volumes.length;
+    const pages = g.volumes.reduce((sum, v) => sum + (v.pageCount || 0), 0);
+    const tags = [...new Set(g.volumes.flatMap((v) => v.tags || []))].slice(0, 2);
+    const shown = groupTitle(g);
+    const badge = count > 1
+      ? tf('series.badge', { n: count })
+      : (g.rep.serial ? `VOL ${g.rep.serial}` : null);
     return `
-      <article class="book ${progress > 0.001 ? 'has-progress' : ''}" data-id="${c.id}" tabindex="0" style="--d:${Math.min(i, 12) * 26}ms">
+      <article class="book ${progress > 0.001 ? 'has-progress' : ''}" data-id="${g.rep.id}" tabindex="0" style="--d:${Math.min(i, 12) * 26}ms">
         <div class="book-cover">
-          ${c.cover ? `<img src="${coverURL(c.cover)}" alt="${esc(shown)}" loading="lazy" />` : ''}
-          ${vol ? `<span class="vol">VOL ${esc(vol)}</span>` : ''}
+          ${g.rep.cover ? `<img src="${coverURL(g.rep.cover)}" alt="${esc(shown)}" loading="lazy" />` : ''}
+          ${badge ? `<span class="vol">${esc(badge)}</span>` : ''}
           ${progress > 0.001 ? `<span class="book-progress"><i style="width:${Math.min(100, progress * 100)}%"></i></span>` : ''}
-          <button class="book-read" data-read="${c.id}" type="button">
+          <button class="book-read" data-read="${reading.id}" type="button">
             <svg viewBox="0 0 24 24" fill="none"><path d="M8 5.5v13l10-6.5z" fill="currentColor"/></svg>
             ${progress > 0.001 ? t('library.continue') : t('library.read')}
           </button>
         </div>
         <div class="book-meta">
           <h3 title="${esc(shown)}">${esc(shown)}</h3>
-          <p class="author">${esc(c.author || t('common.anonymous'))}${c.pageCount ? ` · ${tf('common.pages', { n: c.pageCount })}` : ''}</p>
+          <p class="author">${esc(g.rep.author || t('common.anonymous'))}${count > 1
+            ? ` · ${esc(tf('series.count', { n: count }))} · ${esc(tf('common.pages', { n: pages }))}`
+            : (g.rep.pageCount ? ` · ${tf('common.pages', { n: g.rep.pageCount })}` : '')}</p>
           ${tags.length ? `<div class="tags">${tags.map((tag, idx) => `<span class="tag ${idx ? 'neutral' : ''}">${esc(tag)}</span>`).join('')}</div>` : ''}
         </div>
       </article>`;
   }).join('') + (($('#search')?.value || '').trim() ? '' : `
-    <button class="book-add" type="button" data-add style="--d:${Math.min(filtered.length, 12) * 26}ms">
+    <button class="book-add" type="button" data-add style="--d:${Math.min(groups.length, 12) * 26}ms">
       <svg viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
       <b>${esc(t('library.addTitle'))}</b>
       <i>${esc(t('library.addHint'))}</i>
     </button>`);
 
-  shelf.innerHTML = filtered.map((c, i) => {
-    const h = 236 + ((c.pageCount || 0) % 6) * 16;
-    const w = 48 + ((c.pageCount || 0) % 4) * 6;
-    const progress = clamp((c.progress || 0) * 100, 0, 100);
-    const shown = bookTitle(c, i);
+  shelf.innerHTML = groups.map((g, i) => {
+    const count = g.volumes.length;
+    const h = 236 + ((g.rep.pageCount || 0) % 6) * 16;
+    const w = 48 + ((g.rep.pageCount || 0) % 4) * 6;
+    const progress = clamp((groupReading(g).progress || 0) * 100, 0, 100);
+    const shown = groupTitle(g);
     return `
-      <button class="spine" data-id="${c.id}" title="${esc(shown)}" type="button"
+      <button class="spine" data-id="${g.rep.id}" title="${esc(shown)}" type="button"
         style="--h:${h}px;--w:${w}px;animation-delay:${Math.min(i, 12) * 22}ms">
-        ${c.cover ? `<span class="spine-img" style="background-image:url('${coverURL(c.cover)}')"></span>` : ''}
+        ${g.rep.cover ? `<span class="spine-img" style="background-image:url('${coverURL(g.rep.cover)}')"></span>` : ''}
         <span class="spine-shade"></span>
         <span class="spine-title">${esc(shown)}</span>
-        <span class="spine-vol">${esc(c.serial || String(i + 1).padStart(2, '0'))}</span>
+        <span class="spine-vol">${esc(count > 1 ? tf('series.shortCount', { n: count }) : (g.rep.serial || String(i + 1).padStart(2, '0')))}</span>
         <span class="spine-prog" style="height:${progress}%"></span>
       </button>`;
   }).join('');
@@ -345,7 +423,7 @@ function renderContinue() {
       <button class="cont-card" data-open="${c.id}" type="button">
         ${c.cover ? `<img src="${coverURL(c.cover)}" alt="" />` : ''}
         <span class="cont-txt">
-          <b>${esc(bookTitle(c))}</b>
+          <b>${esc(volumeLabel(c))}</b>
           <i>${esc(tf('library.continueMeta', { p: (c.lastPage || 0) + 1, r: pct }))}</i>
           <span class="cont-bar"><span class="cont-fill" style="width:${pct}%"></span></span>
         </span>
@@ -368,14 +446,19 @@ async function renderSettingsData() {
 
 /* ---------- 导入 ---------- */
 export async function importFiles(fileList) {
-  const files = Array.from(fileList || []);
-  if (!files.length) return;
-  const zips = files.filter((f) => /\.(zip|cbz)$/i.test(f.name));
-  const images = files.filter((f) => /^image\//.test(f.type));
-  if (!zips.length && !images.length) {
+  const files = Array.from(fileList || []).filter((f) => !isWebPage(f));
+  if (!files.length) {
     toast(t('import.pick'));
     return;
   }
+  const zips = files.filter((f) => /\.(zip|cbz)$/i.test(f.name));
+  const images = files.filter((f) => /^image\//.test(f.type));
+  const others = files.filter((f) => !zips.includes(f) && !images.includes(f));
+  if (!zips.length && !images.length) {
+    toast(others.length ? tf('import.badFile', { name: others[0].name }) : t('import.pick'), 4200);
+    return;
+  }
+  if (others.length) toast(tf('import.badFile', { name: others[0].name }), 3600);
   try {
     for (const z of zips) {
       await importZipBlob(z, { name: cleanTitle(z.name) });
@@ -385,8 +468,10 @@ export async function importFiles(fileList) {
     }
     await refresh();
   } catch (err) {
-    busyEnd();
     toast(err.message || t('import.fail'), 4000);
+  } finally {
+    // 任何一条路径失败都要把进度层收掉，不能让界面卡在「正在解包」
+    busyEnd();
   }
 }
 
@@ -428,10 +513,13 @@ export async function importZipBlob(blob, meta = {}) {
     progress: 0,
     mode: prefs().mode || 'ltr',
     fit: prefs().fit || 'contain',
+    seriesId: meta.seriesId || '',
+    seriesTitle: meta.seriesTitle || '',
+    volumeNo: meta.volumeNo || 0,
+    multiVolume: !!meta.multiVolume,
   };
   await putComic(comic);
   busyProgress(100, t('import.done'));
-  setTimeout(busyEnd, 220);
   toast(tf('import.added', { t: title, n: images.length }));
   return comic;
 }
@@ -469,15 +557,25 @@ export async function importDemo() {
     await refresh();
     toast(t('import.demoDone'));
   } catch (e) {
-    busyEnd();
     toast(e.message || t('import.demoFail'));
+  } finally {
+    busyEnd();
   }
 }
 
 /* ---------- 详情 ---------- */
+async function volumesOf(c) {
+  if (!c || !c.seriesId) return [];
+  const all = await listComics();
+  return all
+    .filter((x) => x.seriesId === c.seriesId)
+    .sort((a, b) => volumeNoOf(a) - volumeNoOf(b));
+}
+
 export async function openDetail(id) {
   const c = await getComic(id);
   if (!c) return;
+  clearTimeout(closeTimer);
   currentDetailId = id;
   if (detailCoverURL) { URL.revokeObjectURL(detailCoverURL); detailCoverURL = null; }
   if (c.cover) detailCoverURL = URL.createObjectURL(c.cover);
@@ -486,7 +584,7 @@ export async function openDetail(id) {
   const scrim = $('#scrim');
   scrim.hidden = false;
   sheet.hidden = false;
-  renderDetail(c);
+  renderDetail(c, await volumesOf(c));
   requestAnimationFrame(() => sheet.classList.add('is-open'));
 }
 
@@ -499,7 +597,7 @@ export function closeDetail() {
   const sheet = $('#sheet');
   const scrim = $('#scrim');
   sheet.classList.remove('is-open');
-  setTimeout(() => {
+  closeTimer = setTimeout(() => {
     sheet.hidden = true;
     scrim.hidden = true;
     if (detailCoverURL) { URL.revokeObjectURL(detailCoverURL); detailCoverURL = null; }
@@ -507,16 +605,29 @@ export function closeDetail() {
   currentDetailId = null;
 }
 
-function renderDetail(c) {
+function renderDetail(c, volumes = []) {
   const pct = Math.round((c.progress || 0) * 100);
   const tags = (c.tags || []).map((tag) => `<span class="tag">${esc(tag)}</span>`).join('');
   const shown = bookTitle(c);
+  const inSeries = !!c.seriesId;
+  const kicker = inSeries
+    ? `${esc(seriesTitleOf(c))} · ${esc(tf('series.volumeNo', { n: volumeNoOf(c) }))}${c.publishedAt ? ` · ${esc(tf('detail.published', { d: c.publishedAt }))}` : ''} · ${fmtDate(c.createdAt)}`
+    : `${esc(tf('detail.vol', { n: c.serial || '—' }))}${c.publishedAt ? ` · ${esc(tf('detail.published', { d: c.publishedAt }))}` : ''} · ${fmtDate(c.createdAt)}`;
+  const volStrip = inSeries ? `
+    <div class="vol-strip">
+      <div class="vol-strip-head"><span>${esc(t('series.title'))}</span><em>${esc(tf('series.count', { n: volumes.length }))}</em></div>
+      <div class="vol-strip-list">
+        ${volumes.map((v) => `<button class="vol-chip ${v.id === c.id ? 'is-on' : ''}" type="button" data-act="volume" data-vol-id="${v.id}">${esc(tf('series.volumeNo', { n: volumeNoOf(v) }))}</button>`).join('')}
+        <button class="vol-chip vol-add" type="button" data-act="add-volume">+ ${esc(t('series.add'))}</button>
+      </div>
+    </div>` : '';
   $('#sheet-body').innerHTML = `
     ${detailCoverURL ? `<img class="dt-cover" src="${detailCoverURL}" alt="${esc(shown)}" />` : ''}
-    <p class="dt-kicker">${esc(tf('detail.vol', { n: c.serial || '—' }))}${c.publishedAt ? ` · ${esc(tf('detail.published', { d: c.publishedAt }))}` : ''} · ${fmtDate(c.createdAt)}</p>
+    <p class="dt-kicker">${kicker}</p>
     <h2 class="dt-title">${esc(shown)}</h2>
     <p class="dt-author">${esc(c.author || t('common.anonymous'))}</p>
     ${tags ? `<div class="dt-tags">${tags}</div>` : ''}
+    ${volStrip}
     <div class="dt-stats">
       <div><b>${c.pageCount || 0}</b><i>${esc(t('detail.pages'))}</i></div>
       <div><b>${pct}%</b><i>${esc(t('detail.readPct'))}</i></div>
@@ -529,12 +640,74 @@ function renderDetail(c) {
         ${esc(t((c.progress || 0) > 0.001 ? 'detail.continue' : 'detail.read'))}
       </button>
       <button class="btn" data-act="edit">${esc(t('detail.edit'))}</button>
+      ${inSeries ? '' : `<button class="btn" data-act="make-series">${esc(t('series.mark'))}</button>`}
     </div>
+    ${inSeries ? `<input id="ed-volume-file" type="file" accept=".zip,.cbz" multiple hidden />` : `<p class="hint">${esc(t('series.hint'))}</p>`}
     <div class="dt-sub">${esc(t('detail.info'))}</div>
     <p class="hint">${fmtBytes(c.bytes)} · ${esc(tf('detail.importedAt', { d: fmtDate(c.createdAt) }))} · ${esc(tf('common.pages', { n: c.pageCount || 0 }))}</p>
     <div class="dt-sub">${esc(t('detail.danger'))}</div>
     <button class="btn danger" data-act="delete">${esc(t('detail.delete'))}</button>
   `;
+
+  const volInput = $('#ed-volume-file');
+  if (volInput) {
+    volInput.addEventListener('change', () => {
+      const files = volInput.files;
+      if (files && files.length) addVolumes(files);
+      volInput.value = '';
+    });
+  }
+}
+
+/* 把当前这本标记成多卷系列的第一卷 */
+async function makeSeries(c) {
+  if (!c || c.seriesId) return;
+  c.seriesId = `s_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  c.seriesTitle = c.title || t('common.untitled');
+  c.volumeNo = 1;
+  c.multiVolume = true;
+  c.updatedAt = Date.now();
+  await putComic(c);
+  await refresh();
+  await openDetail(c.id);
+  toast(t('series.marked'));
+}
+
+/* 一次可以选多个压缩包，一个包算一卷，按顺序接在后面 */
+async function addVolumes(files) {
+  const c = currentDetailId ? await getComic(currentDetailId) : null;
+  if (!c || !c.seriesId) return;
+  const list = Array.from(files || []).filter((f) => /\.(zip|cbz)$/i.test(f.name));
+  if (!list.length) {
+    toast(t('series.needZip'), 4200);
+    return;
+  }
+  const existing = comics.filter((x) => x.seriesId === c.seriesId);
+  let next = existing.reduce((max, x) => Math.max(max, volumeNoOf(x)), 0) + 1;
+  try {
+    for (const file of list) {
+      await importZipBlob(file, {
+        name: cleanTitle(file.name),
+        title: cleanTitle(file.name),
+        seriesId: c.seriesId,
+        seriesTitle: c.seriesTitle || c.title,
+        volumeNo: next,
+        multiVolume: true,
+        author: c.author || '',
+        tags: c.tags || [],
+        desc: c.desc || '',
+      });
+      next++;
+    }
+    await refresh();
+    const fresh = await getComic(currentDetailId);
+    if (fresh) renderDetail(fresh, await volumesOf(fresh));
+    toast(tf('series.added', { n: list.length }));
+  } catch (e) {
+    toast(e.message || t('import.fail'), 4200);
+  } finally {
+    busyEnd();
+  }
 }
 
 function renderEdit(c) {
@@ -544,13 +717,9 @@ function renderEdit(c) {
     <h2 class="dt-title">${esc(t('edit.title'))}</h2>
     <div class="form-grid" style="margin-top:18px">
       <div class="field album-fill">
-        <label for="ed-album">${esc(t('edit.album'))}</label>
-        <div class="album-row">
-          <input id="ed-album" type="url" placeholder="${esc(t('edit.albumPh'))}" spellcheck="false" />
-          <button class="btn sm" type="button" data-act="album-fill">${esc(t('edit.recognize'))}</button>
-        </div>
+        <label>${esc(t('edit.album'))}</label>
         <div class="album-row file-row">
-          <button class="btn sm" type="button" data-act="album-file">${esc(t('edit.albumFile'))}</button>
+          <button class="btn sm accent" type="button" data-act="album-file">${esc(t('edit.albumFile'))}</button>
           <span class="album-file-name" id="ed-album-file-name">${esc(t('edit.noFile'))}</span>
           <input id="ed-album-file" type="file" accept=".htm,.html,text/html" hidden />
         </div>
@@ -683,32 +852,6 @@ function albumMetaLine(meta) {
   });
 }
 
-async function fillAlbumMeta() {
-  const input = $('#ed-album');
-  const hint = $('#ed-album-hint');
-  const btn = document.querySelector('[data-act="album-fill"]');
-  const url = input ? input.value.trim() : '';
-  if (!url) {
-    toast(t('edit.needUrl'));
-    input?.focus();
-    return;
-  }
-  if (btn) { btn.disabled = true; btn.textContent = t('edit.recognizing'); }
-  if (hint) { hint.classList.remove('is-error'); hint.textContent = t('edit.reading'); }
-  try {
-    const meta = await fetchAlbumMeta(url);
-    applyAlbumMeta(meta);
-    if (hint) hint.textContent = albumMetaLine(meta);
-    toast(t('edit.albumDone'));
-  } catch (err) {
-    if (hint) { hint.classList.add('is-error'); hint.textContent = tf('edit.albumFail', { msg: err.message }); }
-    toast(err.message, 4200);
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = t('edit.recognize'); }
-  }
-}
-
-/* 本地网页文件：完全不联网，直接读另存下来的相册页 */
 async function fillAlbumFile(file) {
   const hint = $('#ed-album-hint');
   const nameEl = $('#ed-album-file-name');
@@ -749,19 +892,30 @@ async function saveDetail(id) {
   await refresh();
   toast(t('edit.saved'));
   const fresh = await getComic(id);
-  if (fresh) renderDetail(fresh);
+  if (fresh) renderDetail(fresh, await volumesOf(fresh));
 }
 
 async function removeComic(id) {
   const c = await getComic(id);
   if (!c) return;
-  if (!window.confirm(tf('detail.deleteConfirm', { t: c.title }))) return;
+  const ok = await confirmDialog({
+    title: tf('dlg.deleteTitle', { t: c.title }),
+    message: t('detail.deleteConfirm'),
+    confirmText: t('dlg.deleteOk'),
+    danger: true,
+  });
+  if (!ok) return;
+  const seriesId = c.seriesId || '';
   await deleteComic(id);
   const p = prefs();
   const tombstones = [...(p.tombstones || []).filter((tm) => Date.now() - tm.updatedAt < 90 * 864e5), { id, updatedAt: Date.now() }];
   await savePrefs({ tombstones });
   closeDetail();
   await refresh();
+  if (seriesId) {
+    const left = comics.filter((x) => x.seriesId === seriesId).sort((a, b) => volumeNoOf(a) - volumeNoOf(b));
+    if (left.length) await openDetail(left[0].id);
+  }
   window.dispatchEvent(new CustomEvent('manbox:comic-deleted', { detail: { id } }));
   toast(t('detail.deleted'));
 }
@@ -782,16 +936,22 @@ function bindSheet() {
       const c = await getComic(id);
       closeDetail();
       openReader(id, c?.lastPage || 0);
+    } else if (act === 'volume') {
+      const volId = btn.dataset.volId;
+      if (volId) await openDetail(volId);
+    } else if (act === 'make-series') {
+      const c = await getComic(id);
+      if (c) await makeSeries(c);
+    } else if (act === 'add-volume') {
+      $('#ed-volume-file')?.click();
     } else if (act === 'edit') {
       const c = await getComic(id);
       if (c) renderEdit(c);
-    } else if (act === 'album-fill') {
-      await fillAlbumMeta();
     } else if (act === 'album-file') {
       $('#ed-album-file')?.click();
     } else if (act === 'cancel') {
       const c = await getComic(id);
-      if (c) renderDetail(c);
+      if (c) renderDetail(c, await volumesOf(c));
     } else if (act === 'save') {
       await saveDetail(id);
     } else if (act === 'delete') {
@@ -898,8 +1058,8 @@ function bindToolbar() {
     if (!btn) return;
     view = btn.dataset.view;
     setSelector($('#view-seg'), view);
-    $('#grid').hidden = view !== 'grid' || !filtered.length;
-    $('#shelf').hidden = view !== 'shelf' || !filtered.length;
+    $('#grid').hidden = view !== 'grid' || !groups.length;
+    $('#shelf').hidden = view !== 'shelf' || !groups.length;
     try { localStorage.setItem('manbox:view', view); } catch (err) { /* 忽略 */ }
   });
 
@@ -923,7 +1083,16 @@ function bindToolbar() {
     e.preventDefault();
     dragDepth = 0;
     document.body.classList.remove('is-dragging');
-    if (e.dataTransfer?.files?.length) importFiles(e.dataTransfer.files);
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (!files.length) return;
+    // 网页文件不是漫画：编辑面板开着就填信息，否则提示去哪用
+    const pages = files.filter(isWebPage);
+    const rest = files.filter((f) => !isWebPage(f));
+    if (pages.length) {
+      if ($('#ed-album-file')) fillAlbumFile(pages[0]);
+      else toast(t('edit.dropFileHint'), 4200);
+    }
+    if (rest.length) importFiles(rest);
   });
 
   window.addEventListener('manbox:reader-detail', (e) => {
@@ -952,6 +1121,6 @@ export async function initLibrary() {
     renderSettingsData();
     if (!currentDetailId || $('#ed-title')) return;
     const c = await getComic(currentDetailId).catch(() => null);
-    if (c && currentDetailId) renderDetail(c);
+    if (c && currentDetailId) renderDetail(c, await volumesOf(c));
   });
 }

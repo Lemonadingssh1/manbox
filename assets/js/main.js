@@ -1,5 +1,5 @@
 /* 应用入口：导航、主题、设置、PWA、原生窗口桥 */
-import { $, $$, toast, setSelector, blobToDataURL, download, fmtDate } from './ui.js';
+import { $, $$, toast, setSelector, blobToDataURL, download, fmtDate, confirmDialog } from './ui.js';
 import { loadPrefs, prefs, savePrefs } from './prefs.js';
 import { initLibrary, refresh, isDetailOpen, closeDetail } from './library.js';
 import { initReader, isReaderOpen, closeReader } from './reader.js';
@@ -9,7 +9,7 @@ import { detectCore } from './core.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.2.5';
+const APP_VERSION = '1.2.6';
 let currentView = 'library';
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
@@ -243,6 +243,7 @@ function bindData() {
           desc: c.desc, pageCount: c.pageCount, bytes: c.bytes,
           createdAt: c.createdAt, updatedAt: c.updatedAt, readAt: c.readAt,
           lastPage: c.lastPage, progress: c.progress, mode: c.mode, fit: c.fit,
+          seriesId: c.seriesId, seriesTitle: c.seriesTitle, volumeNo: c.volumeNo, multiVolume: c.multiVolume,
           cover: c.cover ? await blobToDataURL(c.cover) : null,
         });
       }
@@ -256,8 +257,18 @@ function bindData() {
   });
 
   $('#btn-clear').addEventListener('click', async () => {
-    if (!window.confirm(t('main.clearConfirm'))) return;
-    if (!window.confirm(t('main.clearConfirm2'))) return;
+    if (!(await confirmDialog({
+      title: t('dlg.clearTitle'),
+      message: t('dlg.clearBody'),
+      confirmText: t('dlg.clearOk'),
+      danger: true,
+    }))) return;
+    if (!(await confirmDialog({
+      title: t('dlg.clearTitle2'),
+      message: t('dlg.clearBody2'),
+      confirmText: t('dlg.clearOk'),
+      danger: true,
+    }))) return;
     await clearAll();
     try { localStorage.removeItem('manbox:view'); } catch (e) { /* 忽略 */ }
     location.reload();

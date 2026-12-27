@@ -140,3 +140,96 @@ export function download(name, blob) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+
+/* ---------- 自定义确认弹窗：替代系统 confirm ---------- */
+let activeConfirm = null;
+
+export function confirmDialog(opts = {}) {
+  const wrap = $('#confirm');
+  const scrim = $('#confirm-scrim');
+  if (!wrap || !scrim) return Promise.resolve(false);
+  if (activeConfirm) activeConfirm(false);
+
+  const {
+    kicker = t('dlg.kicker'),
+    title = t('dlg.title'),
+    message = '',
+    confirmText = t('dlg.ok'),
+    cancelText = t('dlg.cancel'),
+    danger = true,
+  } = opts;
+
+  const prevFocus = document.activeElement;
+  const kickerEl = $('#confirm-kicker');
+  const titleEl = $('#confirm-title');
+  const textEl = $('#confirm-text');
+  const okBtn = $('#confirm-ok');
+  const cancelBtn = $('#confirm-cancel');
+  if (kickerEl) kickerEl.textContent = kicker;
+  if (titleEl) titleEl.textContent = title;
+  if (textEl) textEl.textContent = message;
+  if (okBtn) {
+    okBtn.textContent = confirmText;
+    okBtn.classList.toggle('danger', !!danger);
+    okBtn.classList.toggle('accent', !danger);
+  }
+  if (cancelBtn) cancelBtn.textContent = cancelText;
+
+  wrap.hidden = false;
+  scrim.hidden = false;
+  document.body.classList.add('is-dialog');
+  // 同步触发一次重排再加 is-open：后台标签页里 rAF 会被节流，动画状态不能靠它
+  void wrap.offsetWidth;
+  wrap.classList.add('is-open');
+  scrim.classList.add('is-open');
+
+  return new Promise((resolve) => {
+    let done = false;
+    const close = (value) => {
+      if (done) return;
+      done = true;
+      document.removeEventListener('keydown', onKey, true);
+      wrap.classList.remove('is-open');
+      scrim.classList.remove('is-open');
+      document.body.classList.remove('is-dialog');
+      setTimeout(() => {
+        if (!wrap.classList.contains('is-open')) {
+          wrap.hidden = true;
+          scrim.hidden = true;
+        }
+      }, 190);
+      activeConfirm = null;
+      if (prevFocus && typeof prevFocus.focus === 'function') {
+        try { prevFocus.focus(); } catch (e) { /* 原节点可能已移除 */ }
+      }
+      resolve(value);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        close(false);
+        return;
+      }
+      // 焦点圈在两个按钮之间，别跑到背后的书架
+      if (e.key === 'Tab') {
+        const first = cancelBtn;
+        const last = okBtn;
+        if (!first || !last) return;
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    activeConfirm = close;
+    if (okBtn) okBtn.onclick = () => close(true);
+    if (cancelBtn) cancelBtn.onclick = () => close(false);
+    scrim.onclick = () => close(false);
+    document.addEventListener('keydown', onKey, true);
+    setTimeout(() => { if (cancelBtn) cancelBtn.focus(); }, 40);
+  });
+}

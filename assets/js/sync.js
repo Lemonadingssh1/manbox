@@ -724,6 +724,10 @@ async function importPacket(packet, key) {
         progress: comic.progress || 0,
         mode: comic.mode || 'ltr',
         fit: comic.fit || 'contain',
+        seriesId: comic.seriesId || '',
+        seriesTitle: comic.seriesTitle || '',
+        volumeNo: comic.volumeNo || 0,
+        multiVolume: !!comic.multiVolume,
       };
       if (!local) {
         await putComic({ ...meta, cover, existed: true });
@@ -911,6 +915,10 @@ async function buildManifest(books) {
       progress: comic.progress || 0,
       mode: comic.mode || 'ltr',
       fit: comic.fit || 'contain',
+      seriesId: comic.seriesId || '',
+      seriesTitle: comic.seriesTitle || '',
+      volumeNo: comic.volumeNo || 0,
+      multiVolume: !!comic.multiVolume,
     });
   }
   return out;

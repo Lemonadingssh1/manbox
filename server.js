@@ -15,7 +15,6 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { fetchAlbum } = require('./electron/album-meta.cjs');
 
 const ROOT = __dirname;
 const DEFAULT_PORT = Number(process.env.PORT || 8123);
@@ -538,16 +537,6 @@ const server = http.createServer(async (req, res) => {
     } catch (error) {
       if (!res.headersSent) sendJSON(res, 400, { error: error.message });
       else res.end();
-    }
-    return;
-  }
-
-  if (pathname === '/api/meta/album' && req.method === 'GET') {
-    try {
-      const data = await fetchAlbum(url.searchParams.get('url') || '');
-      sendJSON(res, 200, data);
-    } catch (error) {
-      sendJSON(res, 502, { error: error.message || '抓取失败' });
     }
     return;
   }
