@@ -1,0 +1,47 @@
+/* 偏好设置读写 */
+import { getKV, setKV } from './db.js';
+
+const KEY = 'settings';
+
+export const PREFS_DEFAULT = {
+  theme: 'light',
+  themeMode: 'system',
+  lang: 'zh',
+  mode: 'ltr',
+  fit: 'contain',
+  motion: true,
+  ocrLang: 'jpn+eng',
+  mtProvider: 'auto',
+  aiBase: '',
+  aiKey: '',
+  aiModel: '',
+  syncCode: '',
+  syncServer: '',
+  syncPages: true,
+  syncAuto: true,
+  syncInterval: 5,
+  lastSyncAt: 0,
+  tombstones: [],
+  // 本地译制核心（桌面版内置，无需另装软件）
+  coreTranslator: 'ai',
+  coreLocalModel: 'koharu/index-translate-2b',
+  coreTarget: 'zh-Hans',
+  coreClearOnly: false,
+};
+
+let cache = null;
+
+export async function loadPrefs() {
+  cache = { ...PREFS_DEFAULT, ...(await getKV(KEY, {})) };
+  return cache;
+}
+
+export function prefs() {
+  return cache || PREFS_DEFAULT;
+}
+
+export async function savePrefs(patch) {
+  cache = { ...prefs(), ...patch };
+  await setKV(KEY, cache);
+  return cache;
+}

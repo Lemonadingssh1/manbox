@@ -1,0 +1,22 @@
+[package]
+name = "manbox-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "漫匣内置的漫画译制核心（无界面）"
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "manbox-core"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+image = { workspace = true }
+icu_locale_core = { workspace = true }
+koharu-pipeline = { workspace = true }
+koharu-renderer = { workspace = true }
+koharu-scene = { workspace = true }
+parking_lot = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }

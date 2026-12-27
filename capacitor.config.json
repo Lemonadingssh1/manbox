@@ -1,0 +1,17 @@
+{
+  "appId": "com.manbox.app",
+  "appName": "漫匣",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#f3f3f3"
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

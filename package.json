@@ -1,0 +1,80 @@
+{
+  "name": "manbox",
+  "productName": "漫匣",
+  "version": "1.1.0",
+  "description": "Manbox — a quiet private comic reader: ZIP import, three reading flows, page translation, cross-device sync.",
+  "author": "Manbox",
+  "license": "MIT",
+  "private": true,
+  "main": "electron/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dev": "node server.js",
+    "icons": "node tools/make-icons.mjs",
+    "web:sync": "node tools/sync-web.mjs",
+    "build:win": "node tools/build-win.mjs",
+    "sign:win": "node tools/sign-win.mjs",
+    "build:win:dir": "electron-builder --dir",
+    "cap:sync": "npm run web:sync && npx cap sync",
+    "build:android": "node tools/build-android.mjs"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/cli": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/ios": "^7.0.0",
+    "@electron/fuses": "^2.1.3",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.manbox.app",
+    "productName": "漫匣",
+    "copyright": "Copyright © 2026 Manbox",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "index.html",
+      "manifest.webmanifest",
+      "sw.js",
+      "server.js",
+      "assets/**/*",
+      "icons/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "native/target/release/manbox-core.exe",
+        "to": "core/manbox-core.exe"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "executableName": "Manbox",
+      "icon": "build/icon.ico",
+      "artifactName": "Manbox-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "漫匣",
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "artifactName": "Manbox-Setup-${version}.${ext}"
+    }
+  }
+}

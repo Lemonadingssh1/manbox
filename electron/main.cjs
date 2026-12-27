@@ -1,0 +1,379 @@
+/* Electron 主进程：无边框 Fluent 窗口 + 自绘标题栏 + 内置译制核心 */
+const { app, BrowserWindow, ipcMain, Menu, shell } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const { spawn } = require('node:child_process');
+
+let win = null;
+let portrait = false;
+let restoreBounds = null;
+
+/* ---------- 内置译制核心（manbox-core.exe，无窗口常驻） ---------- */
+let core = null;
+
+function coreBinary() {
+  const candidates = [];
+  if (process.resourcesPath) {
+    candidates.push(path.join(process.resourcesPath, 'core', 'manbox-core.exe'));
+  }
+  candidates.push(path.join(__dirname, '..', 'native', 'target', 'release', 'manbox-core.exe'));
+  candidates.push(path.join(__dirname, '..', 'native', 'target', 'debug', 'manbox-core.exe'));
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch (e) { /* 忽略 */ }
+  }
+  return '';
+}
+
+function coreHome() {
+  return path.join(app.getPath('userData'), 'core');
+}
+
+function coreDetect() {
+  const binary = coreBinary();
+  return {
+    available: !!binary,
+    running: !!(core && core.proc && core.proc.exitCode === null),
+    path: binary,
+    home: coreHome(),
+  };
+}
+
+function settle(state, error) {
+  for (const pending of state.pending.values()) pending.reject(error);
+  state.pending.clear();
+}
+
+function stopCore() {
+  if (!core) return;
+  const state = core;
+  core = null;
+  try { state.proc.stdin.end(); } catch (e) { /* 忽略 */ }
+  try { state.proc.kill(); } catch (e) { /* 忽略 */ }
+  settle(state, new Error('译制核心已停止'));
+}
+
+function ensureCore(envKey, env) {
+  if (core && core.envKey === envKey && core.proc.exitCode === null) return core;
+  stopCore();
+
+  const binary = coreBinary();
+  if (!binary) throw new Error('本地译制核心还没构建好');
+
+  fs.mkdirSync(coreHome(), { recursive: true });
+  const proc = spawn(binary, ['serve'], {
+    cwd: path.dirname(binary),
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      MANBOX_CORE_HOME: coreHome(),
+      // 模型从 Hugging Face 拉取；国内直连不通，默认走镜像，用户可自行覆盖
+      HF_ENDPOINT: process.env.HF_ENDPOINT || 'https://hf-mirror.com',
+      ...env,
+    },
+  });
+
+  const state = { proc, envKey, buffer: '', pending: new Map(), nextId: 1 };
+  core = state;
+
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (chunk) => {
+    state.buffer += chunk;
+    let at;
+    while ((at = state.buffer.indexOf('\n')) >= 0) {
+      const line = state.buffer.slice(0, at).trim();
+      state.buffer = state.buffer.slice(at + 1);
+      if (!line) continue;
+      let message = null;
+      try { message = JSON.parse(line); } catch (e) { continue; }
+      if (message) onCoreMessage(state, message);
+    }
+  });
+
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', (chunk) => {
+    process.stdout.write(`[manbox-core] ${chunk}`);
+  });
+
+  const fail = (error) => {
+    if (core === state) core = null;
+    settle(state, error);
+  };
+  proc.on('exit', (code) => fail(new Error(`译制核心退出（代码 ${code}）`)));
+  proc.on('error', (error) => fail(new Error(`译制核心启动失败：${error.message}`)));
+
+  return state;
+}
+
+function onCoreMessage(state, message) {
+  const send = (value) => {
+    if (win && !win.isDestroyed()) win.webContents.send('core:progress', value);
+  };
+  if (message.kind === 'ready') {
+    send({ kind: 'ready', version: message.version });
+    return;
+  }
+  const id = message.id != null ? String(message.id) : '';
+  if (!id) {
+    send(message);
+    return;
+  }
+  if (message.kind === 'stage') {
+    send(message);
+    return;
+  }
+  const pending = state.pending.get(id);
+  if (!pending) return;
+  state.pending.delete(id);
+  if (message.kind === 'done') pending.resolve(message);
+  else pending.reject(new Error(message.message || '译制失败'));
+}
+
+ipcMain.handle('core:detect', () => coreDetect());
+ipcMain.handle('core:stop', () => {
+  stopCore();
+  return true;
+});
+
+ipcMain.handle('core:translate', async (event, payload) => {
+  if (!coreBinary()) return { ok: false, error: '本地译制核心还没构建好' };
+
+  const apiBase = String(payload.apiBase || '').trim();
+  const apiKey = String(payload.apiKey || '').trim();
+  const env = {};
+  if (apiBase) env.MANBOX_CORE_API_BASE = apiBase;
+  if (apiKey) env.MANBOX_CORE_API_KEY = apiKey;
+
+  let state;
+  try {
+    state = ensureCore(`${apiBase}|${apiKey}`, env);
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+
+  const id = String(state.nextId++);
+  const dir = path.join(app.getPath('temp'), 'manbox-core');
+  fs.mkdirSync(dir, { recursive: true });
+  const input = path.join(dir, `page-${id}-${Date.now()}-in.png`);
+  const output = path.join(dir, `page-${id}-${Date.now()}-out.png`);
+
+  try {
+    fs.writeFileSync(input, Buffer.from(payload.bytes));
+  } catch (error) {
+    return { ok: false, error: `写入临时图失败：${error.message}` };
+  }
+
+  const timeoutMs = Number(payload.timeout) || 10 * 60 * 1000;
+  const done = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (!state.pending.has(id)) return;
+      state.pending.delete(id);
+      reject(new Error('译制超时：本地模型首次加载会比较久，可稍后重试'));
+    }, timeoutMs);
+    state.pending.set(id, {
+      resolve: (value) => { clearTimeout(timer); resolve(value); },
+      reject: (error) => { clearTimeout(timer); reject(error); },
+    });
+  });
+
+  const request = {
+    id,
+    input,
+    output,
+    target: payload.target || 'zh-Hans',
+    translator: payload.translator || '',
+    stages: payload.stages || undefined,
+  };
+
+  try {
+    state.proc.stdin.write(`${JSON.stringify(request)}\n`);
+  } catch (error) {
+    state.pending.delete(id);
+    return { ok: false, error: `请求译制核心失败：${error.message}` };
+  }
+
+  try {
+    const result = await done;
+    const data = fs.readFileSync(output);
+    return { ok: true, data, texts: result.texts || 0, translated: result.translated || 0 };
+  } catch (error) {
+    return { ok: false, error: error.message || '译制失败' };
+  } finally {
+    fs.rm(input, { force: true }, () => {});
+    fs.rm(output, { force: true }, () => {});
+  }
+});
+
+/* ---------- 内置同步服务（随应用启动，不再需要手动开终端） ---------- */
+let syncServer = null;
+
+function syncDataDir() {
+  return path.join(app.getPath('userData'), 'sync-data');
+}
+
+async function probeSync(port) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(800) });
+    if (!res.ok) return false;
+    const body = await res.json().catch(() => null);
+    return !!(body && body.app === 'manbox');
+  } catch (e) {
+    return false;
+  }
+}
+
+async function startSyncServer() {
+  const port = 8123;
+  if (await probeSync(port)) {
+    console.log(`[sync] ${port} 端口已有漫匣同步服务，直接复用`);
+    return;
+  }
+  try {
+    const { startServer } = require(path.join(__dirname, '..', 'server.js'));
+    const info = await startServer({ port, dataDir: syncDataDir(), quiet: true });
+    syncServer = info.server;
+    console.log(`[sync] 已启动 :${info.port}，数据在 ${info.dataDir}`);
+  } catch (error) {
+    console.error(`[sync] 启动失败：${error.message}`);
+  }
+}
+
+function stopSyncServer() {
+  if (!syncServer) return;
+  try { syncServer.close(); } catch (e) { /* 忽略 */ }
+  syncServer = null;
+}
+
+/* ---------- 窗口 ---------- */
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 840,
+    minWidth: 940,
+    minHeight: 620,
+    show: false,
+    frame: false,
+    backgroundColor: '#f3f3f3',
+    title: '漫匣',
+    icon: path.join(__dirname, '..', 'icons', 'icon-512.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+
+  Menu.setApplicationMenu(null);
+  win.loadFile(path.join(__dirname, '..', 'index.html')).catch(() => {});
+
+  win.once('ready-to-show', () => {
+    if (!win.isVisible()) win.show();
+  });
+  win.webContents.on('did-finish-load', () => {
+    if (!win.isVisible()) win.show();
+  });
+  win.on('closed', () => { win = null; });
+
+  const sendMax = () => {
+    if (win && !win.isDestroyed()) win.webContents.send('win:maximized', win.isMaximized());
+  };
+  win.on('maximize', sendMax);
+  win.on('unmaximize', sendMax);
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+}
+
+ipcMain.handle('win:minimize', () => win && win.minimize());
+ipcMain.handle('win:maximize', () => {
+  if (!win) return false;
+  if (win.isMaximized()) win.unmaximize();
+  else win.maximize();
+  return win.isMaximized();
+});
+ipcMain.handle('win:close', () => win && win.close());
+
+/* 竖屏模式：把窗口收成手机比例，一屏读完整页 */
+ipcMain.handle('win:portrait', () => {
+  if (!win) return false;
+  if (!portrait) {
+    restoreBounds = win.getBounds();
+    const height = Math.max(640, Math.min(920, restoreBounds.height || 840));
+    const width = Math.round(height * 0.475);
+    win.unmaximize();
+    win.setSize(width, height, true);
+    win.center();
+    portrait = true;
+  } else {
+    if (restoreBounds) win.setBounds(restoreBounds, true);
+    portrait = false;
+  }
+  return portrait;
+});
+
+/* 找本机正在跑的同步服务：枚举局域网 IPv4，逐个探 /api/health */
+ipcMain.handle('sync:info', () => {
+  const nets = os.networkInterfaces();
+  const lan = [];
+  for (const list of Object.values(nets)) {
+    for (const net of list || []) {
+      if (net.family !== 'IPv4' || net.internal) continue;
+      if (net.address.startsWith('169.254.')) continue;
+      lan.push(net.address);
+    }
+  }
+  return { port: 8123, lan, running: !!syncServer };
+});
+
+ipcMain.handle('sync:detect', async () => {
+  const port = 8123;
+  const hosts = [];
+  const nets = os.networkInterfaces();
+  for (const list of Object.values(nets)) {
+    for (const net of list || []) {
+      if (net.family !== 'IPv4' || net.internal) continue;
+      hosts.push(net.address);
+    }
+  }
+  hosts.push('127.0.0.1');
+
+  const found = [];
+  await Promise.all(hosts.map(async (host) => {
+    const url = `http://${host}:${port}`;
+    try {
+      const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1500) });
+      if (!res.ok) return;
+      const body = await res.json().catch(() => null);
+      if (body && body.app === 'manbox') found.push({ url, host });
+    } catch (e) { /* 没在跑就跳过 */ }
+  }));
+
+  // 局域网地址优先，手机才连得上
+  found.sort((a, b) => (a.host === '127.0.0.1' ? 1 : 0) - (b.host === '127.0.0.1' ? 1 : 0));
+  return { port, hosts, found };
+});
+
+app.whenReady().then(() => {
+  app.setAppUserModelId('com.manbox.app');
+  startSyncServer();
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('before-quit', () => {
+  stopCore();
+  stopSyncServer();
+});
+app.on('window-all-closed', () => {
+  stopCore();
+  stopSyncServer();
+  if (process.platform !== 'darwin') app.quit();
+});
