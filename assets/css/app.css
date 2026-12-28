@@ -464,6 +464,55 @@ html[data-theme="dark"] .ic-moon { display: block; }
   box-shadow: 0 16px 40px -16px rgba(0, 0, 0, .38), 0 2px 8px rgba(0, 0, 0, .06);
   animation: tagPop .15s var(--ease);
 }
+.sortsel-head { display: none; }
+/* 小屏：自绘底部弹层，替代系统 select */
+.sort-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 91;
+  background: rgba(0, 0, 0, .34);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  animation: veilIn .18s var(--ease);
+}
+@keyframes veilIn { from { opacity: 0; } to { opacity: 1; } }
+.sortsel-pop.is-sheet {
+  left: 0 !important;
+  right: 0 !important;
+  top: auto !important;
+  bottom: 0;
+  width: auto;
+  padding: 6px 10px calc(env(safe-area-inset-bottom) + 12px);
+  border-radius: 18px 18px 0 0;
+  border: 0;
+  box-shadow: 0 -18px 40px -18px rgba(0, 0, 0, .45);
+  animation: sheetUp .24s var(--ease);
+}
+@keyframes sheetUp { from { transform: translateY(105%); } to { transform: none; } }
+.sortsel-pop.is-sheet .sortsel-head {
+  display: block;
+  padding: 10px 6px 8px;
+  font-size: 12px;
+  color: var(--text-3);
+  text-align: center;
+}
+.sortsel-pop.is-sheet::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 4px auto 0;
+  border-radius: 999px;
+  background: var(--stroke-strong);
+}
+.sortsel-pop.is-sheet .sortsel-opt {
+  height: 46px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.sortsel-pop.is-sheet .sortsel-opt + .sortsel-opt { margin-top: 2px; }
+.sortsel-pop.is-sheet .sortsel-opt svg { width: 16px; height: 16px; }
 .sortsel-opt {
   width: 100%;
   height: 31px;
@@ -2684,18 +2733,25 @@ body[data-motion="off"] *, body[data-motion="off"] *::before, body[data-motion="
 }
 
 /* ---------- 局域网同步 ---------- */
-/* 同步页：左「找到设备」+ 右「本次任务」，把右侧空间填满 */
+/* 同步页：左「找到设备」+ 右「本次任务」。两列等高，左侧用操作步骤垫底，
+   右边书多了也不会在左下角空出一块 */
 .sync-cards {
   display: grid;
   grid-template-columns: minmax(320px, .92fr) minmax(380px, 1.08fr);
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
   column-width: auto;
 }
 .sync-cards > .card {
   display: block;
   margin: 0;
 }
+/* 左卡竖向排列，操作步骤用 margin-top:auto 贴到卡片底部，两列等高不留缺口 */
+.sync-cards > .card.lan-find-card {
+  display: flex;
+  flex-direction: column;
+}
+.lan-find-card .lan-guide { margin-top: auto; padding-top: 18px; }
 .lan-task-card { display: flex; flex-direction: column; }
 .lan-overview {
   position: relative;
@@ -3061,9 +3117,56 @@ input.lan-name:focus {
 .lan-device-del:hover { opacity: 1; color: var(--danger, #d84a3a); background: rgba(216, 74, 58, .1); }
 
 /* 书 */
-.lan-books-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--text-3); margin-bottom: 8px; }
+.lan-books-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+.lan-books-head #lan-books-note { flex: 0 1 auto; }
 .lan-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .lan-check input { width: 14px; height: 14px; accent-color: var(--accent); }
+.lan-bookseg {
+  margin-left: auto;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--stroke);
+  background: var(--surface-2);
+}
+.lan-bookseg button {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  color: var(--text-3);
+  transition: background-color .12s, color .12s;
+}
+.lan-bookseg button.is-on {
+  background: var(--surface-solid);
+  color: var(--accent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
+}
+.lan-dedup {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--stroke);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 10.5px;
+}
+.lan-dedup svg { width: 12px; height: 12px; }
+.lan-dedup:hover { border-color: var(--accent-soft-2); color: var(--accent); background: var(--accent-soft); }
+.lan-dedup.is-busy { opacity: .6; pointer-events: none; }
+.lan-dedup-note { margin: 0 0 8px; min-height: 0; }
+.lan-dedup-note:empty { display: none; }
 .lan-books { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; padding-right: 4px; }
 .lan-book {
   display: flex; align-items: center; gap: 10px;
@@ -3083,6 +3186,105 @@ input.lan-name:focus {
 .lan-book-txt { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .lan-book-txt b { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lan-book-txt i { font-style: normal; font-size: 10.5px; color: var(--text-3); }
+.lan-book-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-style: normal;
+  border: 1px solid var(--stroke);
+  color: var(--text-3);
+}
+.lan-book-badge.is-dup { color: var(--text-3); background: var(--surface-sunken); }
+.lan-book-badge.is-upd { color: var(--accent); border-color: var(--accent-soft-2); background: var(--accent-soft); }
+
+/* 封面选书：网格铺开，点封面勾选 */
+.lan-books.is-cover {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 10px;
+  align-content: start;
+}
+.lan-bookcard {
+  position: relative;
+  border-radius: 8px;
+  border: 1px solid var(--stroke);
+  background: var(--surface-2);
+  padding: 6px 6px 7px;
+  cursor: pointer;
+  transition: border-color .14s, background-color .14s;
+}
+.lan-bookcard:hover { border-color: var(--stroke-strong); }
+.lan-bookcard.is-on {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--stroke));
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.lan-bookcard .lan-bookcard-cover {
+  position: relative;
+  display: block;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--image-bg) center / cover no-repeat;
+  aspect-ratio: 3 / 4;
+}
+.lan-bookcard .lan-bookcard-cover::before {
+  content: "";
+  display: block;
+  padding-bottom: 133.33%;
+}
+.lan-bookcard .lan-bookcard-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lan-bookcard b {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.lan-bookcard i {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 9.5px;
+  color: var(--text-3);
+}
+.lan-bookcard .lan-card-check {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, .7);
+  background: rgba(0, 0, 0, .34);
+  color: #fff;
+  backdrop-filter: blur(3px);
+}
+.lan-bookcard .lan-card-check svg { width: 11px; height: 11px; opacity: 0; }
+.lan-bookcard.is-on .lan-card-check { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.lan-bookcard.is-on .lan-card-check svg { opacity: 1; }
+.lan-bookcard .lan-book-badge {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  background: rgba(18, 18, 18, .72);
+  color: #e8f4ff;
+  border-color: transparent;
+  backdrop-filter: blur(3px);
+}
+.lan-bookcard .lan-book-badge.is-upd { background: rgba(15, 108, 189, .82); color: #fff; }
 
 /* 完全同步 / 接收说明 */
 .lan-both-card {

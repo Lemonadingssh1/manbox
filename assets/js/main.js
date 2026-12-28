@@ -10,7 +10,7 @@ import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.4.3';
 let currentView = 'library';
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */

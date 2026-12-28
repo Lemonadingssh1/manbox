@@ -147,6 +147,11 @@ function orderComics(list) {
   return list.sort(compareComics);
 }
 
+/* 云同步等别处也按书架的排序来展示 */
+export function shelfOrder(list) {
+  return orderComics([...list]);
+}
+
 function coverKey(comic) {
   const cover = comic && comic.cover;
   return `${comic.id}:${comic.updatedAt || 0}:${cover ? cover.size : 0}`;
@@ -332,8 +337,10 @@ function applyFilter() {
   const q = ($('#search')?.value || '').trim().toLowerCase();
   // 隐私模式隐藏标签时，筛选也一并停用，避免书架莫名其妙变空
   const picked = prefs().privacyTags ? [] : (prefs().tagFilter || []).filter(Boolean);
+  const authors = (prefs().authorFilter || []).filter(Boolean);
   const matched = comics.filter((c) => {
     if (picked.length && !picked.some((t) => (c.tags || []).includes(t))) return false;
+    if (authors.length && !authors.includes(String(c.author || '').trim())) return false;
     if (!q) return true;
     const hay = [c.title, c.author, c.seriesTitle, (c.tags || []).join(' '), c.serial, c.publishedAt].filter(Boolean).join(' ').toLowerCase();
     return hay.includes(q);
@@ -350,6 +357,7 @@ function applyFilter() {
   pruneCovers(liveCovers);
   renderEmpty();
   renderTagPicker();
+  renderAuthorPicker();
   updateSortUi();
 }
 
@@ -403,9 +411,9 @@ function openTagPop(open) {
 }
 
 /* 弹出层贴着触发按钮，并且不越出屏幕右边 */
-function placeTagPop() {
-  const pop = $('#tag-pop');
-  const trigger = $('#tag-trigger');
+function placePop(popSel, triggerSel) {
+  const pop = $(popSel);
+  const trigger = $(triggerSel);
   if (!pop || !trigger || pop.hidden) return;
   const r = trigger.getBoundingClientRect();
   const vw = window.innerWidth;
@@ -415,6 +423,76 @@ function placeTagPop() {
   const top = Math.min(r.bottom + 7, Math.max(10, vh - 120));
   pop.style.left = `${left}px`;
   pop.style.top = `${top}px`;
+}
+
+function placeTagPop() {
+  placePop('#tag-pop', '#tag-trigger');
+}
+
+function placeAuthorPop() {
+  placePop('#author-pop', '#author-trigger');
+}
+
+/* 作者下拉：列出书库里所有作者，多选；和标签共用一套外观 */
+function authorStats() {
+  const counts = new Map();
+  comics.forEach((c) => {
+    const name = String(c.author || '').trim();
+    if (name) counts.set(name, (counts.get(name) || 0) + 1);
+  });
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]));
+}
+
+function renderAuthorPicker() {
+  const picker = $('#author-picker');
+  const list = $('#author-list');
+  if (!picker || !list) return;
+  const stats = authorStats();
+  const selected = new Set(prefs().authorFilter || []);
+  picker.hidden = !stats.length;
+  if (!stats.length) closeAuthorPop();
+  const count = $('#author-count');
+  if (count) {
+    count.hidden = !selected.size;
+    count.textContent = String(selected.size);
+  }
+  const trigger = $('#author-trigger');
+  if (trigger) {
+    trigger.classList.toggle('is-on', selected.size > 0);
+    trigger.setAttribute('aria-label', selected.size ? tf('filter.selected', { n: selected.size }) : t('filter.author'));
+  }
+  list.innerHTML = stats.length
+    ? stats.map(([name, n]) => `
+      <label class="tag-opt ${selected.has(name) ? 'is-on' : ''}" data-author="${esc(name)}" role="option" tabindex="0" aria-selected="${selected.has(name)}">
+        <span class="tag-box" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none"><path d="m2.2 6.3 2.4 2.4 5-5.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="tag-name">${esc(name)}</span>
+        <em class="tag-num">${n}</em>
+      </label>`).join('')
+    : `<p class="tag-empty">${esc(t('filter.emptyAuthor'))}</p>`;
+}
+
+function openAuthorPop(open) {
+  const pop = $('#author-pop');
+  const trigger = $('#author-trigger');
+  if (!pop || !trigger) return;
+  if (open) renderAuthorPicker();
+  pop.hidden = !open;
+  trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) placeAuthorPop();
+}
+
+function closeAuthorPop() {
+  const pop = $('#author-pop');
+  const trigger = $('#author-trigger');
+  if (pop) pop.hidden = true;
+  if (trigger) trigger.setAttribute('aria-expanded', 'false');
+}
+
+function toggleAuthor(name) {
+  const cur = [...(prefs().authorFilter || [])];
+  const next = cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name];
+  savePrefs({ authorFilter: next });
+  applyFilter();
 }
 
 /* 手机端排序下拉：自绘按钮 + 菜单，不再用系统 select */
@@ -428,11 +506,17 @@ function renderSortMenu() {
   const pop = $('#lib-sort-pop');
   if (!pop) return;
   const cur = prefs().sortBy || 'created';
-  pop.innerHTML = SORT_OPTIONS.map((key) => `
+  // 小屏用底部弹层：标题 + 大号选项，全部自绘
+  pop.innerHTML = `<div class="sortsel-head">${esc(t('sort.sheetTitle'))}</div>`
+    + SORT_OPTIONS.map((key) => `
     <button class="sortsel-opt${key === cur ? ' is-on' : ''}" type="button" role="option" aria-selected="${key === cur}" data-sort="${key}">
       <span>${esc(sortLabel(key))}</span>
       <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.4 8.3 2.8 2.8 6.4-6.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>`).join('');
+}
+
+function sortSheetMode() {
+  return window.matchMedia('(max-width: 760px)').matches;
 }
 
 function openSortPop(open) {
@@ -440,21 +524,34 @@ function openSortPop(open) {
   const btn = $('#lib-sort-btn');
   if (!pop || !btn) return;
   if (open) renderSortMenu();
+  const sheet = !!open && sortSheetMode();
+  const veil = $('#sort-veil');
+  pop.classList.toggle('is-sheet', sheet);
+  if (veil) veil.hidden = !sheet;
   pop.hidden = !open;
   btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-  if (open) {
-    const r = btn.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const w = pop.offsetWidth || 168;
-    pop.style.left = `${clamp(r.left, 8, Math.max(8, vw - w - 8))}px`;
-    pop.style.top = `${r.bottom + 6}px`;
+  if (!open) return;
+  if (sheet) {
+    pop.style.left = '';
+    pop.style.top = '';
+    return;
   }
+  const r = btn.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const w = pop.offsetWidth || 168;
+  pop.style.left = `${clamp(r.left, 8, Math.max(8, vw - w - 8))}px`;
+  pop.style.top = `${r.bottom + 6}px`;
 }
 
 function closeSortPop() {
   const pop = $('#lib-sort-pop');
   const btn = $('#lib-sort-btn');
-  if (pop) pop.hidden = true;
+  const veil = $('#sort-veil');
+  if (pop) {
+    pop.hidden = true;
+    pop.classList.remove('is-sheet');
+  }
+  if (veil) veil.hidden = true;
   if (btn) btn.setAttribute('aria-expanded', 'false');
 }
 
@@ -1578,6 +1675,7 @@ function bindToolbar() {
   $('#tag-trigger')?.addEventListener('click', () => {
     const pop = $('#tag-pop');
     closeSortPop();
+    closeAuthorPop();
     openTagPop(!!(pop && pop.hidden));
   });
   $('#tag-list')?.addEventListener('click', (e) => {
@@ -1596,9 +1694,34 @@ function bindToolbar() {
     savePrefs({ tagFilter: [] });
     applyFilter();
   });
+  $('#author-trigger')?.addEventListener('click', () => {
+    const pop = $('#author-pop');
+    closeSortPop();
+    closeTagPop();
+    openAuthorPop(!!(pop && pop.hidden));
+  });
+  $('#author-list')?.addEventListener('click', (e) => {
+    const row = e.target.closest('.tag-opt');
+    if (!row) return;
+    toggleAuthor(row.dataset.author);
+  });
+  $('#author-list')?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const row = e.target.closest('.tag-opt');
+    if (!row) return;
+    e.preventDefault();
+    toggleAuthor(row.dataset.author);
+  });
+  $('#author-clear')?.addEventListener('click', () => {
+    savePrefs({ authorFilter: [] });
+    applyFilter();
+  });
+  $('#sort-veil')?.addEventListener('click', () => closeSortPop());
   document.addEventListener('pointerdown', (e) => {
     const pop = $('#tag-pop');
     if (pop && !pop.hidden && !e.target.closest('#tag-picker') && !e.target.closest('#tag-pop')) closeTagPop();
+    const apop = $('#author-pop');
+    if (apop && !apop.hidden && !e.target.closest('#author-picker') && !e.target.closest('#author-pop')) closeAuthorPop();
     const sort = $('#lib-sort-pop');
     if (sort && !sort.hidden && !e.target.closest('#lib-sort') && !e.target.closest('#lib-sort-pop')) closeSortPop();
   });
@@ -1607,13 +1730,17 @@ function bindToolbar() {
     closeSortPop();
     const pop = $('#tag-pop');
     if (pop && !pop.hidden) closeTagPop();
+    const apop = $('#author-pop');
+    if (apop && !apop.hidden) closeAuthorPop();
   });
   document.querySelector('.content')?.addEventListener('scroll', () => {
     closeSortPop();
     placeTagPop();
+    placeAuthorPop();
   }, { passive: true });
   window.addEventListener('resize', () => {
     placeTagPop();
+    placeAuthorPop();
     if ($('#lib-sort-pop') && !$('#lib-sort-pop').hidden) openSortPop(true);
   });
 

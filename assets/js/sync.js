@@ -1,5 +1,5 @@
 /* 局域网同步：搜索设备 → 发送 / 接收 / 完全同步。不用账号，也没有同步码 */
-import { $, $$, toast, fmtBytes } from './ui.js';
+import { $, $$, esc, toast, fmtBytes, blobToDataURL } from './ui.js';
 import {
   listComics, getComic, putComic, getPage, putPage, deletePage, clearComicCaches,
   getTrPage, putTrPage, countTrPages,
@@ -7,6 +7,7 @@ import {
 } from './db.js';
 import { prefs, savePrefs } from './prefs.js';
 import { t, tf, currentLang } from './i18n.js';
+import { shelfOrder } from './library.js';
 
 const PORT = 8123;
 
@@ -34,6 +35,13 @@ const S = {
   withColor: true,
   infoOnly: false,
   peerLibs: new Map(),
+  // 发送前查重：对方已有的书、可以在对方那边更新的书
+  peerHave: new Set(),
+  peerUpd: new Map(),
+  scanState: 'idle',
+  scanSeq: 0,
+  bookView: 'list',
+  coverSrc: new Map(),
   optBackup: {},
   libAt: 0,
   libSig: '',
@@ -365,6 +373,7 @@ function renderDevices(force = false) {
       S.deviceSig = '';
       updateTaskPanel();
       if (S.infoOnly) detectPeerLibs();
+      if (S.mode === 'send') scheduleScanDup();
     });
     // 点行切换勾选；点删除按钮只删这条记录
     row.addEventListener('click', (e) => {
@@ -404,6 +413,7 @@ function forgetDevice(id) {
   radarBlips(S.devices);
   toast(t('sync.deviceRemoved'), 3200);
   if (S.infoOnly) detectPeerLibs();
+  if (S.mode === 'send') scheduleScanDup();
 }
 
 /* ---------- 资料同步：先看对方书架上有什么 ---------- */
@@ -438,6 +448,105 @@ function peerHasBook(lib, book) {
     return String(p.title || '').trim() === String(book.title || '').trim()
       && Number(p.pageCount) === Number(book.pageCount || 0);
   });
+}
+
+/* ---------- 发送前查重 ---------- */
+function sameBook(p, b) {
+  if (!p) return false;
+  if (p.id && p.id === b.id) return true;
+  if (b.seriesId && p.seriesId === b.seriesId && Number(p.volumeNo) === Number(b.volumeNo || 0)) return true;
+  return String(p.title || '').trim() === String(b.title || '').trim()
+    && Number(p.pageCount) === Number(b.pageCount || 0);
+}
+
+let scanTimer = 0;
+function scheduleScanDup() {
+  clearTimeout(scanTimer);
+  scanTimer = setTimeout(() => { scanPeerDup().catch(() => {}); }, 450);
+}
+
+function paintDedupBtn() {
+  const btn = $('#lan-dedup');
+  if (!btn) return;
+  btn.classList.toggle('is-busy', S.scanState === 'scanning');
+  const label = btn.querySelector('span');
+  if (label) label.textContent = S.scanState === 'done' ? t('sync.recheck') : t('sync.scanDup');
+}
+
+function renderDupNote() {
+  const note = $('#lan-dedup-note');
+  if (!note) return;
+  if (S.scanState === 'scanning') {
+    note.textContent = t('sync.scanning');
+    return;
+  }
+  if (S.scanState === 'fail') {
+    note.textContent = t('sync.scanFail');
+    return;
+  }
+  if (S.scanState === 'done') {
+    const have = S.peerHave.size;
+    const upd = S.peerUpd.size;
+    if (!have && !upd) { note.textContent = t('sync.scanNone'); return; }
+    const parts = [];
+    if (have) parts.push(tf('sync.scanDone', { n: have }));
+    if (upd) parts.push(tf('sync.scanUpd', { n: upd }));
+    note.textContent = parts.join(' · ');
+    return;
+  }
+  note.textContent = '';
+}
+
+/* 读取所选设备已经报给服务端的书架目录，标出对方已有的书并自动取消勾选 */
+async function scanPeerDup() {
+  if (S.mode !== 'send') return;
+  const devs = selectedDevices();
+  const seq = ++S.scanSeq;
+  if (!devs.length) {
+    S.scanState = 'idle';
+    S.peerHave = new Set();
+    S.peerUpd = new Map();
+    renderDupNote();
+    paintDedupBtn();
+    renderBooks();
+    return;
+  }
+  S.scanState = 'scanning';
+  renderDupNote();
+  paintDedupBtn();
+  const libs = [];
+  await Promise.all(devs.map(async (dev) => {
+    const base = dev.base || S.base;
+    if (!base) return;
+    try {
+      const r = await getJSON(`${base}/api/air/lib?deviceId=${encodeURIComponent(dev.id)}`, 4000);
+      if (r && Array.isArray(r.lib)) libs.push(r.lib);
+    } catch (e) { /* 对方还没上报过书架 */ }
+  }));
+  if (seq !== S.scanSeq || S.mode !== 'send') return;
+  const have = new Set();
+  const upd = new Map();
+  if (libs.length) {
+    const picked = new Set(S.pickedBooks);
+    S.books.forEach((b) => {
+      const hits = libs.map((lib) => lib.find((p) => sameBook(p, b))).filter(Boolean);
+      if (!hits.length) return;
+      const pages = Math.max(...hits.map((p) => Number(p.pageCount) || 0));
+      if (pages >= (b.pageCount || 0)) {
+        have.add(b.id);
+        picked.delete(b.id);
+      } else {
+        upd.set(b.id, pages);
+      }
+    });
+    S.pickedBooks = picked;
+  }
+  S.peerHave = have;
+  S.peerUpd = upd;
+  S.scanState = libs.length ? 'done' : 'fail';
+  renderBooks();
+  renderDupNote();
+  paintDedupBtn();
 }
 
 let infoToken = 0;
@@ -1463,7 +1572,28 @@ function setMode(mode) {
   if (goRecv) goRecv.hidden = mode !== 'receive';
   if (goBoth) goBoth.hidden = mode !== 'both';
   if (mode === 'both') renderBothStat();
+  if (mode === 'send' && S.picked.size) scheduleScanDup();
   updateTaskPanel();
+}
+
+/* 发送列表按书架的排序来：同一系列的卷排在一起，卷内按卷号 */
+function shelfBooks(list) {
+  const sorted = shelfOrder(list);
+  const first = new Map();
+  sorted.forEach((c) => {
+    const key = c.seriesId || c.id;
+    const vol = Number(c.volumeNo) || 1;
+    const cur = first.get(key);
+    if (!cur || vol < cur.vol) first.set(key, { c, vol });
+  });
+  const reps = [...first.values()].map((x) => x.c);
+  shelfOrder(reps);
+  const rank = new Map(reps.map((c, i) => [c.seriesId || c.id, i]));
+  return sorted.sort((a, b) => {
+    const d = (rank.get(a.seriesId || a.id) || 0) - (rank.get(b.seriesId || b.id) || 0);
+    if (d) return d;
+    return (Number(a.volumeNo) || 1) - (Number(b.volumeNo) || 1);
+  });
 }
 
 async function loadBooks() {
@@ -1484,18 +1614,63 @@ async function loadBooks() {
     }
     out.push({ ...comic, trPages, colorPages });
   }
-  S.books = out;
+  S.books = shelfBooks(out);
   S.pickedBooks = new Set(out.map((c) => c.id));
+  S.bookView = prefs().syncBookView === 'cover' ? 'cover' : 'list';
+  S.peerHave = new Set();
+  S.peerUpd = new Map();
+  S.scanState = 'idle';
   renderBooks();
+  renderDupNote();
+  paintDedupBtn();
   renderBothStat();
   publishLibrary();
   if (S.infoOnly) detectPeerLibs();
+  if (S.mode === 'send' && S.picked.size) scheduleScanDup();
 }
+
+function bookBadge(comic) {
+  if (S.peerHave.has(comic.id)) {
+    return `<em class="lan-book-badge is-dup">${esc(t('sync.dupBadge'))}</em>`;
+  }
+  if (S.peerUpd.has(comic.id)) {
+    return `<em class="lan-book-badge is-upd">${esc(t('sync.updBadge'))}</em>`;
+  }
+  return '';
+}
+
+function toggleBook(id, on) {
+  if (on) S.pickedBooks.add(id);
+  else S.pickedBooks.delete(id);
+  updateBooksNote();
+}
+
+function paintBookView() {
+  $$('#lan-book-view [data-bview]').forEach((btn) => {
+    const on = btn.dataset.bview === S.bookView;
+    btn.classList.toggle('is-on', on);
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+
+function paintBookCover(comic, img) {
+  if (!comic.cover) return;
+  const cached = S.coverSrc.get(comic.id);
+  if (cached) { img.src = cached; return; }
+  blobToDataURL(comic.cover).then((src) => {
+    if (!src) return;
+    S.coverSrc.set(comic.id, src);
+    if (img.isConnected) img.src = src;
+  }).catch(() => {});
+}
+
+const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none"><path d="m3.4 8.3 2.8 2.8 6.4-6.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 function renderBooks() {
   const list = $('#lan-books');
   if (!list) return;
   list.innerHTML = '';
+  list.classList.toggle('is-cover', S.bookView === 'cover');
   if (!S.books.length) {
     const empty = document.createElement('p');
     empty.className = 'lan-empty';
@@ -1504,17 +1679,40 @@ function renderBooks() {
   }
   S.books.forEach((comic) => {
     const on = S.pickedBooks.has(comic.id);
+    const meta = `${tf('common.pages', { n: comic.pageCount || 0 })}${comic.trPages ? ` · ${tf('sync.trPages', { n: comic.trPages })}` : ''}`;
+    if (S.bookView === 'cover') {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `lan-bookcard${on ? ' is-on' : ''}`;
+      card.setAttribute('aria-pressed', on ? 'true' : 'false');
+      card.innerHTML = `
+        <span class="lan-bookcard-cover"><span class="lan-card-check">${CHECK_SVG}</span>${bookBadge(comic)}</span>
+        <b></b><i></i>`;
+      const img = document.createElement('img');
+      img.alt = '';
+      img.draggable = false;
+      card.querySelector('.lan-bookcard-cover').appendChild(img);
+      paintBookCover(comic, img);
+      card.querySelector('b').textContent = comic.title || t('common.untitled');
+      card.querySelector('i').textContent = meta;
+      card.addEventListener('click', () => {
+        const next = !S.pickedBooks.has(comic.id);
+        toggleBook(comic.id, next);
+        card.classList.toggle('is-on', next);
+        card.setAttribute('aria-pressed', next ? 'true' : 'false');
+      });
+      list.appendChild(card);
+      return;
+    }
     const row = document.createElement('label');
     row.className = `lan-book${on ? ' is-on' : ''}`;
-    row.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''} /><span class="lan-book-txt"><b></b><i></i></span>`;
+    row.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''} /><span class="lan-book-txt"><b></b><i></i></span>${bookBadge(comic)}`;
     row.querySelector('b').textContent = comic.title || t('common.untitled');
-    row.querySelector('i').textContent = `${tf('common.pages', { n: comic.pageCount || 0 })}${comic.trPages ? ` · ${tf('sync.trPages', { n: comic.trPages })}` : ''}`;
+    row.querySelector('i').textContent = meta;
     const box = row.querySelector('input');
     box.addEventListener('change', () => {
-      if (box.checked) S.pickedBooks.add(comic.id);
-      else S.pickedBooks.delete(comic.id);
+      toggleBook(comic.id, box.checked);
       row.classList.toggle('is-on', box.checked);
-      updateBooksNote();
     });
     list.appendChild(row);
   });
@@ -1523,6 +1721,7 @@ function renderBooks() {
     all.checked = S.books.length > 0 && S.pickedBooks.size === S.books.length;
     all.disabled = !S.books.length;
   }
+  paintBookView();
   updateBooksNote();
 }
 
@@ -1739,6 +1938,22 @@ function bind() {
       S.pickedBooks = all.checked ? new Set(S.books.map((c) => c.id)) : new Set();
       renderBooks();
       if (S.infoOnly) detectPeerLibs();
+    });
+  }
+
+  $('#lan-dedup')?.addEventListener('click', () => {
+    if (!selectedDevices().length) { toast(t('sync.scanNeedDevice'), 2800); return; }
+    scanPeerDup().catch(() => {});
+  });
+
+  const viewSeg = $('#lan-book-view');
+  if (viewSeg) {
+    viewSeg.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-bview]');
+      if (!btn) return;
+      S.bookView = btn.dataset.bview === 'cover' ? 'cover' : 'list';
+      savePrefs({ syncBookView: S.bookView });
+      renderBooks();
     });
   }
 

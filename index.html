@@ -138,6 +138,22 @@
               <div class="tag-list" id="tag-list" role="listbox" aria-multiselectable="true"></div>
             </div>
           </div>
+          <div class="tag-picker" id="author-picker" hidden>
+            <button class="tag-trigger" id="author-trigger" type="button" aria-haspopup="true" aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="8.4" r="3.4" stroke="currentColor" stroke-width="1.5"/><path d="M5.4 19.4c.9-3.4 3.5-5.2 6.6-5.2s5.7 1.8 6.6 5.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              <span data-i18n="filter.author">作者</span>
+              <em class="tag-count" id="author-count" hidden>0</em>
+              <svg class="tag-caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m8 10 4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="tag-pop" id="author-pop" hidden>
+              <div class="tag-pop-head">
+                <span data-i18n="filter.byAuthor">按作者筛选</span>
+                <button class="tag-clear" id="author-clear" type="button" data-i18n="filter.clear">清空</button>
+              </div>
+              <div class="tag-list" id="author-list" role="listbox" aria-multiselectable="true"></div>
+            </div>
+          </div>
+          <div class="sort-veil" id="sort-veil" hidden></div>
         </div>
 
         <section class="hero" id="continue-wrap" hidden>
@@ -181,7 +197,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.4.2 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.4.3 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -233,7 +249,7 @@
         </div>
 
         <div class="cards sync-cards">
-          <section class="card">
+          <section class="card lan-find-card">
             <div class="card-head">
               <h2 data-i18n="sync.find">找到设备</h2>
               <p data-i18n="sync.findHint">两台设备连同一个 Wi-Fi，都打开漫匣。</p>
@@ -273,6 +289,12 @@
 
             <p class="hint" id="lan-scan-hint"></p>
             <div class="lan-devices" id="lan-devices"></div>
+
+            <div class="lan-guide">
+              <p><b>01</b><span data-i18n="sync.guide1">两台设备连同一个 Wi-Fi</span></p>
+              <p><b>02</b><span data-i18n="sync.guide2">在左侧搜索并勾选设备</span></p>
+              <p><b>03</b><span data-i18n="sync.guide3">选书后开始发送 / 接收</span></p>
+            </div>
           </section>
 
           <section class="card lan-task-card">
@@ -300,7 +322,16 @@
               <div class="lan-books-head">
                 <label class="lan-check"><input type="checkbox" id="lan-all-books" checked /> <span data-i18n="sync.all">全选</span></label>
                 <span id="lan-books-note"></span>
+                <div class="lan-bookseg" id="lan-book-view" role="tablist" aria-label="选书视图">
+                  <button type="button" class="is-on" data-bview="list" role="tab" aria-selected="true" data-i18n="sync.viewList">列表</button>
+                  <button type="button" data-bview="cover" role="tab" aria-selected="false" data-i18n="sync.viewCover">封面</button>
+                </div>
+                <button class="lan-dedup" id="lan-dedup" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.8 12.2 9 16.4l10-10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.8 18.6 7 20.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                  <span data-i18n="sync.scanDup">查重</span>
+                </button>
               </div>
+              <p class="hint lan-dedup-note" id="lan-dedup-note"></p>
               <div class="lan-books" id="lan-books"></div>
               <label class="row lan-info-only">
                 <span class="row-txt"><b data-i18n="sync.infoOnly">资料同步</b><i data-i18n="sync.infoOnlyHint">只更新对方已有的漫画：名称、作者、标签、分卷与页面，不新增漫画。</i></span>
@@ -352,12 +383,6 @@
               <button class="btn accent" id="lan-go-send" data-i18n="sync.goSend">开始发送</button>
               <button class="btn accent" id="lan-go-recv" hidden data-i18n="sync.goRecv">开始接收</button>
               <button class="btn accent" id="lan-go-both" hidden data-i18n="sync.goBoth">开始同步</button>
-            </div>
-
-            <div class="lan-guide">
-              <p><b>01</b><span data-i18n="sync.guide1">两台设备连同一个 Wi-Fi</span></p>
-              <p><b>02</b><span data-i18n="sync.guide2">在左侧搜索并勾选设备</span></p>
-              <p><b>03</b><span data-i18n="sync.guide3">选书后开始发送 / 接收</span></p>
             </div>
           </section>
         </div>
@@ -627,7 +652,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.4.2</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.4.3</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>

@@ -2435,9 +2435,9 @@ async function deletePages(indices) {
     return;
   }
   const ok = await confirmDialog({
-    title: t('edit2.delete'),
+    title: t('edit2.deleteTitle'),
     message: tf('edit2.deleteMany', { n: indices.length }),
-    confirmText: t('detail.delete') || t('edit2.delete'),
+    confirmText: tf('edit2.deleteN', { n: indices.length }),
     danger: true,
   });
   if (!ok) return;
