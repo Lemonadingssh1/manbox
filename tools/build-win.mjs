@@ -61,25 +61,24 @@ const appDir = path.join(STAGE, 'win-unpacked');
 const exe = path.join(appDir, 'Manbox.exe');
 if (!fs.existsSync(exe)) throw new Error('未找到 ' + exe);
 
-// 2. 品牌化（在独立临时目录里改，避开 stage 目录被占用的句柄；两次调用分别写图标与版本信息）
+// 2. 品牌化（在独立临时目录里改，避开 stage 目录被占用的句柄）
+// 图标和版本信息必须放在同一次 rcedit 调用里：分两次写时，第二次经常 commit 失败
 const rcedit = rceditPath();
 const icon = path.join(ROOT, 'build', 'icon.ico');
 const brandDir = path.join(os.tmpdir(), 'manbox-brand');
 const stagedExe = path.join(brandDir, 'Manbox.exe');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const calls = [
-  ['--set-icon', icon],
-  [
-    '--set-version-string', 'ProductName', '漫匣',
-    '--set-version-string', 'FileDescription', '漫匣 · 私人漫画阅读器',
-    '--set-version-string', 'CompanyName', 'Manbox',
-    '--set-version-string', 'LegalCopyright', 'Copyright © 2026 Manbox',
-    '--set-version-string', 'InternalName', 'Manbox',
-    '--set-file-version', VERSION4,
-    '--set-product-version', VERSION4,
-  ],
-];
+const calls = [[
+  '--set-icon', icon,
+  '--set-version-string', 'ProductName', '漫匣',
+  '--set-version-string', 'FileDescription', '漫匣 · 私人漫画阅读器',
+  '--set-version-string', 'CompanyName', 'Manbox',
+  '--set-version-string', 'LegalCopyright', 'Copyright © 2026 Manbox',
+  '--set-version-string', 'InternalName', 'Manbox',
+  '--set-file-version', VERSION4,
+  '--set-product-version', VERSION4,
+]];
 
 let brandError = null;
 fs.rmSync(brandDir, { recursive: true, force: true });
