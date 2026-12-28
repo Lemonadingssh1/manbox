@@ -5,12 +5,12 @@ import { initLibrary, refresh, isDetailOpen, closeDetail } from './library.js';
 import { initReader, isReaderOpen, closeReader } from './reader.js';
 import { initSync } from './sync.js';
 import { listComics, clearAll, clearColorPages } from './db.js';
-import { detectCore } from './core.js';
+import { detectCore, coreAvailable } from './core.js';
 import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.3.3';
 let currentView = 'library';
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
@@ -211,6 +211,9 @@ function bindSettings() {
 
   bindCore();
   bindColorize();
+  // 本地核心（Koharu 流水线）只有桌面版有，其它端连这张设置卡都不该出现
+  const coreCard = $('#core-card');
+  if (coreCard && !coreAvailable()) coreCard.hidden = true;
 }
 
 /* AI 上色：模型下载 / 精度 / 自动开关 / 缓存清理 */

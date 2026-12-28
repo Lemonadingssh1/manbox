@@ -1,6 +1,6 @@
 /* 阅读器：左滑 / 右滑 / 上下滚动，双指缩放，整页译制 */
 import { $, $$, clamp, toast, debounce, setSelector } from './ui.js';
-import { getComic, getPage, putComic, getTr, putTr, getTrPage, getColorPage, putColorPage } from './db.js';
+import { getComic, getPage, putComic, getTr, putTr, getTrPage, getColorPage, putColorPage, listTrPages } from './db.js';
 import { prefs, savePrefs } from './prefs.js';
 import { paintOverlay, clearOverlay, translatePage } from './translate.js';
 import { translatePageLocal, coreAvailable } from './core.js';
@@ -60,6 +60,8 @@ const S = {
   pendingOffset: 0,
   // 拖动页码滑条后短暂锁定，避免滚动居中计算把页码抢回去
   sliderLock: 0,
+  scrubbing: false,
+  scrubTimer: 0,
 };
 
 let el = {};
@@ -90,7 +92,8 @@ export async function openReader(comicId, startPage) {
   S.tr = null; S.trIdx = -1;
   S.transOpen = false;
   S.localRunning = false;
-  S.trPages = new Set();
+  // 先记下哪些页有 Koharu 成品图：切回原图后「译图」按钮仍然要能切回去
+  S.trPages = new Set(await listTrPages(comic.id).catch(() => []));
   S.showTr = true;
   S.colorPages = new Set();
   S.colorPending = new Map();
@@ -176,11 +179,37 @@ function exitReaderFullscreen() {
   }
 }
 
+/* 退出阅读：先把界面收起来，进度异步写库。
+   iOS 上 IndexedDB 偶尔会卡住，以前 await 保存导致点了退出没反应。 */
+function progressSnapshot() {
+  if (!S.comic) return null;
+  let offset = 0;
+  if (S.mode === 'vertical') {
+    const page = el.scroll.querySelector(`.rd-page[data-idx="${S.index}"]`);
+    offset = page ? Math.max(0, el.scroll.scrollTop - page.offsetTop) : 0;
+  }
+  return { id: S.comic.id, index: S.index, pages: S.pages, mode: S.mode, fit: S.fit, offset };
+}
+
+async function persistSnapshot(snap) {
+  if (!snap) return;
+  const fresh = await getComic(snap.id);
+  if (!fresh) return;
+  fresh.lastPage = snap.index;
+  fresh.progress = snap.pages ? (snap.index + 1) / snap.pages : 0;
+  fresh.readAt = Date.now();
+  fresh.mode = snap.mode;
+  fresh.fit = snap.fit;
+  fresh.scrollOffset = snap.mode === 'vertical' ? snap.offset : 0;
+  await putComic(fresh);
+  if (S.comic && S.comic.id === snap.id) S.comic = fresh;
+}
+
 export async function closeReader() {
   if (!S.active) return;
   if (isWatermarkOpen()) closeWatermark();
+  const snap = progressSnapshot();
   S.colorPendingList = [];
-  await saveProgress(true);
   S.active = false;
   stopClock();
   exitReaderFullscreen();
@@ -196,6 +225,7 @@ export async function closeReader() {
   dropURLs();
   S.tr = null;
   S.transOpen = false;
+  persistSnapshot(snap).catch(() => {});
   window.dispatchEvent(new CustomEvent('manbox:library-changed'));
 }
 
@@ -230,8 +260,10 @@ async function pageBlob(idx) {
       S.trPages.add(idx);
       return row.blob;
     }
+    // 只有确认这一页确实没有成品图时才从可用列表里去掉；
+    // 切到原图时不查数据库，也就不能清，否则译图按钮会永久变灰
+    S.trPages.delete(idx);
   }
-  S.trPages.delete(idx);
   if (S.colorize && !S.colorBroken && !S.colorFail.has(idx)) {
     const colored = await getColorPage(S.comic.id, idx).catch(() => null);
     if (colored && colored.blob) {
@@ -263,31 +295,57 @@ function showColorBusy(page) {
   return busy;
 }
 
-function revealColor(img, url) {
+/* 溶解切换：用 JS 逐帧改径向遮罩，Safari 不支持 clip-path 过渡也能跑，
+   桌面 / Android / iOS 看到的是同一套动画。 */
+const DISSOLVE_MS = 820;
+
+function dissolveLayer(img, url) {
   const zoom = img.closest('.rd-zoom');
-  if (!zoom) { img.src = url; return; }
+  if (!zoom || !img.isConnected) return false;
   const old = zoom.querySelector('.rd-color-reveal');
   if (old) old.remove();
-  if (!img.isConnected) {
-    img.src = url;
-    img.classList.add('is-ready');
-    return;
-  }
   const overlay = document.createElement('img');
   overlay.className = 'rd-color-reveal';
   overlay.alt = '';
   overlay.draggable = false;
-  overlay.src = url;
-  overlay.addEventListener('load', () => {
-    requestAnimationFrame(() => overlay.classList.add('is-on'));
-    setTimeout(() => {
+  const paint = (p) => {
+    const stop = p * 150;
+    const soft = Math.max(0, stop - 26);
+    const mask = `radial-gradient(circle at 50% 46%, #000 ${soft}%, rgba(0,0,0,.72) ${stop}%, transparent ${Math.min(100, stop + 8)}%)`;
+    overlay.style.webkitMaskImage = mask;
+    overlay.style.maskImage = mask;
+    overlay.style.opacity = String(Math.min(1, 0.35 + p * 0.65));
+    overlay.style.filter = `blur(${(1 - p) * 5}px) saturate(${0.55 + p * 0.45})`;
+  };
+  paint(0);
+  overlay.style.visibility = 'hidden';
+  zoom.appendChild(overlay);
+  preload(url).then(() => {
+    if (!overlay.isConnected) return;
+    overlay.src = url;
+    overlay.style.visibility = '';
+    const started = performance.now();
+    const step = (now) => {
+      const p = Math.min(1, (now - started) / DISSOLVE_MS);
+      paint(p);
+      if (p < 1) {
+        requestAnimationFrame(step);
+        return;
+      }
       img.src = url;
       img.classList.add('is-ready');
       overlay.remove();
-    }, 900);
-  }, { once: true });
-  overlay.addEventListener('error', () => overlay.remove(), { once: true });
-  zoom.appendChild(overlay);
+    };
+    requestAnimationFrame(step);
+  });
+  return true;
+}
+
+function revealColor(img, url) {
+  if (!dissolveLayer(img, url)) {
+    img.src = url;
+    img.classList.add('is-ready');
+  }
 }
 
 async function maybeColorPage(page, img, idx) {
@@ -298,6 +356,11 @@ async function maybeColorPage(page, img, idx) {
   if (!blob) {
     const base = await getPage(S.comic.id, idx).catch(() => null);
     if (!base) return;
+    // GIF / 动图不参与上色：上色会把它压成一张静态图
+    if (/gif|animated/i.test(base.type || '')) {
+      S.colorSkip.add(idx);
+      return;
+    }
     // 已经是彩色的页面不用再上色
     if (await looksColored(base)) {
       S.colorSkip.add(idx);
@@ -455,21 +518,76 @@ async function toggleColorize() {
       return putComic(fresh);
     }).catch(() => {});
   }
-  await swapWithFade(() => {
-    dropURLs();
-    if (S.mode === 'vertical') {
-      // 用 false 关掉「回到页面顶部」，再按切换前的 scrollTop 精确还原，
-      // 否则彩色 ↔ 黑白切换会跳回开头。
-      renderVertical(false);
-      requestAnimationFrame(() => {
-        el.scroll.scrollTop = keepScroll;
-        captureAnchor();
-        updateProgressOnly();
-      });
-    } else {
-      renderTrack();
+  // 当前这一页用和「黑白刚变彩色」一样的溶解动画过渡，其余页面换新图源
+  const idx = S.index;
+  const pageEl = S.mode === 'vertical'
+    ? el.scroll.querySelector(`.rd-page[data-idx="${idx}"]`)
+    : currentPageEl();
+  const img = pageEl ? pageEl.querySelector('.rd-zoom > img') : null;
+  const old = S.urls.get(idx);
+  S.urls.delete(idx);
+  if (old && old.url) setTimeout(() => URL.revokeObjectURL(old.url), 4000);
+  if (S.colorUrls.has(idx)) {
+    const dead = S.colorUrls.get(idx);
+    S.colorUrls.delete(idx);
+    setTimeout(() => URL.revokeObjectURL(dead), 4000);
+  }
+  let nextUrl = null;
+  try { nextUrl = await pageURL(idx); } catch (e) { nextUrl = null; }
+  const dissolved = !!(img && nextUrl && dissolveLayer(img, nextUrl));
+  if (dissolved) {
+    await new Promise((r) => setTimeout(r, DISSOLVE_MS + 80));
+  } else {
+    await swapWithFade(() => {
+      dropURLs();
+      if (S.mode === 'vertical') {
+        // 用 false 关掉「回到页面顶部」，再按切换前的 scrollTop 精确还原，
+        // 否则彩色 ↔ 黑白切换会跳回开头。
+        renderVertical(false);
+        requestAnimationFrame(() => {
+          el.scroll.scrollTop = keepScroll;
+          captureAnchor();
+          updateProgressOnly();
+        });
+      } else {
+        renderTrack();
+      }
+    });
+  }
+  // 其它页丢掉旧图源，翻过去时会按切换后的状态重新取（当前页刚溶解完，保持不动）
+  for (const [key, rec] of [...S.urls]) {
+    if (key === idx) continue;
+    if (rec.url) URL.revokeObjectURL(rec.url);
+    S.urls.delete(key);
+  }
+  if (S.mode === 'vertical') {
+    for (const node of el.scroll.querySelectorAll('.rd-page')) {
+      if (Number(node.dataset.idx) === idx) continue;
+      node.dataset.loaded = '0';
+      const nodeImg = node.querySelector('img');
+      if (nodeImg) {
+        nodeImg.classList.remove('is-ready');
+        nodeImg.removeAttribute('src');
+      }
+      if (S.io) S.io.observe(node);
     }
-  });
+    requestAnimationFrame(() => {
+      el.scroll.scrollTop = keepScroll;
+      captureAnchor();
+      updateProgressOnly();
+    });
+  } else {
+    for (const [key, node] of pageCache) {
+      if (key === idx) continue;
+      node.dataset.loaded = '0';
+      const nodeImg = node.querySelector('img');
+      if (nodeImg) {
+        nodeImg.classList.remove('is-ready');
+        nodeImg.removeAttribute('src');
+      }
+      pageCache.delete(key);
+    }
+  }
   updateHud();
   showChrome();
   if (S.colorize) {
@@ -493,6 +611,7 @@ function dropURLs() {
   S.urls.clear();
   S.colorUrls.forEach((url) => URL.revokeObjectURL(url));
   S.colorUrls.clear();
+  decoded.clear();
   pageCache.clear();
   anchor = null;
 }
@@ -589,12 +708,33 @@ const flushAspects = debounce(async () => {
   } catch (e) { /* 记录失败不影响阅读 */ }
 }, 1200);
 
+/* 先把图片解码好再换 src：iOS 的 WKWebView 换 src 会立刻清空旧画面，
+   没解码完就会先黑一下。桌面端只是多等一帧，看不出差别。 */
+const decoded = new Map();
+function preload(url) {
+  if (decoded.has(url)) return decoded.get(url);
+  const task = new Promise((resolve) => {
+    const probe = new Image();
+    probe.decoding = 'async';
+    probe.onload = () => {
+      if (probe.decode) probe.decode().then(resolve, resolve);
+      else resolve();
+    };
+    probe.onerror = () => resolve();
+    probe.src = url;
+  });
+  decoded.set(url, task);
+  return task;
+}
+
 function loadPage(page, idx) {
   if (page.dataset.loaded === '1') return;
   page.dataset.loaded = '1';
-  pageURL(idx).then((url) => {
+  pageURL(idx).then(async (url) => {
     const img = page.querySelector('img');
     if (!img) return;
+    await preload(url);
+    if (!img.isConnected) return;
     img.src = url;
     img.addEventListener('load', () => {
       img.classList.add('is-ready');
@@ -1045,23 +1185,9 @@ function showHint() {
 
 /* ---------- 进度保存 ---------- */
 async function saveProgress(immediate = false) {
-  if (!S.comic) return;
-  const fresh = await getComic(S.comic.id);
-  if (!fresh) return;
-  fresh.lastPage = S.index;
-  fresh.progress = S.pages ? (S.index + 1) / S.pages : 0;
-  fresh.readAt = Date.now();
-  fresh.mode = S.mode;
-  fresh.fit = S.fit;
-  // 滚动模式额外记住页内偏移，第二次打开能回到同一行
-  if (S.mode === 'vertical') {
-    const page = el.scroll.querySelector(`.rd-page[data-idx="${S.index}"]`);
-    fresh.scrollOffset = page ? Math.max(0, el.scroll.scrollTop - page.offsetTop) : 0;
-  } else {
-    fresh.scrollOffset = 0;
-  }
-  await putComic(fresh);
-  S.comic = fresh;
+  const snap = progressSnapshot();
+  if (!snap) return;
+  await persistSnapshot(snap);
 }
 
 const saveProgressDebounced = debounce(() => { saveProgress(); }, 900);
@@ -1485,6 +1611,13 @@ function onSliderInput() {
   const idx = clamp(Number(el.slider.value) - 1, 0, S.pages - 1);
   if (idx === S.index) return;
   S.sliderLock = Date.now() + 700;
+  // 拖动时整体压暗 + 轻微虚化，翻页不再是硬切；松手后淡回原样
+  if (!S.scrubbing) {
+    S.scrubbing = true;
+    el.stage.classList.add('is-scrubbing');
+  }
+  clearTimeout(S.scrubTimer);
+  S.scrubTimer = setTimeout(endScrub, 700);
   const prev = S.index;
   S.index = idx;
   if (S.mode === 'vertical') {
@@ -1500,9 +1633,20 @@ function onSliderInput() {
   afterIndexChange(prev);
 }
 
+function endScrub() {
+  S.scrubbing = false;
+  el.stage.classList.remove('is-scrubbing');
+}
+
 /* ---------- 初始化 ---------- */
 function bind() {
   el.back.addEventListener('click', closeReader);
+  // iOS 的 WKWebView 偶尔吞掉 click，补一个 pointerup 兜底（closeReader 自己会防重）
+  el.back.addEventListener('pointerup', (e) => {
+    e.preventDefault();
+    closeReader();
+  });
+  el.slider?.addEventListener('change', endScrub);
   el.sheet.addEventListener('click', () => {
     if (!S.comic) return;
     window.dispatchEvent(new CustomEvent('manbox:reader-detail', { detail: { id: S.comic.id } }));

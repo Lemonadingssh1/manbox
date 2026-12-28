@@ -220,6 +220,8 @@ export async function applyWatermark(comicId, idx, strokes, { all = false, onPro
     const page = all ? i : idx;
     const source = await getPage(comicId, page).catch(() => null);
     if (!source) { done++; continue; }
+    // 动图修成静态图就不好看了，整本处理时直接跳过
+    if (/gif|animated/i.test(source.type || '')) { done++; continue; }
     if (onProgress) onProgress(done, total);
     const out = await inpaintBlob(source, strokes);
     const before = source.size || 0;
@@ -387,6 +389,7 @@ export async function openWatermark(comicId, idx) {
   try {
     const blob = await getPage(comicId, idx).catch(() => null);
     if (!blob) throw new Error(t('wm.noPage'));
+    if (/gif|animated/i.test(blob.type || '')) throw new Error(t('wm.gif'));
     const bmp = await createImageBitmap(blob);
     W.img = bmp;
     W.imgW = bmp.width;

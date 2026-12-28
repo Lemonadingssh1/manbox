@@ -41,6 +41,8 @@ const S = {
   logs: [],
   timer: 0,
   deviceSig: '',
+  subnetTouched: false,
+  me: null,
 };
 
 /* ---------- 基础工具 ---------- */
@@ -110,13 +112,38 @@ function hostOf(url) {
   }
 }
 
+/* 设备类型：iPadOS 会把自己伪装成 Macintosh，靠触摸点判断；
+   安卓平板则看 UA 里有没有 Mobile。 */
+function deviceKind() {
+  if (isDesktop()) return 'desktop';
+  const ua = navigator.userAgent || '';
+  const touch = (navigator.maxTouchPoints || 0) > 1;
+  // 普通浏览器开在电脑上：宽屏且没有触摸，算电脑
+  if (!isNative() && !touch && (window.screen?.width || 0) >= 900) return 'desktop';
+  const ipad = /iPad/.test(ua) || (/Macintosh/.test(ua) && touch);
+  const androidTablet = /Android/i.test(ua) && !/Mobile/i.test(ua);
+  const shortSide = Math.min(window.screen?.width || 0, window.screen?.height || 0);
+  if (ipad || androidTablet || (isNative() && shortSide >= 600) || (shortSide >= 700 && touch)) return 'tablet';
+  return 'phone';
+}
+
 function localIdentity() {
+  const kind = deviceKind();
+  const label = kind === 'tablet' ? t('sync.tablet') : (isNative() ? t('sync.phone') : t('sync.browser'));
   try {
     const saved = JSON.parse(localStorage.getItem('manbox:lan-device') || 'null');
-    if (saved && saved.id) return saved;
+    if (saved && saved.id) {
+      // 设备类型判断改过之后，名字里旧的「手机」要跟着换成「平板」
+      if (saved.kind !== kind) {
+        saved.kind = kind;
+        saved.name = `${label}-${saved.id.slice(-4).toUpperCase()}`;
+        localStorage.setItem('manbox:lan-device', JSON.stringify(saved));
+      }
+      return saved;
+    }
   } catch (e) { /* 忽略 */ }
   const id = `d${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
-  const device = { id, name: `${isNative() ? t('sync.phone') : t('sync.browser')}-${id.slice(-4).toUpperCase()}` };
+  const device = { id, kind, name: `${label}-${id.slice(-4).toUpperCase()}` };
   try { localStorage.setItem('manbox:lan-device', JSON.stringify(device)); } catch (e) { /* 忽略 */ }
   return device;
 }
@@ -151,7 +178,7 @@ async function pool(items, limit, worker) {
 async function identify() {
   const local = localIdentity();
   if (!isDesktop()) {
-    return { id: local.id, name: local.name, kind: isNative() ? 'phone' : 'web' };
+    return { id: local.id, name: local.name, kind: deviceKind() };
   }
   try {
     const body = await hello(`http://127.0.0.1:${PORT}`);
@@ -202,7 +229,7 @@ async function tryConnect(base, { quiet = false } = {}) {
 }
 
 function ensureHubDevice() {
-  if (!S.base || !S.hostId || S.hostId === S.me.id) return;
+  if (!S.base || !S.hostId || S.hostId === S.me?.id) return;
   if (S.devices.some((d) => d.id === S.hostId)) return;
   S.devices.push({
     id: S.hostId,
@@ -216,16 +243,42 @@ function ensureHubDevice() {
 }
 
 /* ---------- 设备列表 ---------- */
+/* 联系过的设备存在 localStorage：升级 / 重启后仍然在列表里，只是显示为离线 */
+const KNOWN_KEY = 'manbox:lan-known';
+function myDeviceId() {
+  return (S.me && S.me.id) || localIdentity().id;
+}
+function loadKnownDevices() {
+  try {
+    const meId = myDeviceId();
+    const list = JSON.parse(localStorage.getItem(KNOWN_KEY) || '[]');
+    (Array.isArray(list) ? list : []).forEach((d) => {
+      if (!d || !d.id || d.id === meId) return;
+      if (S.devices.some((x) => x.id === d.id)) return;
+      S.devices.push({ id: d.id, name: d.name || t('sync.device'), kind: d.kind || 'phone', ip: d.ip || '', online: false, source: 'known' });
+    });
+  } catch (e) { /* 忽略 */ }
+}
+function saveKnownDevices() {
+  try {
+    const meId = myDeviceId();
+    const list = S.devices
+      .filter((d) => d.id !== meId && d.id !== S.hostId)
+      .map((d) => ({ id: d.id, name: d.name, kind: d.kind, ip: d.ip || '' }));
+    localStorage.setItem(KNOWN_KEY, JSON.stringify(list.slice(0, 20)));
+  } catch (e) { /* 忽略 */ }
+}
+
 function deviceById(id) {
   return S.devices.find((d) => d.id === id) || null;
 }
 
 function selectedDevices() {
-  return S.devices.filter((d) => d.id !== S.me.id && S.picked.has(d.id));
+  return S.devices.filter((d) => d.id !== S.me?.id && S.picked.has(d.id));
 }
 
 function mergePeer(peer) {
-  if (!peer || peer.id === S.me.id) return;
+  if (!peer || peer.id === S.me?.id) return;
   const old = deviceById(peer.id);
   if (old) {
     old.name = peer.name || old.name;
@@ -242,6 +295,7 @@ function mergePeer(peer) {
     online: true,
     source: 'peer',
   });
+  saveKnownDevices();
 }
 
 function mergeFound(found) {
@@ -253,6 +307,7 @@ function mergeFound(found) {
     }
     S.devices.push({ ...item, online: true });
   });
+  saveKnownDevices();
 }
 
 function renderDevices(force = false) {
@@ -266,7 +321,7 @@ function renderDevices(force = false) {
   S.deviceSig = sig;
 
   list.innerHTML = '';
-  const others = S.devices.filter((d) => d.id !== S.me.id);
+  const others = S.devices.filter((d) => d.id !== S.me?.id);
   if (!others.length) {
     const empty = document.createElement('p');
     empty.className = 'lan-empty';
@@ -277,17 +332,20 @@ function renderDevices(force = false) {
   }
   others.forEach((dev) => {
     const row = document.createElement('label');
-    row.className = `lan-device${S.picked.has(dev.id) ? ' is-on' : ''}`;
+    const offline = !dev.online;
+    row.className = `lan-device${S.picked.has(dev.id) ? ' is-on' : ''}${offline ? ' is-off' : ''}`;
     row.innerHTML = `
-      <input type="checkbox" ${S.picked.has(dev.id) ? 'checked' : ''} />
+      <input type="checkbox" ${S.picked.has(dev.id) ? 'checked' : ''}${offline ? ' disabled' : ''} />
       <span class="lan-device-ic">${dev.kind === 'desktop'
         ? '<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="12" rx="1.8" stroke="currentColor" stroke-width="1.5"/><path d="M8.5 20h7M12 16.5V20" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
-        : '<svg viewBox="0 0 24 24" fill="none"><rect x="7" y="2.6" width="10" height="18.8" rx="2.4" stroke="currentColor" stroke-width="1.5"/><path d="M11 18.6h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'}</span>
+        : dev.kind === 'tablet'
+          ? '<svg viewBox="0 0 24 24" fill="none"><rect x="4" y="3.2" width="16" height="17.6" rx="2.2" stroke="currentColor" stroke-width="1.5"/><path d="M10.6 18.2h2.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
+          : '<svg viewBox="0 0 24 24" fill="none"><rect x="7" y="2.6" width="10" height="18.8" rx="2.4" stroke="currentColor" stroke-width="1.5"/><path d="M11 18.6h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'}</span>
       <span class="lan-device-txt"><b></b><i></i></span>
       <span class="lan-device-tag"></span>`;
     row.querySelector('b').textContent = dev.name;
     const meta = [];
-    meta.push(dev.kind === 'desktop' ? t('sync.computer') : t('sync.phone'));
+    meta.push(dev.kind === 'desktop' ? t('sync.computer') : dev.kind === 'tablet' ? t('sync.tablet') : t('sync.phone'));
     if (dev.ip) meta.push(dev.ip);
     if (dev.source === 'peer' && dev.online) meta.push(t('sync.justNow'));
     row.querySelector('i').textContent = meta.join(' · ');
@@ -416,13 +474,37 @@ async function primeSubnet() {
   const input = $('#lan-subnet');
   if (!input) return;
   const subnet = await resolveSubnet();
-  const current = (input.value || '').trim();
-  if (subnet && (!current || /^127\./.test(current))) input.value = subnet;
+  if (subnet) {
+    const current = (input.value || '').trim();
+    if (!S.subnetTouched && (!current || /^127\./.test(current))) input.value = subnet;
+    if (prefs().lanSubnet !== subnet) savePrefs({ lanSubnet: subnet }).catch(() => {});
+  }
+  const hint = $('#lan-scan-hint');
+  if (hint && subnet && !S.base) hint.textContent = tf('sync.autoSubnet', { subnet: `${subnet}.x` });
+}
+
+/* 完全不知道网段时（典型是 iPad），先扫常见网段的几个常见地址，命中就自动填上 */
+const COMMON_SUBNETS = ['192.168.1', '192.168.0', '192.168.31', '192.168.2', '192.168.3', '10.0.0', '10.0.1', '172.20.10'];
+async function quickSubnetGuess() {
+  const hosts = [1, 2, 3, 10, 20, 50, 100, 101, 102, 200, 254];
+  let hit = '';
+  const targets = [];
+  COMMON_SUBNETS.forEach((s) => hosts.forEach((h) => targets.push(`${s}.${h}`)));
+  await pool(targets, 40, async (ip) => {
+    if (hit) return;
+    const body = await hello(`http://${ip}:${PORT}`).catch(() => null);
+    if (body && body.deviceId !== S.me?.id) hit = ip.split('.').slice(0, 3).join('.');
+  });
+  return hit;
 }
 
 async function scan() {
   if (S.scanning || S.busy) return;
-  const subnet = await resolveSubnet();
+  let subnet = await resolveSubnet();
+  if (!subnet) {
+    setRadar('scanning', t('sync.guessSubnet'));
+    subnet = await quickSubnetGuess();
+  }
   if (!subnet) {
     toast(t('sync.needSubnet'), 4200);
     const input = $('#lan-subnet');
@@ -1425,6 +1507,7 @@ function bind() {
   }
 
   $('#lan-scan')?.addEventListener('click', scan);
+  $('#lan-subnet')?.addEventListener('input', () => { S.subnetTouched = true; });
   $('#lan-go-send')?.addEventListener('click', goSend);
   $('#lan-go-both')?.addEventListener('click', goBoth);
   $('#lan-go-recv')?.addEventListener('click', goRecv);
@@ -1489,6 +1572,7 @@ export function initSync() {
   bind();
   setMode('send');
   renderTasks();
+  loadKnownDevices();
   renderDevices(true);
   loadBooks().catch(() => {});
 

@@ -230,7 +230,7 @@ function touchPresence(id, name, kind) {
   map[id] = {
     id,
     name: String(name || '设备').slice(0, 64),
-    kind: kind === 'desktop' ? 'desktop' : 'phone',
+    kind: kind === 'desktop' ? 'desktop' : kind === 'tablet' ? 'tablet' : 'phone',
     at: Date.now(),
   };
   const now = Date.now();

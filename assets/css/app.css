@@ -1173,45 +1173,86 @@ textarea:focus { padding-bottom: 7px; }
 .dt-author { margin: 5px 0 0; font-size: 12.5px; color: var(--text-2); }
 .dt-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 
-/* 多卷：详情里的分卷条 */
-.vol-strip {
+/* 多卷：详情里一行一卷 */
+.vol-list {
   margin: 14px 0 2px;
-  padding: 10px 12px 11px;
   border: 1px solid var(--stroke);
   border-radius: var(--r-sm);
   background: var(--surface);
+  overflow: hidden;
 }
-.vol-strip-head {
+.vol-list-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 9px;
+  padding: 9px 12px;
   font-size: 10.5px;
   letter-spacing: .08em;
   text-transform: uppercase;
   color: var(--text-3);
+  border-bottom: 1px solid var(--stroke);
 }
-.vol-strip-head em { font-style: normal; letter-spacing: 0; }
-.vol-strip-list { display: flex; flex-wrap: wrap; gap: 6px; }
-.vol-chip {
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 13px;
-  border: 1px solid var(--stroke);
-  background: var(--surface-solid);
-  font-size: 11.5px;
-  color: var(--text-2);
-  white-space: nowrap;
+.vol-list-head em { font-style: normal; letter-spacing: 0; }
+.vol-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--stroke);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .16s var(--ease);
+  overflow: hidden;
 }
-.vol-chip:hover { background: var(--surface-hover); }
-.vol-chip.is-on {
+.vol-row:last-child { border-bottom: 0; }
+.vol-row:hover { background: var(--surface-hover); }
+.vol-row.is-on { background: var(--accent-soft); }
+.vol-row.is-drop {
   background: var(--accent-soft);
-  border-color: var(--accent-soft-2);
-  color: var(--accent);
-  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--accent-soft-2);
 }
-.vol-add { border-style: dashed; color: var(--text-3); }
-.vol-add:hover { color: var(--accent); border-color: var(--accent-soft-2); }
+.vol-row.is-blank .vol-no { color: var(--text-3); }
+.vol-no {
+  flex: 0 0 auto;
+  min-width: 44px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  letter-spacing: .02em;
+}
+.vol-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; z-index: 1; }
+.vol-info b {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vol-info i { font-style: normal; font-size: 10.5px; color: var(--text-3); }
+.vol-cover {
+  flex: 0 0 auto;
+  width: 74px;
+  height: 52px;
+  margin: -10px -12px -10px 0;
+  background-size: cover;
+  background-position: center;
+  /* 封面放在右侧，朝左渐隐，像一条慢慢溶进底色的小样 */
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0,0,0,.35) 32%, #000 72%);
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0,0,0,.35) 32%, #000 72%);
+  opacity: .95;
+  pointer-events: none;
+}
+.vol-add-row {
+  color: var(--text-3);
+  border-top: 1px dashed var(--stroke);
+}
+.vol-add-row:hover { color: var(--accent); }
+.vol-add-row .vol-no { color: var(--text-3); font-size: 15px; }
 .dt-stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1483,19 +1524,14 @@ body.is-electron .rd-top .rd-win { -webkit-app-region: no-drag; }
   z-index: 2;
   pointer-events: none;
   opacity: 0;
-  filter: blur(7px) saturate(.25);
-  clip-path: circle(9% at 50% 46%);
-  transition:
-    opacity .55s ease,
-    filter .9s ease,
-    clip-path 1s cubic-bezier(.16, .84, .24, 1);
   background: transparent !important;
+  /* 遮罩与透明度由 JS 逐帧推进，Safari 也能拿到同样的溶解效果 */
+  will-change: mask-image, opacity, filter;
 }
-.rd-color-reveal.is-on {
-  opacity: 1;
-  filter: blur(0) saturate(1.04);
-  clip-path: circle(145% at 50% 46%);
-}
+
+/* 拖页码滑条时整屏轻微压暗，松手淡回，避免硬切 */
+.rd-stage { transition: opacity .14s ease, filter .14s ease; }
+.rd-stage.is-scrubbing { opacity: .38; filter: blur(1.6px); }
 
 /* ---------- 去水印涂抹层 ---------- */
 .rd-wm {
@@ -2470,6 +2506,9 @@ input.lan-name:focus {
   transition: border-color .14s, background-color .14s;
 }
 .lan-device:hover { border-color: var(--stroke-strong); background: var(--surface-hover); }
+/* 以前连过、现在不在线的设备：留在列表里，但不让勾选 */
+.lan-device.is-off { opacity: .62; cursor: default; }
+.lan-device.is-off:hover { border-color: var(--stroke); background: var(--surface-2); }
 .lan-device.is-on {
   border-color: color-mix(in srgb, var(--accent) 58%, transparent);
   background: color-mix(in srgb, var(--accent) 9%, transparent);
