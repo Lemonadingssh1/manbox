@@ -236,6 +236,45 @@ export function applyReadingProgress(id, lastPage, progress) {
   renderContinue();
 }
 
+/* 改分卷后只补这一张书架卡片，避免整排藏书重绘 */
+async function syncLibraryData() {
+  comics = await listComics();
+  filtered = comics;
+  groups = groupComics(comics);
+  groups.sort((a, b) => compareComics(a.rep, b.rep));
+}
+
+async function patchSeriesCard(repId) {
+  await syncLibraryData();
+  renderNavCount();
+  const g = groups.find((x) => x.rep.id === repId || x.volumes.some((v) => v.id === repId));
+  if (!g) return;
+  const card = document.querySelector(`.book[data-id="${g.rep.id}"]`);
+  if (!card) return;
+  const shown = groupTitle(g);
+  const h3 = card.querySelector('.book-meta h3');
+  if (h3) { h3.textContent = shown; h3.title = shown; }
+  const count = g.volumes.length;
+  const pages = g.volumes.reduce((sum, v) => sum + (v.pageCount || 0), 0);
+  const author = card.querySelector('.book-meta .author');
+  if (author) {
+    author.textContent = `${g.rep.author || t('common.anonymous')}${count > 1
+      ? ` · ${tf('series.count', { n: count })} · ${tf('common.pages', { n: pages })}`
+      : (g.rep.pageCount ? ` · ${tf('common.pages', { n: g.rep.pageCount })}` : '')}`;
+  }
+  const badge = card.querySelector('.vol');
+  if (badge) badge.textContent = count > 1 ? tf('series.badge', { n: count }) : (g.rep.serial ? `VOL ${g.rep.serial}` : '');
+  const img = card.querySelector('img[data-cover-key]');
+  if (img) {
+    const key = coverKey(g.rep);
+    if (key !== img.dataset.coverKey) img.dataset.coverKey = key;
+    const src = coverURL(g.rep);
+    if (src) img.src = src;
+  }
+  renderEmpty();
+  renderContinue();
+}
+
 /* 从别的设备同步过来的书可能缺封面与体积，这里补齐（只跑一次） */
 let repairing = false;
 async function repairBooks() {
@@ -929,7 +968,7 @@ async function reorderVolume(dragId, targetId, after) {
     await putComic(v);
     changed = true;
   }
-  await refresh();
+  await patchSeriesCard(dragId);
   await openDetail(dragId);
   if (changed) toast(t('series.reordered'));
 }
@@ -985,7 +1024,8 @@ async function deleteVolume(id) {
     // 删掉中间一卷后，后面的卷号要补上来：1、2、4 → 1、2、3
     await renumberSeries(c.seriesId);
   }
-  await refresh();
+  if (rest.length === 1) await refresh();
+  else await patchSeriesCard(rest[0] ? rest[0].id : c.seriesId);
   if (currentDetailId === id) {
     if (rest.length) await openDetail(rest[0].id);
     else closeDetail();
@@ -1062,7 +1102,7 @@ async function addVolumes(files) {
       });
       next++;
     }
-    await refresh();
+    await patchSeriesCard(c.id);
     const fresh = await getComic(currentDetailId);
     if (fresh) renderDetail(fresh, await volumesOf(fresh));
     toast(tf('series.added', { n: list.length }));
@@ -1080,6 +1120,7 @@ async function addBlankVolume() {
     toast(t('series.needSeries'), 4200);
     return;
   }
+  const keepId = c.id;
   const members = comics.filter((x) => x.seriesId === c.seriesId);
   const next = members.reduce((max, x) => Math.max(max, volumeNoOf(x)), 0) + 1;
   const now = Date.now();
@@ -1108,8 +1149,11 @@ async function addBlankVolume() {
     existed: true,
   };
   await putComic(vol);
-  await refresh();
-  await openDetail(vol.id);
+  await patchSeriesCard(vol.id);
+  // 详情仍然停在这一卷：新建空白卷只往列表里加一行，不会把封面换掉
+  await openDetail(keepId);
+  const body = $('#sheet-body');
+  if (body) body.scrollTop = 0;
   toast(t('series.addedBlank'));
 }
 

@@ -10,7 +10,7 @@ import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 let currentView = 'library';
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
@@ -218,6 +218,10 @@ function bindSettings() {
   bindCore();
   bindColorize();
   bindStorage();
+  // 横竖屏切换时关掉重特效，窗口尺寸动画更顺
+  window.manbox?.onWindowAnimating?.((on) => {
+    document.body.classList.toggle('is-win-animating', !!on);
+  });
   // 本地核心（Koharu 流水线）只有桌面版有，其它端连这张设置卡都不该出现
   const coreCard = $('#core-card');
   if (coreCard && !coreAvailable()) coreCard.hidden = true;

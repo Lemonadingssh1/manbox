@@ -2,7 +2,7 @@
    纯 JS 实现，不依赖 OpenCV / ONNX / GPU，六端（浏览器、Electron、Android、iOS、HarmonyOS）同一套代码，
    也不会额外下载十几 MB 的运行时；代价是大面积涂抹只能做平滑填充，适合站点角标这类小块水印。
    参考了 kiero（YOLO 检测 + LaMa 修补）的思路：检测换成人工涂抹，LaMa 换成本机的邻域扩散。 */
-import { getPage, putPage, getComic, putComic, deleteTrPage, deleteColorPage } from './db.js';
+import { getPage, putPage, getComic, putComic, deleteTrPage, deleteColorPage, getWmBackup, putWmBackup, deleteWmBackup } from './db.js';
 import { prefs, savePrefs } from './prefs.js';
 import { t, tf } from './i18n.js';
 import { toast } from './ui.js';
@@ -210,14 +210,18 @@ export async function inpaintBlob(blob, strokes) {
 }
 
 /* ---------- 写入数据库 ---------- */
-/* 应用当前涂抹：单页或全书 */
-export async function applyWatermark(comicId, idx, strokes, { all = false, onProgress } = {}) {
+/* 应用当前涂抹：单页、整本，或指定的页 */
+export async function applyWatermark(comicId, idx, strokes, { all = false, pages = null, onProgress } = {}) {
   const comic = await getComic(comicId);
   if (!comic) return 0;
-  const total = all ? (comic.pageCount || 0) : 1;
+  const totalPages = comic.pageCount || 0;
+  const list = Array.isArray(pages) && pages.length
+    ? pages.map((n) => Number(n)).filter((n) => n >= 0 && n < totalPages)
+    : (all ? Array.from({ length: totalPages }, (_, i) => i) : [idx]);
+  const total = list.length;
   let done = 0;
   for (let i = 0; i < total; i++) {
-    const page = all ? i : idx;
+    const page = list[i];
     const source = await getPage(comicId, page).catch(() => null);
     if (!source) { done++; continue; }
     // 动图修成静态图就不好看了，整本处理时直接跳过
@@ -225,6 +229,9 @@ export async function applyWatermark(comicId, idx, strokes, { all = false, onPro
     if (onProgress) onProgress(done, total);
     const out = await inpaintBlob(source, strokes);
     const before = source.size || 0;
+    // 第一次处理这一页时先留一份原图，之后可以按页 / 整本还原
+    const existed = await getWmBackup(comicId, page).catch(() => null);
+    if (!existed) await putWmBackup(comicId, page, source).catch(() => {});
     await putPage(comicId, page, out);
     await deleteTrPage(comicId, page).catch(() => {});
     await deleteColorPage(comicId, page).catch(() => {});
@@ -240,11 +247,39 @@ export async function applyWatermark(comicId, idx, strokes, { all = false, onPro
   const fresh = await getComic(comicId);
   if (fresh) fresh.watermarkAt = Date.now();
   if (fresh) await putComic(fresh);
-  if (all || idx === 0) {
+  if (all || list.includes(0)) {
     await rebuildCover(comicId);
     window.dispatchEvent(new CustomEvent('manbox:library-changed'));
   }
   return total;
+}
+
+/* 用之前留的原图复原（去水印结果可以撤销） */
+export async function restoreWatermark(comicId, indices) {
+  const list = Array.isArray(indices) ? indices : [];
+  let done = 0;
+  for (const raw of list) {
+    const page = Number(raw);
+    const backup = await getWmBackup(comicId, page).catch(() => null);
+    if (!backup) continue;
+    const now = await getPage(comicId, page).catch(() => null);
+    await putPage(comicId, page, backup);
+    await deleteWmBackup(comicId, page).catch(() => {});
+    await deleteTrPage(comicId, page).catch(() => {});
+    await deleteColorPage(comicId, page).catch(() => {});
+    const fresh = await getComic(comicId);
+    if (fresh) {
+      fresh.bytes = Math.max(0, (fresh.bytes || 0) - (now ? now.size || 0 : 0) + (backup.size || 0));
+      await putComic(fresh);
+    }
+    window.dispatchEvent(new CustomEvent('manbox:page-cleaned', { detail: { comicId, idx: page } }));
+    done++;
+  }
+  if (done && list.includes(0)) {
+    await rebuildCover(comicId);
+    window.dispatchEvent(new CustomEvent('manbox:library-changed'));
+  }
+  return done;
 }
 
 /* ---------- 涂抹界面 ---------- */
@@ -433,7 +468,7 @@ function strokeCopy() {
   return W.strokes.map((s) => ({ r: s.r, pts: s.pts.map((p) => [p[0], p[1]]) }));
 }
 
-async function runApply(all) {
+async function runApply(all, pages = null) {
   if (W.busy || !W.comicId) return;
   if (!W.strokes.length) { toast(t('wm.needMask')); return; }
   const strokes = strokeCopy();
@@ -443,17 +478,24 @@ async function runApply(all) {
   try {
     const total = await applyWatermark(comicId, idx, strokes, {
       all,
+      pages,
       onProgress: (done, count) => {
         setBusy(true, all ? tf('wm.bookProgress', { i: done, n: count }) : t('wm.running'));
       },
     });
-    toast(all ? tf('wm.bookDone', { n: total }) : tf('wm.pageDone', { n: idx + 1 }), 3200);
+    toast(pages ? tf('wm.pagesDone', { n: total }) : (all ? tf('wm.bookDone', { n: total }) : tf('wm.pageDone', { n: idx + 1 })), 3200);
     setBusy(false);
     closeWatermark();
   } catch (e) {
     setBusy(false);
     toast(tf('wm.fail', { msg: e.message || String(e) }), 4200);
   }
+}
+
+/* 由阅读器注入「选择页面」弹层，去水印也能只处理部分页 */
+let pickPages = null;
+export function setWatermarkPagePicker(fn) {
+  pickPages = fn;
 }
 
 function bindUi() {
@@ -479,6 +521,13 @@ function bindUi() {
     paintActions();
   });
   el('rd-wm-page')?.addEventListener('click', () => runApply(false));
+  el('rd-wm-pick')?.addEventListener('click', async () => {
+    if (W.busy || !pickPages) return;
+    if (!W.strokes.length) { toast(t('wm.needMask')); return; }
+    const pages = await pickPages({ title: t('wm.pickPages'), initial: [W.idx] });
+    if (!pages || !pages.length) return;
+    runApply(false, pages);
+  });
   el('rd-wm-all')?.addEventListener('click', () => {
     if (W.busy) return;
     const btn = el('rd-wm-all');

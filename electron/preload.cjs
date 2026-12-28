@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld('manbox', {
   onMaximizeChange: (cb) => {
     ipcRenderer.on('win:maximized', (_e, value) => cb(value));
   },
+  onWindowAnimating: (cb) => {
+    ipcRenderer.on('win:animating', (_e, value) => cb(value));
+  },
   /* 自动找本机正在跑的同步服务 */
   syncDetect: () => ipcRenderer.invoke('sync:detect'),
   syncInfo: () => ipcRenderer.invoke('sync:info'),

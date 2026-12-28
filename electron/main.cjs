@@ -393,12 +393,17 @@ ipcMain.handle('win:fullscreen', (_e, on) => {
 });
 
 /* 窗口尺寸补间：横屏 ↔ 竖屏切换时一帧一帧推过去，不再硬跳 */
+function sendToWin(channel, value) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, value);
+}
+
 function animateBounds(target, ms = 280) {
   return new Promise((resolve) => {
     if (!win || win.isDestroyed()) { resolve(); return; }
     const from = win.getBounds();
     const ease = (t) => 1 - Math.pow(1 - t, 3);
     const started = Date.now();
+    sendToWin('win:animating', true);
     const timer = setInterval(() => {
       if (!win || win.isDestroyed()) { clearInterval(timer); resolve(); return; }
       const t = Math.min(1, (Date.now() - started) / ms);
@@ -411,7 +416,11 @@ function animateBounds(target, ms = 280) {
           height: Math.round(from.height + (target.height - from.height) * e),
         }, false);
       } catch (err) { /* 窗口正在关闭 */ }
-      if (t >= 1) { clearInterval(timer); resolve(); }
+      if (t >= 1) {
+        clearInterval(timer);
+        sendToWin('win:animating', false);
+        resolve();
+      }
     }, 16);
   });
 }

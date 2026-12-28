@@ -1,7 +1,7 @@
 /* IndexedDB 数据层：comics / pages / translations / trpages / colorpages / kv */
 
 const DB_NAME = 'manbox';
-const DB_VER = 3;
+const DB_VER = 4;
 let dbPromise = null;
 
 function open() {
@@ -27,6 +27,10 @@ function open() {
         // AI 上色后的整页图
         if (!db.objectStoreNames.contains('colorpages')) {
           db.createObjectStore('colorpages', { keyPath: ['comicId', 'idx'] });
+        }
+        // 去水印前留一份原图，之后可以按页 / 整本还原
+        if (!db.objectStoreNames.contains('wmbackup')) {
+          db.createObjectStore('wmbackup', { keyPath: ['comicId', 'idx'] });
         }
         if (!db.objectStoreNames.contains('kv')) {
           db.createObjectStore('kv', { keyPath: 'k' });
@@ -86,12 +90,13 @@ export async function putComic(comic) {
 export async function deleteComic(id) {
   const db = await open();
   await new Promise((resolve, reject) => {
-    const t = db.transaction(['comics', 'pages', 'tr', 'trpages', 'colorpages'], 'readwrite');
+    const t = db.transaction(['comics', 'pages', 'tr', 'trpages', 'colorpages', 'wmbackup'], 'readwrite');
     t.objectStore('comics').delete(id);
     t.objectStore('pages').delete(pageRange(id));
     t.objectStore('tr').delete(pageRange(id));
     t.objectStore('trpages').delete(pageRange(id));
     t.objectStore('colorpages').delete(pageRange(id));
+    t.objectStore('wmbackup').delete(pageRange(id));
     t.oncomplete = resolve;
     t.onerror = () => reject(t.error);
   });
@@ -115,9 +120,37 @@ export async function deletePage(comicId, idx) {
 export async function clearComicCaches(comicId) {
   const db = await open();
   await new Promise((resolve, reject) => {
-    const t = db.transaction(['trpages', 'colorpages'], 'readwrite');
+    const t = db.transaction(['trpages', 'colorpages', 'wmbackup'], 'readwrite');
     t.objectStore('trpages').delete(pageRange(comicId));
     t.objectStore('colorpages').delete(pageRange(comicId));
+    t.objectStore('wmbackup').delete(pageRange(comicId));
+    t.oncomplete = resolve;
+    t.onerror = () => reject(t.error);
+  });
+}
+export async function clearColorPagesFor(comicId) {
+  const db = await open();
+  await new Promise((resolve, reject) => {
+    const t = db.transaction('colorpages', 'readwrite');
+    t.objectStore('colorpages').delete(pageRange(comicId));
+    t.oncomplete = resolve;
+    t.onerror = () => reject(t.error);
+  });
+}
+export async function clearTrPagesFor(comicId) {
+  const db = await open();
+  await new Promise((resolve, reject) => {
+    const t = db.transaction('trpages', 'readwrite');
+    t.objectStore('trpages').delete(pageRange(comicId));
+    t.oncomplete = resolve;
+    t.onerror = () => reject(t.error);
+  });
+}
+export async function clearTrFor(comicId) {
+  const db = await open();
+  await new Promise((resolve, reject) => {
+    const t = db.transaction('tr', 'readwrite');
+    t.objectStore('tr').delete(pageRange(comicId));
     t.oncomplete = resolve;
     t.onerror = () => reject(t.error);
   });
@@ -171,6 +204,12 @@ export async function listTrPages(comicId) {
   return rows.map((row) => row.idx).sort((a, b) => a - b);
 }
 
+export async function listTr(comicId) {
+  const store = await tx('tr');
+  const rows = await wrap(store.getAll(pageRange(comicId)));
+  return rows.map((row) => row.idx).sort((a, b) => a - b);
+}
+
 /* ---------- colorpages：AI 上色后的整页图 ---------- */
 export async function getColorPage(comicId, idx) {
   const store = await tx('colorpages');
@@ -199,6 +238,35 @@ export async function clearColorPages() {
   await wrap(store.clear());
 }
 
+/* ---------- wmbackup：去水印之前的原图 ---------- */
+export async function getWmBackup(comicId, idx) {
+  const store = await tx('wmbackup');
+  const row = await wrap(store.get([comicId, idx]));
+  return row ? row.blob : null;
+}
+export async function putWmBackup(comicId, idx, blob) {
+  const store = await tx('wmbackup', 'readwrite');
+  await wrap(store.put({ comicId, idx, blob, at: Date.now() }));
+}
+export async function deleteWmBackup(comicId, idx) {
+  const store = await tx('wmbackup', 'readwrite');
+  await wrap(store.delete([comicId, idx]));
+}
+export async function listWmBackups(comicId) {
+  const store = await tx('wmbackup');
+  const rows = await wrap(store.getAll(pageRange(comicId)));
+  return rows.map((row) => row.idx).sort((a, b) => a - b);
+}
+export async function clearWmBackupsFor(comicId) {
+  const db = await open();
+  await new Promise((resolve, reject) => {
+    const t = db.transaction('wmbackup', 'readwrite');
+    t.objectStore('wmbackup').delete(pageRange(comicId));
+    t.oncomplete = resolve;
+    t.onerror = () => reject(t.error);
+  });
+}
+
 /* ---------- 统计 ---------- */
 export async function usage() {
   let bytes = 0;
@@ -217,12 +285,13 @@ export async function usage() {
 export async function clearAll() {
   const db = await open();
   await new Promise((resolve, reject) => {
-    const t = db.transaction(['comics', 'pages', 'tr', 'trpages', 'colorpages', 'kv'], 'readwrite');
+    const t = db.transaction(['comics', 'pages', 'tr', 'trpages', 'colorpages', 'wmbackup', 'kv'], 'readwrite');
     t.objectStore('comics').clear();
     t.objectStore('pages').clear();
     t.objectStore('tr').clear();
     t.objectStore('trpages').clear();
     t.objectStore('colorpages').clear();
+    t.objectStore('wmbackup').clear();
     t.objectStore('kv').clear();
     t.oncomplete = resolve;
     t.onerror = () => reject(t.error);

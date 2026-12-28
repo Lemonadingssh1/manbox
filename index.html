@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8" />
@@ -181,7 +181,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.4.0 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.4.1 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -627,7 +627,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.4.0</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.4.1</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
@@ -780,6 +780,7 @@
         </label>
         <div class="rd-wm-btns">
           <button class="rd-wm-go" id="rd-wm-page" type="button" data-i18n="wm.page">清除本页</button>
+          <button class="rd-wm-go alt" id="rd-wm-pick" type="button" data-i18n="wm.pickPages">选择页面…</button>
           <button class="rd-wm-go alt" id="rd-wm-all" type="button" data-i18n="wm.book">全书同位置</button>
         </div>
       </div>
@@ -790,23 +791,70 @@
       </div>
     </div>
 
-    <!-- 页面编辑：调顺序、删页、压缩 -->
+    <!-- 页面工作台：排序、删除、压缩、清理上色 / 译文 / 去水印 -->
     <div class="rd-edit" id="rd-edit" hidden>
-      <div class="rd-edit-head">
-        <b data-i18n="edit2.title">编辑页面</b>
-        <span class="rd-edit-sub" id="rd-edit-sub">0 页</span>
+      <header class="rd-edit-head">
+        <div class="rd-edit-title">
+          <span class="rd-edit-kicker">PAGES</span>
+          <b data-i18n="edit2.title2">页面工作台</b>
+          <span class="rd-edit-sub" id="rd-edit-sub">0 页</span>
+        </div>
         <div class="rd-edit-acts">
-          <button class="rd-edit-btn" id="rd-edit-compress" type="button" data-i18n="edit2.compressAll">压缩全书</button>
-          <button class="rd-icon" id="rd-edit-close" type="button" aria-label="关闭" data-i18n-aria="edit2.close">
-            <svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          </button>
+          <button class="rd-chip accent" id="rd-edit-close" type="button" data-i18n="edit2.done">完成</button>
+        </div>
+      </header>
+      <div class="rd-edit-toolbar">
+        <div class="rd-edit-sel">
+          <button class="rd-chip" id="rd-edit-selectall" type="button" data-i18n="edit2.selectAll">全选</button>
+          <button class="rd-chip" id="rd-edit-clearsel" type="button" data-i18n="edit2.clearSel">取消选择</button>
+          <span class="rd-edit-count" id="rd-edit-count">未选择</span>
+        </div>
+        <div class="rd-edit-tools">
+          <button class="rd-chip" type="button" data-edit-act="compress" data-i18n="edit2.compress">压缩</button>
+          <button class="rd-chip danger" type="button" data-edit-act="delete" data-i18n="edit2.delete">删除</button>
+          <div class="rd-edit-clean">
+            <button class="rd-chip" id="rd-edit-clean-btn" type="button" aria-haspopup="true" aria-expanded="false">
+              <span data-i18n="edit2.clean">清理</span>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m8 10 4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="rd-edit-menu" id="rd-edit-menu" hidden>
+              <button type="button" data-clean="color" data-scope="sel" data-i18n="edit2.cleanColorSel">清除上色（选中）</button>
+              <button type="button" data-clean="color" data-scope="all" data-i18n="edit2.cleanColorAll">清除上色（全部）</button>
+              <button type="button" data-clean="tr" data-scope="sel" data-i18n="edit2.cleanTrSel">清除译文（选中）</button>
+              <button type="button" data-clean="tr" data-scope="all" data-i18n="edit2.cleanTrAll">清除译文（全部）</button>
+              <button type="button" data-clean="wm" data-scope="sel" data-i18n="edit2.cleanWmSel">复原去水印（选中）</button>
+              <button type="button" data-clean="wm" data-scope="all" data-i18n="edit2.cleanWmAll">复原去水印（全部）</button>
+            </div>
+          </div>
         </div>
       </div>
-      <p class="rd-edit-tip" data-i18n="edit2.hint">上下调整页序、删除单页，或把整本压到更小。压缩会把 PNG 转成 JPEG，GIF 会跳过。</p>
+      <p class="rd-edit-tip" data-i18n="edit2.hint2">点卡片选中页面；拖动或用卡片右下角箭头调整顺序。压缩会把 PNG 转成 JPEG，GIF 会跳过。</p>
       <div class="rd-edit-body" id="rd-edit-body"></div>
       <div class="rd-edit-busy" id="rd-edit-busy" hidden>
         <span class="spinner"></span>
         <em id="rd-edit-busy-text"></em>
+      </div>
+    </div>
+
+    <!-- 选择要执行任务的页面（上色 / 翻译 / 去水印共用） -->
+    <div class="rd-pick" id="rd-pick" hidden>
+      <div class="rd-pick-head">
+        <b id="rd-pick-title">选择页面</b>
+        <span id="rd-pick-sub"></span>
+        <button class="rd-icon" id="rd-pick-close" type="button" aria-label="关闭" data-i18n-aria="reader.close">
+          <svg viewBox="0 0 24 24" fill="none"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="rd-pick-bar">
+        <button class="rd-chip" id="rd-pick-all" type="button" data-i18n="edit2.selectAll">全选</button>
+        <button class="rd-chip" id="rd-pick-cur" type="button" data-i18n="edit2.pickCurrent">当前页</button>
+        <button class="rd-chip" id="rd-pick-none" type="button" data-i18n="edit2.clearSel">取消选择</button>
+        <span class="rd-pick-count" id="rd-pick-count">0</span>
+      </div>
+      <div class="rd-pick-body" id="rd-pick-body"></div>
+      <div class="rd-pick-foot">
+        <button class="btn ghost" id="rd-pick-cancel" type="button" data-i18n="dlg.cancel">取消</button>
+        <button class="btn accent" id="rd-pick-ok" type="button" data-i18n="edit2.pickOk">开始</button>
       </div>
     </div>
 
