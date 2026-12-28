@@ -107,6 +107,21 @@ export async function getPage(comicId, idx) {
   const row = await wrap(store.get([comicId, idx]));
   return row ? row.blob : null;
 }
+export async function deletePage(comicId, idx) {
+  const store = await tx('pages', 'readwrite');
+  await wrap(store.delete([comicId, idx]));
+}
+/* 页序 / 页数改了以后，旧的译文成品图和彩漫会错位，整本清掉重算 */
+export async function clearComicCaches(comicId) {
+  const db = await open();
+  await new Promise((resolve, reject) => {
+    const t = db.transaction(['trpages', 'colorpages'], 'readwrite');
+    t.objectStore('trpages').delete(pageRange(comicId));
+    t.objectStore('colorpages').delete(pageRange(comicId));
+    t.oncomplete = resolve;
+    t.onerror = () => reject(t.error);
+  });
+}
 export async function countPages(comicId) {
   const store = await tx('pages');
   return wrap(store.count(pageRange(comicId)));
@@ -126,6 +141,10 @@ export async function getTr(comicId, idx) {
 export async function putTr(comicId, idx, data) {
   const store = await tx('tr', 'readwrite');
   await wrap(store.put({ comicId, idx, ...data, at: Date.now() }));
+}
+export async function deleteTr(comicId, idx) {
+  const store = await tx('tr', 'readwrite');
+  await wrap(store.delete([comicId, idx]));
 }
 
 /* ---------- trpages：本地核心的成品图 ---------- */

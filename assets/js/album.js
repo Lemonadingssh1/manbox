@@ -1,14 +1,11 @@
-/* 18comic 相册信息：只解析浏览器另存下来的相册网页（.htm / .html），不联网 */
+/* 相册网页信息：只解析浏览器另存下来的相册网页（.htm / .html），不联网 */
 import { t2s } from './t2s.js';
 import { t } from './i18n.js';
-
-const HOST_RE = /(^|\.)18comic\.[a-z.]+$/i;
 
 export function parseAlbumUrl(raw) {
   let u;
   try { u = new URL(String(raw || '').trim()); } catch (e) { return null; }
   if (!/^https?:$/.test(u.protocol)) return null;
-  if (!HOST_RE.test(u.hostname)) return null;
   const m = u.pathname.match(/\/album\/(\d+)/i);
   if (!m) return null;
   return { url: `${u.protocol}//${u.host}/album/${m[1]}`, host: u.hostname, serial: m[1] };
@@ -92,7 +89,7 @@ export async function parseAlbumFile(file) {
     || '';
   let info = parseAlbumUrl(canonical);
   if (!info) {
-    const m = html.match(/https?:\/\/(?:[a-z0-9-]+\.)*18comic\.[a-z.]+\/album\/(\d+)/i);
+    const m = html.match(/https?:\/\/[^"'\s<>]+\/album\/(\d+)/i);
     info = m ? parseAlbumUrl(m[0]) : null;
   }
   if (!info) {

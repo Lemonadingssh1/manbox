@@ -20,6 +20,13 @@ contextBridge.exposeInMainWorld('manbox', {
   /* 自动找本机正在跑的同步服务 */
   syncDetect: () => ipcRenderer.invoke('sync:detect'),
   syncInfo: () => ipcRenderer.invoke('sync:info'),
+  /* 漫画数据目录：查看 / 选择 / 迁移 / 打开 */
+  storage: {
+    info: () => ipcRenderer.invoke('storage:info'),
+    choose: () => ipcRenderer.invoke('storage:choose'),
+    migrate: (target) => ipcRenderer.invoke('storage:migrate', target),
+    open: () => ipcRenderer.invoke('storage:open'),
+  },
   /* 内置译制核心：本机流水线，不需要另装任何软件 */
   core: {
     detect: () => ipcRenderer.invoke('core:detect'),

@@ -1,5 +1,4 @@
 /* 整页译制：Tesseract OCR（本地）+ 多引擎翻译 → 悬浮中文气泡 */
-import { fitText } from './ui.js';
 import { prefs } from './prefs.js';
 import { t, tf } from './i18n.js';
 
@@ -234,19 +233,19 @@ const OFFLINE_DICT = {
   'TO BE CONTINUED': '未完待续',
 };
 
-/* 离线兜底：先查短语，再查去掉标点的形式；都不中就把原句放回去，
-   至少不会出现「翻译结果为空」。 */
+/* 离线兜底：短语命中才返回译文，查不到返回空字符串。
+   以前这里把原句原样放回去，结果日文被“翻译”成日文，看起来像根本没翻。 */
 function offlineTranslate(texts) {
   return texts.map((raw) => {
     const text = String(raw || '');
     if (!text) return '';
     const quote = text.replace(/["'“”]/g, '"');
     const bare = text.replace(/[。．.!！?？、,，…\s]+$/g, '');
-    const hit = OFFLINE_DICT[text]
+    return OFFLINE_DICT[text]
       || OFFLINE_DICT[quote]
       || OFFLINE_DICT[bare]
-      || OFFLINE_DICT[bare.replace(/["'“”]/g, '"')];
-    return hit || text;
+      || OFFLINE_DICT[bare.replace(/["'“”]/g, '"')]
+      || '';
   });
 }
 
@@ -319,7 +318,11 @@ async function aiTranslate(texts) {
 async function translateTexts(texts, onStatus) {
   const provider = prefs().mtProvider || 'auto';
   if (onStatus) onStatus({ step: 'translate', pct: 64, msg: t('tr.translating') });
-  if (provider === 'offline') return offlineTranslate(texts);
+  if (provider === 'offline') {
+    const local = offlineTranslate(texts);
+    if (!local.some(Boolean)) throw new Error(t('tr.offlineMiss'));
+    return local;
+  }
   if (provider === 'ai') return aiTranslate(texts);
 
   const errors = [];
@@ -328,8 +331,9 @@ async function translateTexts(texts, onStatus) {
   if (onStatus) onStatus({ step: 'translate', pct: 70, msg: t('tr.fallback') });
   try { return await myMemoryTranslate(texts); } catch (e) { errors.push(e.message); }
   const local = offlineTranslate(texts);
+  // 离线词库只覆盖常见短语；一条都没命中就直说，不要把原文当译文
   if (local.some(Boolean)) return local;
-  throw new Error(errors[0] || t('tr.unreachable'));
+  throw new Error(errors[0] || t('tr.offlineMiss'));
 }
 
 /* ---------- 主流程 ---------- */
@@ -354,8 +358,9 @@ export async function translatePage(comicId, pageIndex, blob, { onStatus } = {})
     translated = await translateTexts(raw.map((l) => l.text), onStatus);
     engine = prefs().mtProvider === 'ai' ? 'ai' : prefs().mtProvider === 'offline' ? 'offline' : 'online';
   } catch (e) {
-    // 明确选了 AI 接口时，失败就直说，不要拿原文冒充译文
-    if (prefs().mtProvider === 'ai') {
+    // 明确选了 AI / 离线词库时，失败就直说，不要拿原文冒充译文
+    const provider = prefs().mtProvider;
+    if (provider === 'ai' || provider === 'offline') {
       const err = new Error(tf('tr.failHint', { msg: e.message }));
       err.partial = { lines: raw.map((l) => ({ ...l, dst: '' })), engine: 'none', at: Date.now() };
       throw err;
@@ -437,19 +442,26 @@ export function paintOverlay(pageEl, tr) {
     const b = line.bbox;
     const box = document.createElement('div');
     box.className = 'tx-box';
-    let bw = (b.x1 - b.x0);
-    const bh = (b.y1 - b.y0);
-    if (bw < bh * 0.55) bw = bh * 0.55; // 竖排文字给中文留横向空间
-    const padX = cover ? bw * 0.09 : bw * 0.03;
-    const padY = cover ? bh * 0.24 : bh * 0.06;
-    const left = Math.max(0, (b.x0 + b.x1) / 2 - (bw + padX * 2) / 2);
-    const top = Math.max(0, b.y0 - padY);
-    const right = Math.min(w, left + bw + padX * 2);
-    const bottom = Math.min(h, b.y1 + padY);
-    box.style.left = `${(left / w) * 100}%`;
-    box.style.top = `${(top / h) * 100}%`;
-    box.style.width = `${((right - left) / w) * 100}%`;
-    box.style.height = `${((bottom - top) / h) * 100}%`;
+    const bw = Math.max(1, b.x1 - b.x0);
+    const bh = Math.max(1, b.y1 - b.y0);
+    const cx = (b.x0 + b.x1) / 2;
+    const cy = (b.y0 + b.y1) / 2;
+    // 气泡按文字内容自适应大小：最多比原文宽一点，短句就不会拖一条长底
+    const maxW = Math.min(w * 0.88, Math.max(bw * 2.2, bh * 1.5, w * 0.1));
+    const halfPct = (maxW / 2 / w) * 100;
+    const leftPct = Math.min(100 - halfPct, Math.max(halfPct, (cx / w) * 100));
+    const topPct = Math.min(96, Math.max(3, (cy / h) * 100));
+    box.style.left = `${leftPct}%`;
+    box.style.top = `${topPct}%`;
+    box.style.transform = 'translate(-50%, -50%)';
+    box.style.maxWidth = `${(maxW / w) * 100}%`;
+    box.style.width = 'max-content';
+    // 字号跟着原文字块的高度走；用页面实际显示高度换算，缩放后也协调
+    const layerH = layer.clientHeight || img.clientHeight || 0;
+    if (layerH) {
+      const px = (bh / h) * layerH * 0.56;
+      box.style.fontSize = `${Math.max(9, Math.min(20, px)).toFixed(1)}px`;
+    }
     if (cover) {
       const bg = sampleColor(sampler, b);
       box.style.background = bg.color;
@@ -460,12 +472,5 @@ export function paintOverlay(pageEl, tr) {
     }
     box.textContent = line.dst;
     layer.appendChild(box);
-  });
-
-  requestAnimationFrame(() => {
-    layer.querySelectorAll('.tx-box').forEach((box) => {
-      const hpx = box.clientHeight;
-      fitText(box, { max: Math.max(10, Math.min(18, hpx * 0.42)), min: 7 });
-    });
   });
 }

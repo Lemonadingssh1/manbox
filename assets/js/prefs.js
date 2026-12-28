@@ -26,6 +26,8 @@ export const PREFS_DEFAULT = {
   ocrLang: 'jpn+eng',
   mtProvider: 'auto',
   trCover: true,
+  // 轻量 OCR 的文字气泡默认显示，可随时在阅读器里关掉
+  trText: true,
   // AI 上色：模型运行时下载并缓存在本机，权重不随安装包分发
   colorizeOn: false,
   colorLongSide: 384,

@@ -2,7 +2,7 @@
 import {
   $, $$, esc, toast, busyStart, busyProgress, busyEnd,
   fmtNum, fmtDate, fmtBytes, debounce, setSelector, selectorValue, clamp, naturalCompare,
-  confirmDialog,
+  confirmDialog, blobToDataURL,
 } from './ui.js';
 import {
   listComics, getComic, putComic, deleteComic, putPage, getPage,
@@ -152,23 +152,44 @@ function coverKey(comic) {
   return `${comic.id}:${comic.updatedAt || 0}:${cover ? cover.size : 0}`;
 }
 
+/* 封面统一转成 data URL 缓存。
+   iOS 的 WKWebView 在重排书架后重新挂同一个 blob: URL 时偶尔显示空白，
+   data URL 不依赖 object URL 生命周期，退出阅读器再回来也一定还在。 */
+const coverLoading = new Set();
+
+function paintCoverNodes(key, src) {
+  const sel = `[data-cover-key="${key}"]`;
+  document.querySelectorAll(sel).forEach((node) => {
+    if (node.tagName === 'IMG') node.src = src;
+    else node.style.backgroundImage = `url("${src}")`;
+  });
+}
+
 function coverURL(comic) {
   if (!comic || !comic.cover) return '';
   const key = coverKey(comic);
-  let url = coverCache.get(key);
-  if (!url) {
-    url = URL.createObjectURL(comic.cover);
-    coverCache.set(key, url);
+  const cached = coverCache.get(key);
+  if (cached) return cached;
+  if (!coverLoading.has(key)) {
+    coverLoading.add(key);
+    blobToDataURL(comic.cover).then((src) => {
+      coverLoading.delete(key);
+      if (!src) return;
+      coverCache.set(key, src);
+      paintCoverNodes(key, src);
+    }).catch(() => { coverLoading.delete(key); });
   }
-  return url;
+  return '';
 }
 
-/* 只回收这一轮没用到的封面，正在显示的保持有效 */
+/* 只保留最近用到的封面，data URL 交给 GC 回收，不需要 revoke */
 function pruneCovers(used) {
-  for (const [key, url] of coverCache) {
+  if (coverCache.size <= 160) return;
+  const keys = [...coverCache.keys()];
+  for (const key of keys) {
+    if (coverCache.size <= 120) break;
     if (used.has(key)) continue;
     coverCache.delete(key);
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 }
 
@@ -183,6 +204,36 @@ export async function refresh() {
     applyFilter();
     renderNavCount();
   }).catch(() => {});
+}
+
+/* 退出阅读器时只更新这一本，避免整排封面重绘（iOS 上重绘容易闪白） */
+export function applyReadingProgress(id, lastPage, progress) {
+  const c = comics.find((x) => x.id === id);
+  if (!c) return;
+  c.lastPage = Math.max(0, Number(lastPage) || 0);
+  c.progress = clamp(Number(progress) || 0, 0, 1);
+  c.readAt = Date.now();
+  const card = document.querySelector(`.book[data-id="${id}"]`);
+  if (card) {
+    const pct = Math.min(100, c.progress * 100);
+    let bar = card.querySelector('.book-progress');
+    if (c.progress > 0.001) {
+      card.classList.add('has-progress');
+      if (!bar) {
+        bar = document.createElement('span');
+        bar.className = 'book-progress';
+        bar.innerHTML = '<i></i>';
+        const cover = card.querySelector('.book-cover');
+        if (cover) cover.appendChild(bar);
+      }
+      const fill = bar.querySelector('i');
+      if (fill) fill.style.width = `${pct}%`;
+    } else if (bar) {
+      card.classList.remove('has-progress');
+      bar.remove();
+    }
+  }
+  renderContinue();
 }
 
 /* 从别的设备同步过来的书可能缺封面与体积，这里补齐（只跑一次） */
@@ -368,13 +419,15 @@ function renderBooks() {
     const tags = [...new Set(g.volumes.flatMap((v) => v.tags || []))].slice(0, 2);
     const shown = groupTitle(g);
     liveCovers.add(coverKey(g.rep));
+    const coverKeyNow = coverKey(g.rep);
+    const coverSrc = coverURL(g.rep);
     const badge = count > 1
       ? tf('series.badge', { n: count })
       : (g.rep.serial ? `VOL ${g.rep.serial}` : null);
     return `
       <article class="book ${progress > 0.001 ? 'has-progress' : ''}" data-id="${g.rep.id}" tabindex="0" style="--d:${Math.min(i, 12) * 26}ms">
         <div class="book-cover">
-          ${g.rep.cover ? `<img src="${coverURL(g.rep)}" alt="${esc(shown)}" loading="lazy" />` : ''}
+          ${g.rep.cover ? `<img data-cover-key="${coverKeyNow}"${coverSrc ? ` src="${coverSrc}"` : ''} alt="${esc(shown)}" loading="lazy" />` : ''}
           ${badge ? `<span class="vol">${esc(badge)}</span>` : ''}
           ${progress > 0.001 ? `<span class="book-progress"><i style="width:${Math.min(100, progress * 100)}%"></i></span>` : ''}
           <button class="book-read" data-read="${reading.id}" type="button">
@@ -403,10 +456,12 @@ function renderBooks() {
     const w = 48 + ((g.rep.pageCount || 0) % 4) * 6;
     const progress = clamp((groupReading(g).progress || 0) * 100, 0, 100);
     const shown = groupTitle(g);
+    const spineKey = coverKey(g.rep);
+    const spineSrc = coverURL(g.rep);
     return `
       <button class="spine" data-id="${g.rep.id}" title="${esc(shown)}" type="button"
         style="--h:${h}px;--w:${w}px;animation-delay:${Math.min(i, 12) * 22}ms">
-        ${g.rep.cover ? `<span class="spine-img" style="background-image:url('${coverURL(g.rep)}')"></span>` : ''}
+        ${g.rep.cover ? `<span class="spine-img" data-cover-key="${spineKey}"${spineSrc ? ` style="background-image:url(&quot;${spineSrc}&quot;)"` : ''}></span>` : ''}
         <span class="spine-shade"></span>
         <span class="spine-title">${esc(shown)}</span>
         <span class="spine-vol">${esc(count > 1 ? tf('series.shortCount', { n: count }) : (g.rep.serial || String(i + 1).padStart(2, '0')))}</span>
@@ -430,9 +485,11 @@ function renderContinue() {
     const raw = c.progress || ((c.lastPage || 0) + 1) / (c.pageCount || 1);
     const pct = Math.round(clamp(raw, 0, 1) * 100);
     liveCovers.add(coverKey(c));
+    const contKey = coverKey(c);
+    const contSrc = coverURL(c);
     return `
       <button class="cont-card" data-open="${c.id}" type="button">
-        ${c.cover ? `<img src="${coverURL(c)}" alt="" />` : ''}
+        ${c.cover ? `<img data-cover-key="${contKey}"${contSrc ? ` src="${contSrc}"` : ''} alt="" />` : ''}
         <span class="cont-txt">
           <b>${esc(volumeLabel(c))}</b>
           <i>${esc(tf('library.continueMeta', { p: (c.lastPage || 0) + 1, r: pct }))}</i>
@@ -592,8 +649,8 @@ export async function openDetail(id) {
   if (!c) return;
   clearTimeout(closeTimer);
   currentDetailId = id;
-  if (detailCoverURL) { URL.revokeObjectURL(detailCoverURL); detailCoverURL = null; }
-  if (c.cover) detailCoverURL = URL.createObjectURL(c.cover);
+  detailCoverURL = c.cover ? (coverCache.get(coverKey(c)) || await blobToDataURL(c.cover).catch(() => '')) : null;
+  if (c.cover && detailCoverURL) coverCache.set(coverKey(c), detailCoverURL);
 
   const sheet = $('#sheet');
   const scrim = $('#scrim');
@@ -615,7 +672,7 @@ export function closeDetail() {
   closeTimer = setTimeout(() => {
     sheet.hidden = true;
     scrim.hidden = true;
-    if (detailCoverURL) { URL.revokeObjectURL(detailCoverURL); detailCoverURL = null; }
+    detailCoverURL = null;
   }, 300);
   currentDetailId = null;
 }
@@ -631,19 +688,26 @@ function renderDetail(c, volumes = []) {
   const volStrip = inSeries ? `
     <div class="vol-list">
       <div class="vol-list-head"><span>${esc(t('series.title'))}</span><em>${esc(tf('series.count', { n: volumes.length }))}</em></div>
+      <div class="vol-rows">
       ${volumes.map((v) => {
         const blank = !((v.pageCount || 0) > 0);
         liveCovers.add(coverKey(v));
+        const vKey = coverKey(v);
+        const vSrc = coverURL(v);
         return `
-        <div class="vol-row${v.id === c.id ? ' is-on' : ''}${blank ? ' is-blank' : ''}" data-vol-id="${v.id}" data-blank="${blank ? 1 : 0}">
+        <div class="vol-row${v.id === c.id ? ' is-on' : ''}${blank ? ' is-blank' : ''}" data-vol-id="${v.id}" data-blank="${blank ? 1 : 0}" draggable="true" title="${esc(t('series.dragHint'))}">
           <span class="vol-no">${esc(tf('series.volumeNo', { n: volumeNoOf(v) }))}</span>
           <span class="vol-info">
             <b>${esc(v.serial || bookTitle(v))}</b>
             <i>${blank ? esc(t('series.blankHint')) : `${esc(tf('common.pages', { n: v.pageCount || 0 }))}${v.bytes ? ` · ${fmtBytes(v.bytes)}` : ''}`}</i>
           </span>
-          ${v.cover ? `<span class="vol-cover" style="background-image:url('${coverURL(v)}')"></span>` : ''}
+          ${v.cover ? `<span class="vol-cover" data-cover-key="${vKey}"${vSrc ? ` style="background-image:url(&quot;${vSrc}&quot;)"` : ''}></span>` : ''}
+          <button class="vol-del" type="button" data-vol-del="${v.id}" title="${esc(t('series.deleteVolume'))}" aria-label="${esc(t('series.deleteVolume'))}">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M5 7h14M9.5 7V5.2h5V7M7.2 7l.8 12h8l.8-12M10.4 10.6v5.2M13.6 10.6v5.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </div>`;
       }).join('')}
+      </div>
       <button class="vol-row vol-add-row" type="button" data-act="add-volume">
         <span class="vol-no">+</span>
         <span class="vol-info"><b>${esc(t('series.add'))}</b><i>${esc(t('series.addHint'))}</i></span>
@@ -688,34 +752,82 @@ function renderDetail(c, volumes = []) {
     });
   }
 
-  // 分卷列表：一行一卷；点行切卷，压缩包拖到空白卷那一行才导入
+  // 分卷列表：一行一卷；点行切卷，拖行改卷号，压缩包拖到空白卷那一行才导入
   const list = $('.vol-list');
   if (list) {
-    list.addEventListener('click', (e) => {
+    list.addEventListener('click', async (e) => {
+      const del = e.target.closest('[data-vol-del]');
+      if (del) {
+        e.preventDefault();
+        e.stopPropagation();
+        await deleteVolume(del.dataset.volDel);
+        return;
+      }
       const row = e.target.closest('.vol-row[data-vol-id]');
       if (!row || row.dataset.volId === currentDetailId) return;
       openDetail(row.dataset.volId);
     });
     const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+    list.addEventListener('dragstart', (e) => {
+      const row = e.target.closest('.vol-row[data-vol-id]');
+      if (!row) return;
+      volDragId = row.dataset.volId;
+      try {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', volDragId);
+      } catch (err) { /* 某些 WebView 限制 */ }
+      row.classList.add('is-dragging');
+      document.body.classList.add('is-vol-drag');
+    });
+    list.addEventListener('dragend', () => {
+      volDragId = null;
+      document.body.classList.remove('is-vol-drag');
+      list.querySelectorAll('.is-dragging, .is-drop, .is-drop-before, .is-drop-after').forEach((r) => {
+        r.classList.remove('is-dragging', 'is-drop', 'is-drop-before', 'is-drop-after');
+      });
+    });
     list.addEventListener('dragover', (e) => {
       const row = e.target.closest('.vol-row');
       if (!row) return;
       stop(e);
       resetDragState();
+      if (volDragId) {
+        if (!row.dataset.volId || row.dataset.volId === volDragId) return;
+        const r = row.getBoundingClientRect();
+        const after = e.clientY > r.top + r.height / 2;
+        list.querySelectorAll('.is-drop-before, .is-drop-after').forEach((n) => n.classList.remove('is-drop-before', 'is-drop-after'));
+        row.classList.add(after ? 'is-drop-after' : 'is-drop-before');
+        return;
+      }
       if (row.classList.contains('vol-add-row')) return;
       list.querySelectorAll('.vol-row.is-drop').forEach((r) => { if (r !== row) r.classList.remove('is-drop'); });
       row.classList.add('is-drop');
     });
     list.addEventListener('dragleave', (e) => {
       const row = e.target.closest('.vol-row[data-vol-id]');
-      if (row && !row.contains(e.relatedTarget)) row.classList.remove('is-drop');
+      if (row && !row.contains(e.relatedTarget)) {
+        row.classList.remove('is-drop', 'is-drop-before', 'is-drop-after');
+      }
     });
-    list.addEventListener('drop', (e) => {
+    list.addEventListener('drop', async (e) => {
       const row = e.target.closest('.vol-row');
       if (!row) return;
       stop(e);
-      row.classList.remove('is-drop');
+      const after = row.classList.contains('is-drop-after');
+      list.querySelectorAll('.is-drop, .is-drop-before, .is-drop-after').forEach((r) => {
+        r.classList.remove('is-drop', 'is-drop-before', 'is-drop-after');
+      });
       resetDragState();
+      // 拖动分卷行：换顺序，重新排卷号
+      if (volDragId) {
+        const dragId = volDragId;
+        volDragId = null;
+        document.body.classList.remove('is-vol-drag');
+        if (row.dataset.volId && row.dataset.volId !== dragId) {
+          await reorderVolume(dragId, row.dataset.volId, after);
+        }
+        return;
+      }
       if (row.classList.contains('vol-add-row')) { toast(t('series.addHint'), 3600); return; }
       const files = Array.from(e.dataTransfer?.files || []);
       const pages = files.filter(isWebPage);
@@ -726,6 +838,73 @@ function renderDetail(c, volumes = []) {
       importZipInto(row.dataset.volId, zips[0]);
     });
   }
+}
+
+/* 拖动分卷行：把 dragId 放到 targetId 前面 / 后面，然后整体重排卷号 */
+let volDragId = null;
+
+async function reorderVolume(dragId, targetId, after) {
+  const c = currentDetailId ? await getComic(currentDetailId) : null;
+  if (!c || !c.seriesId) return;
+  const all = await listComics();
+  const vols = all.filter((x) => x.seriesId === c.seriesId).sort((a, b) => volumeNoOf(a) - volumeNoOf(b));
+  const from = vols.findIndex((v) => v.id === dragId);
+  if (from < 0) return;
+  const [moved] = vols.splice(from, 1);
+  let to = vols.findIndex((v) => v.id === targetId);
+  if (to < 0) to = vols.length;
+  vols.splice(to + (after ? 1 : 0), 0, moved);
+  let changed = false;
+  for (let i = 0; i < vols.length; i++) {
+    const v = vols[i];
+    const no = i + 1;
+    if (volumeNoOf(v) === no) continue;
+    const oldNo = volumeNoOf(v);
+    v.volumeNo = no;
+    // 自动生成的标题跟着卷号走，自定义标题不动
+    if (v.seriesTitle && oldNo) {
+      const auto = `${v.seriesTitle} · ${tf('series.volumeNo', { n: oldNo })}`;
+      if (v.title === auto) v.title = `${v.seriesTitle} · ${tf('series.volumeNo', { n: no })}`;
+    }
+    v.updatedAt = Date.now();
+    await putComic(v);
+    changed = true;
+  }
+  await refresh();
+  await openDetail(dragId);
+  if (changed) toast(t('series.reordered'));
+}
+
+async function deleteVolume(id) {
+  const c = await getComic(id);
+  if (!c) return;
+  const ok = await confirmDialog({
+    title: t('series.deleteVolume'),
+    message: tf('series.deleteVolumeConfirm', { name: c.serial || bookTitle(c) }),
+    confirmText: t('detail.delete'),
+    danger: true,
+  });
+  if (!ok) return;
+  await deleteComic(id);
+  const rest = (await listComics()).filter((x) => x.seriesId && x.seriesId === c.seriesId);
+  // 只剩一卷时退回普通单本，免得书架上留一个只有一卷的「系列」
+  if (rest.length === 1) {
+    const only = rest[0];
+    delete only.seriesId;
+    delete only.seriesTitle;
+    delete only.volumeNo;
+    delete only.multiVolume;
+    only.updatedAt = Date.now();
+    await putComic(only);
+  }
+  await refresh();
+  if (currentDetailId === id) {
+    if (rest.length) await openDetail(rest[0].id);
+    else closeDetail();
+  } else if (currentDetailId) {
+    await openDetail(currentDetailId);
+  }
+  toast(t('series.volumeDeleted'));
 }
 
 /* 拖入网页文件：编辑面板直接填；详情里先切到编辑再填 */

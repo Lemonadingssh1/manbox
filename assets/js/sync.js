@@ -1,7 +1,7 @@
 /* 局域网同步：搜索设备 → 发送 / 接收 / 完全同步。不用账号，也没有同步码 */
 import { $, $$, toast, fmtBytes } from './ui.js';
 import {
-  listComics, getComic, putComic, getPage, putPage,
+  listComics, getComic, putComic, getPage, putPage, deletePage, clearComicCaches,
   getTrPage, putTrPage, countTrPages,
   getColorPage, putColorPage, countColorPages,
 } from './db.js';
@@ -32,6 +32,7 @@ const S = {
   withPages: true,
   withTr: true,
   withColor: true,
+  infoOnly: false,
   autoImport: new Set(),
   expect: new Map(),      // deviceId → { requestId, want }
   watch: new Map(),       // deviceId → base：对方的服务也要看一眼（两台电脑互传时用）
@@ -802,9 +803,22 @@ async function importPacket(packet, key) {
         && (local.pageCount || 0) === (comic.pageCount || 0)
         && (Number(local.bytes) || 0) === (Number(comic.bytes) || 0);
       const pages = comic.pageCount || 0;
+      const oldCount = local ? (local.pageCount || 0) : 0;
+      const infoOnly = !!comic.infoOnly;
+      const pageTransfer = comic.hasPages !== false;
+      // 资料同步：本机没有这本书、也不属于已有系列时整本跳过，绝不新增陌生漫画
+      if (infoOnly && !local) {
+        const host = comic.seriesId ? localBooks.find((x) => x.seriesId === comic.seriesId) : null;
+        if (!host) {
+          skipped++;
+          done += pages + (comic.tr ? pages : 0) + (comic.color ? pages : 0);
+          taskSet(key, { done, bytes });
+          continue;
+        }
+      }
       // 封面单独传，几十 KB，但有它书架才好看；本机已有的封面不用再下
       let cover = null;
-      if (comic.hasCover && !(local && local.cover)) {
+      if (comic.hasCover && (infoOnly || !(local && local.cover))) {
         cover = await getBlob(`${base}/api/air/inbox/${packet.id}/cover/${encodeURIComponent(comic.id)}`);
         if (cover) bytes += cover.size;
       }
@@ -818,6 +832,8 @@ async function importPacket(packet, key) {
         tags: comic.tags || [],
         serial: comic.serial || '',
         desc: comic.desc || '',
+        publishedAt: comic.publishedAt || '',
+        colorize: comic.colorize,
         pageCount: pages,
         createdAt: comic.createdAt || Date.now(),
         updatedAt: comic.updatedAt || Date.now(),
@@ -844,8 +860,18 @@ async function importPacket(packet, key) {
         await putComic({ ...meta, cover, existed: true });
       } else {
         const next = { ...local };
-        if ((comic.updatedAt || 0) > (local.updatedAt || 0)) Object.assign(next, meta);
-        if ((comic.readAt || 0) > (local.readAt || 0)) {
+        if (infoOnly) {
+          const keepRead = (local.readAt || 0) > (comic.readAt || 0);
+          Object.assign(next, meta);
+          if (keepRead) {
+            next.lastPage = local.lastPage || 0;
+            next.progress = local.progress || 0;
+            next.readAt = local.readAt;
+          }
+        } else if ((comic.updatedAt || 0) > (local.updatedAt || 0)) {
+          Object.assign(next, meta);
+        }
+        if ((comic.readAt || 0) > (local.readAt || 0) && !infoOnly) {
           next.lastPage = comic.lastPage || 0;
           next.progress = comic.progress || 0;
           next.readAt = comic.readAt;
@@ -854,8 +880,8 @@ async function importPacket(packet, key) {
         await putComic(next);
       }
 
-      // 内容完全一致（页数、体积都对得上）就不再重复搬运
-      if (sameBook) {
+      // 内容完全一致（页数、体积都对得上）或发送方没带图片时，不搬页面
+      if (sameBook || !pageTransfer) {
         skipped++;
         done += pages + (comic.tr ? pages : 0) + (comic.color ? pages : 0);
         taskSet(key, { done, bytes });
@@ -872,6 +898,18 @@ async function importPacket(packet, key) {
         }
         done++;
         if (done % 2 === 0 || done === total) taskSet(key, { done, bytes });
+      }
+      // 页数变少 / 页序变了：删掉多余的页，并清空会错位的译图、彩漫与页面比例
+      if (local && sameId) {
+        for (let i = pages; i < oldCount; i++) await deletePage(comic.id, i).catch(() => {});
+        if (!sameBook) {
+          await clearComicCaches(comic.id).catch(() => {});
+          const cur = await getComic(comic.id);
+          if (cur) {
+            cur.aspects = {};
+            await putComic(cur);
+          }
+        }
       }
       if (comic.tr) {
         for (let i = 0; i < pages; i++) {
@@ -892,9 +930,11 @@ async function importPacket(packet, key) {
       // 落一下体积，详情页不再显示 0 MB
       const fresh = await getComic(comic.id);
       if (fresh) {
-        const size = Math.max(fresh.bytes || 0, comicBytes + (cover ? cover.size : 0));
-        if (size !== fresh.bytes) {
-          fresh.bytes = size;
+        const nextBytes = comicBytes
+          ? comicBytes + (cover ? cover.size : (fresh.cover ? fresh.cover.size : 0))
+          : Math.max(fresh.bytes || 0, comicBytes + (cover ? cover.size : 0));
+        if (nextBytes !== fresh.bytes) {
+          fresh.bytes = nextBytes;
           await putComic(fresh);
         }
       }
@@ -1031,12 +1071,16 @@ async function buildManifest(books) {
       tags: comic.tags || [],
       serial: comic.serial || '',
       desc: comic.desc || '',
+      publishedAt: comic.publishedAt || '',
       pageCount: comic.pageCount || 0,
       pages: comic.pageCount || 0,
       tr: comic.trPages || 0,
       color: comic.colorPages || 0,
       bytes: comic.bytes || 0,
       hasCover: !!comic.cover,
+      hasPages: !!S.withPages,
+      colorize: comic.colorize,
+      infoOnly: !!S.infoOnly,
       createdAt: comic.createdAt || 0,
       updatedAt: comic.updatedAt || 0,
       readAt: comic.readAt || 0,
@@ -1438,10 +1482,11 @@ async function goSend() {
   S.withPages = !!($('#lan-with-pages') && $('#lan-with-pages').checked);
   S.withTr = !!($('#lan-with-tr') && $('#lan-with-tr').checked);
   S.withColor = !!($('#lan-with-color') && $('#lan-with-color').checked);
+  S.infoOnly = !!($('#lan-info-only') && $('#lan-info-only').checked);
   beginRun();
   try {
     for (const dev of targets) {
-      await sendPacket(dev, books, `send:${dev.id}`, t('sync.modeSend'));
+      await sendPacket(dev, books, `send:${dev.id}`, S.infoOnly ? t('sync.infoOnly') : t('sync.modeSend'));
     }
     await savePrefs({ lastSyncAt: Date.now() });
     updateTaskPanel();

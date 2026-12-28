@@ -1,5 +1,5 @@
 /* Electron 主进程：无边框 Fluent 窗口 + 自绘标题栏 + 内置译制核心 */
-const { app, BrowserWindow, ipcMain, Menu, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, screen, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -7,6 +7,57 @@ const { spawn } = require('node:child_process');
 
 // AI 上色的 ONNX Runtime 用多线程 WASM，需要 SharedArrayBuffer（桌面版默认放开）
 app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer');
+
+/* ---------- 漫画数据目录（可在设置里改，改完迁移并重启） ---------- */
+const LOCATION_FILE = path.join(app.getPath('appData'), 'Manbox-location.json');
+const DEFAULT_DATA_DIR = app.getPath('userData');
+const CACHE_DIRS = new Set(['Cache', 'Code Cache', 'GPUCache', 'DawnCache', 'ShaderCache', 'GrShaderCache', 'Crashpad', 'logs', 'blob_storage', 'Session Storage']);
+
+function readLocation() {
+  try {
+    return JSON.parse(fs.readFileSync(LOCATION_FILE, 'utf8')) || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function writeLocation(data) {
+  try {
+    fs.mkdirSync(path.dirname(LOCATION_FILE), { recursive: true });
+    fs.writeFileSync(LOCATION_FILE, JSON.stringify(data, null, 2));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/* 上次要求迁移：趁这次启动、还没有窗口和数据库占用时先复制 */
+(function applyStorageLocation() {
+  const cfg = readLocation();
+  if (cfg.pending) {
+    const { from, to } = cfg.pending;
+    try {
+      if (from && to && fs.existsSync(from) && from !== to) {
+        fs.mkdirSync(to, { recursive: true });
+        fs.cpSync(from, to, {
+          recursive: true,
+          force: true,
+          filter: (src) => !CACHE_DIRS.has(path.basename(src)),
+        });
+      }
+      cfg.dir = to;
+      cfg.lastError = '';
+    } catch (e) {
+      cfg.lastError = `迁移失败：${e.message}`;
+    }
+    delete cfg.pending;
+    writeLocation(cfg);
+  }
+  const dir = cfg.dir;
+  if (dir && fs.existsSync(dir)) {
+    app.setPath('userData', dir);
+  }
+})();
 
 let win = null;
 let portrait = false;
@@ -384,6 +435,56 @@ async function togglePortrait(force) {
 
 /* 竖屏模式：把窗口收成手机尺寸，界面与手机端一致 */
 ipcMain.handle('win:portrait', async () => togglePortrait());
+
+/* 漫画数据放在哪里：查看、选择、迁移（下次启动前复制） */
+ipcMain.handle('storage:info', () => {
+  const cfg = readLocation();
+  return {
+    dir: app.getPath('userData'),
+    defaultDir: DEFAULT_DATA_DIR,
+    lastError: cfg.lastError || '',
+  };
+});
+
+ipcMain.handle('storage:choose', async () => {
+  const opts = {
+    title: '选择漫画数据目录',
+    defaultPath: app.getPath('userData'),
+    properties: ['openDirectory', 'createDirectory'],
+    buttonLabel: '用这个目录',
+  };
+  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return r.canceled ? '' : (r.filePaths[0] || '');
+});
+
+ipcMain.handle('storage:migrate', (_e, target) => {
+  const dir = String(target || '').trim();
+  const current = app.getPath('userData');
+  if (!dir || !path.isAbsolute(dir)) return { ok: false, error: '目录无效' };
+  const norm = (p) => path.resolve(p).toLowerCase();
+  if (norm(dir) === norm(current)) return { ok: false, error: '已经是当前目录' };
+  if (norm(dir).startsWith(norm(current) + path.sep)) return { ok: false, error: '不能选当前目录的子目录' };
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const probe = path.join(dir, '.manbox-write-test');
+    fs.writeFileSync(probe, 'ok');
+    fs.unlinkSync(probe);
+  } catch (e) {
+    return { ok: false, error: `目录不可写：${e.message}` };
+  }
+  const cfg = readLocation();
+  cfg.pending = { from: current, to: dir };
+  cfg.lastError = '';
+  if (!writeLocation(cfg)) return { ok: false, error: '无法写入目录配置' };
+  // 复制放在下次启动、窗口还没创建时做，避免 IndexedDB 正被占用
+  setTimeout(() => {
+    app.relaunch();
+    app.exit(0);
+  }, 300);
+  return { ok: true, dir };
+});
+
+ipcMain.handle('storage:open', () => shell.openPath(app.getPath('userData')));
 
 /* 找本机正在跑的同步服务：枚举局域网 IPv4，逐个探 /api/health */
 ipcMain.handle('sync:info', () => {

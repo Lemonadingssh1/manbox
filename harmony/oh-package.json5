@@ -1,7 +1,7 @@
 {
   "modelVersion": "5.0.0",
   "name": "manbox",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "漫匣 HarmonyOS 壳：WebView 加载本地网页应用",
   "main": "",
   "author": "Manbox",

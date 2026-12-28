@@ -1,7 +1,7 @@
 /* 应用入口：导航、主题、设置、PWA、原生窗口桥 */
 import { $, $$, toast, setSelector, blobToDataURL, download, fmtDate, confirmDialog } from './ui.js';
 import { loadPrefs, prefs, savePrefs } from './prefs.js';
-import { initLibrary, refresh, isDetailOpen, closeDetail } from './library.js';
+import { initLibrary, refresh, isDetailOpen, closeDetail, applyReadingProgress } from './library.js';
 import { initReader, isReaderOpen, closeReader } from './reader.js';
 import { initSync } from './sync.js';
 import { listComics, clearAll, clearColorPages } from './db.js';
@@ -10,7 +10,7 @@ import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.3.3';
+const APP_VERSION = '1.3.4';
 let currentView = 'library';
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
@@ -211,9 +211,45 @@ function bindSettings() {
 
   bindCore();
   bindColorize();
+  bindStorage();
   // 本地核心（Koharu 流水线）只有桌面版有，其它端连这张设置卡都不该出现
   const coreCard = $('#core-card');
   if (coreCard && !coreAvailable()) coreCard.hidden = true;
+}
+
+/* 漫画存储目录：只在桌面版出现 */
+function bindStorage() {
+  const card = $('#storage-card');
+  if (!card) return;
+  const api = window.manbox && window.manbox.storage;
+  if (!api) { card.hidden = true; return; }
+  card.hidden = false;
+  const paint = async () => {
+    try {
+      const info = await api.info();
+      const pathEl = $('#storage-path');
+      if (pathEl) pathEl.textContent = info.dir || '—';
+      if (info.lastError) toast(info.lastError, 5200);
+    } catch (e) { /* 旧版本桌面端没有这个接口 */ }
+  };
+  paint();
+  $('#storage-open')?.addEventListener('click', () => api.open());
+  $('#storage-choose')?.addEventListener('click', async () => {
+    const dir = await api.choose();
+    if (!dir) return;
+    const ok = await confirmDialog({
+      title: t('settings.storage'),
+      message: tf('settings.storageConfirm', { dir }),
+      confirmText: t('settings.storageChoose'),
+    });
+    if (!ok) return;
+    const res = await api.migrate(dir);
+    if (!res || !res.ok) {
+      toast((res && res.error) || t('settings.storageFail'), 5200);
+      return;
+    }
+    toast(t('settings.storageMoving'), 8000);
+  });
 }
 
 /* AI 上色：模型下载 / 精度 / 自动开关 / 缓存清理 */
@@ -444,7 +480,12 @@ function bindGlobalKeys() {
   window.addEventListener('manbox:sync-done', async () => {
     await refresh();
   });
-  window.addEventListener('manbox:library-changed', async () => {
+  window.addEventListener('manbox:library-changed', async (e) => {
+    const d = e.detail || {};
+    if (d.soft && d.id) {
+      applyReadingProgress(d.id, d.lastPage, d.progress);
+      return;
+    }
     await refresh();
   });
 }
