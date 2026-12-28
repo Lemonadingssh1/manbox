@@ -73,18 +73,38 @@ export async function deleteKV(key) {
 }
 
 /* ---------- comics ---------- */
+function reviveComic(row) {
+  if (!row) return row;
+  if (row.coverBuf) {
+    const c = { ...row, cover: new Blob([row.coverBuf], { type: row.coverType || 'image/jpeg' }) };
+    delete c.coverBuf;
+    return c;
+  }
+  return row;
+}
+
 export async function listComics() {
   const store = await tx('comics');
   const all = await wrap(store.getAll());
-  return all.filter((c) => !c.deleted);
+  return all.filter((c) => !c.deleted).map(reviveComic);
 }
 export async function getComic(id) {
   const store = await tx('comics');
-  return wrap(store.get(id));
+  return reviveComic(await wrap(store.get(id)));
 }
 export async function putComic(comic) {
+  // 封面同样是 Blob，Safari / iPad 存不进 IndexedDB，一起转成 ArrayBuffer
+  const rec = { ...comic };
+  if (rec.coverBuf) { delete rec.coverBuf; delete rec.coverType; }
+  if (rec.cover && typeof rec.cover !== 'string') {
+    const pack = await toBuf(rec.cover);
+    rec.coverBuf = pack.buf;
+    rec.coverType = pack.type;
+    delete rec.cover;
+  }
+  // 事务要在所有 await 之后才开，否则会提前提交
   const store = await tx('comics', 'readwrite');
-  await wrap(store.put(comic));
+  await wrap(store.put(rec));
   return comic;
 }
 export async function deleteComic(id) {
@@ -103,14 +123,36 @@ export async function deleteComic(id) {
 }
 
 /* ---------- pages ---------- */
+/* iPad / Safari 的 IndexedDB 直接存 Blob 会失败
+   （Errors preparing Blob/File data to be stored in object store），
+   统一拆成 ArrayBuffer + MIME 存，读出来再拼回 Blob。旧数据里的 blob 字段继续兼容。 */
+async function toBuf(blob) {
+  if (!blob) return null;
+  if (blob instanceof ArrayBuffer) return { buf: blob, type: 'application/octet-stream' };
+  const buf = await blob.arrayBuffer();
+  return { buf, type: blob.type || 'image/jpeg' };
+}
+
+function toBlob(row) {
+  if (!row) return null;
+  if (row.buf) return new Blob([row.buf], { type: row.type || 'image/jpeg' });
+  return row.blob || null;
+}
+
+function rowWithBlob(row) {
+  if (!row) return null;
+  return { ...row, blob: toBlob(row) };
+}
+
 export async function putPage(comicId, idx, blob) {
+  const pack = await toBuf(blob);
   const store = await tx('pages', 'readwrite');
-  await wrap(store.put({ comicId, idx, blob }));
+  await wrap(store.put({ comicId, idx, ...pack, size: blob ? (blob.size || 0) : 0, at: Date.now() }));
 }
 export async function getPage(comicId, idx) {
   const store = await tx('pages');
   const row = await wrap(store.get([comicId, idx]));
-  return row ? row.blob : null;
+  return toBlob(row);
 }
 export async function deletePage(comicId, idx) {
   const store = await tx('pages', 'readwrite');
@@ -162,7 +204,7 @@ export async function countPages(comicId) {
 export async function getAllPages(comicId) {
   const store = await tx('pages');
   const rows = await wrap(store.getAll(pageRange(comicId)));
-  return rows.sort((a, b) => a.idx - b.idx);
+  return rows.sort((a, b) => a.idx - b.idx).map((row) => rowWithBlob(row));
 }
 
 /* ---------- translations ---------- */
@@ -184,11 +226,12 @@ export async function deleteTr(comicId, idx) {
 export async function getTrPage(comicId, idx) {
   const store = await tx('trpages');
   const row = await wrap(store.get([comicId, idx]));
-  return row || null;
+  return rowWithBlob(row);
 }
 export async function putTrPage(comicId, idx, blob, meta = {}) {
+  const pack = await toBuf(blob);
   const store = await tx('trpages', 'readwrite');
-  await wrap(store.put({ comicId, idx, blob, ...meta, at: Date.now() }));
+  await wrap(store.put({ comicId, idx, ...pack, ...meta, at: Date.now() }));
 }
 export async function deleteTrPage(comicId, idx) {
   const store = await tx('trpages', 'readwrite');
@@ -214,11 +257,12 @@ export async function listTr(comicId) {
 export async function getColorPage(comicId, idx) {
   const store = await tx('colorpages');
   const row = await wrap(store.get([comicId, idx]));
-  return row || null;
+  return rowWithBlob(row);
 }
 export async function putColorPage(comicId, idx, blob, meta = {}) {
+  const pack = await toBuf(blob);
   const store = await tx('colorpages', 'readwrite');
-  await wrap(store.put({ comicId, idx, blob, ...meta, at: Date.now() }));
+  await wrap(store.put({ comicId, idx, ...pack, ...meta, at: Date.now() }));
 }
 export async function deleteColorPage(comicId, idx) {
   const store = await tx('colorpages', 'readwrite');
@@ -242,11 +286,12 @@ export async function clearColorPages() {
 export async function getWmBackup(comicId, idx) {
   const store = await tx('wmbackup');
   const row = await wrap(store.get([comicId, idx]));
-  return row ? row.blob : null;
+  return toBlob(row);
 }
 export async function putWmBackup(comicId, idx, blob) {
+  const pack = await toBuf(blob);
   const store = await tx('wmbackup', 'readwrite');
-  await wrap(store.put({ comicId, idx, blob, at: Date.now() }));
+  await wrap(store.put({ comicId, idx, ...pack, at: Date.now() }));
 }
 export async function deleteWmBackup(comicId, idx) {
   const store = await tx('wmbackup', 'readwrite');

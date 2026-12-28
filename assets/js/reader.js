@@ -65,6 +65,9 @@ const S = {
   // 多卷系列里的上一话 / 下一话
   vols: [],
   volPos: -1,
+  // 无缝阅读：把整个系列拼成一条连续的页流
+  segments: [],
+  segIndex: 0,
   // 滚动模式页内偏移，用于恢复上次停下的位置
   pendingOffset: 0,
   // 拖动页码滑条后短暂锁定，避免滚动居中计算把页码抢回去
@@ -88,17 +91,73 @@ export function isReaderOpen() {
 }
 
 /* ---------- 打开 / 关闭 ---------- */
+function volumeOrder(a, b) {
+  return (Number(a.volumeNo) || 0) - (Number(b.volumeNo) || 0);
+}
+
+function segIndexAt(g) {
+  for (let i = 0; i < S.segments.length; i++) {
+    const s = S.segments[i];
+    if (g >= s.offset && g < s.offset + s.count) return i;
+  }
+  return Math.max(0, S.segments.length - 1);
+}
+
+function segAt(g) {
+  const i = segIndexAt(g);
+  const seg = S.segments[i] || { comic: S.comic, offset: 0, count: S.pages };
+  return { i, seg, local: clamp(g - seg.offset, 0, Math.max(0, seg.count - 1)) };
+}
+
+/* 无缝阅读时把系列里所有卷拼成一条页流；关掉时只读这一卷 */
+async function buildChain(comic, startLocal) {
+  let vols = [];
+  if (prefs().seamless && comic.seriesId) {
+    const all = await listComics().catch(() => []);
+    vols = all.filter((x) => x.seriesId === comic.seriesId && (x.pageCount || 0) > 0).sort(volumeOrder);
+  }
+  if (!vols.length) vols = [comic];
+  if (!vols.some((v) => v.id === comic.id)) vols.push(comic);
+  S.vols = vols;
+  S.segments = [];
+  S.aspects = {};
+  let offset = 0;
+  for (const v of vols) {
+    const count = v.pageCount || 0;
+    S.segments.push({ comic: v, offset, count });
+    const asp = v.aspects || {};
+    for (const [key, val] of Object.entries(asp)) {
+      const n = Number(key);
+      if (Number.isFinite(n) && n >= 0 && n < count) S.aspects[offset + n] = val;
+    }
+    offset += count;
+  }
+  S.pages = offset;
+  const target = vols.findIndex((v) => v.id === comic.id);
+  const base = S.segments[Math.max(0, target)];
+  S.index = clamp(base.offset + (Number(startLocal) || 0), 0, Math.max(0, S.pages - 1));
+  S.segIndex = segIndexAt(S.index);
+  S.comic = S.segments[S.segIndex].comic;
+  S.volPos = S.segIndex;
+  S.trPages = new Set();
+  S.colorPages = new Set();
+  for (const s of S.segments) {
+    const trs = await listTrPages(s.comic.id).catch(() => []);
+    trs.forEach((i) => S.trPages.add(s.offset + i));
+    const cols = await listColorPages(s.comic.id).catch(() => []);
+    cols.forEach((i) => S.colorPages.add(s.offset + i));
+  }
+}
+
 export async function openReader(comicId, startPage) {
   const comic = await getComic(comicId);
   if (!comic) { toast(t('reader.gone')); return; }
-  S.comic = comic;
-  S.pages = comic.pageCount || 0;
-  S.aspects = { ...(comic.aspects || {}) };
-  if (!S.pages) { toast(t('reader.noPages')); return; }
+  const localStart = clamp(startPage != null ? startPage : (comic.lastPage || 0), 0, Math.max(0, (comic.pageCount || 1) - 1));
+  if (!(comic.pageCount || 0)) { S.comic = comic; S.pages = 0; toast(t('reader.noPages')); return; }
+  await buildChain(comic, localStart);
   // 手动在阅读器里改过翻页方式的书记住自己的选择；没改过的书跟随设置里的默认值
   S.mode = comic.modeLocked ? (comic.mode || 'ltr') : (prefs().mode || comic.mode || 'ltr');
   S.fit = comic.fit || prefs().fit || 'contain';
-  S.index = clamp(startPage != null ? startPage : (comic.lastPage || 0), 0, S.pages - 1);
   S.pendingOffset = Number(comic.scrollOffset) || 0;
   S.active = true;
   S.zoom = 1; S.panX = 0; S.panY = 0;
@@ -106,10 +165,7 @@ export async function openReader(comicId, startPage) {
   S.showTx = prefs().trText !== false;
   S.transOpen = false;
   S.localRunning = false;
-  // 先记下哪些页有 Koharu 成品图：切回原图后「译图」按钮仍然要能切回去
-  S.trPages = new Set(await listTrPages(comic.id).catch(() => []));
   S.showTr = true;
-  S.colorPages = new Set();
   S.colorPending = new Map();
   S.colorJob = null;
   S.colorFail = new Set();
@@ -130,9 +186,10 @@ export async function openReader(comicId, startPage) {
   el.reader.hidden = false;
   el.reader.classList.toggle('tx-off', !S.showTx);
   document.body.classList.add('is-locked', 'reader-open');
-  el.name.textContent = comic.title || t('common.untitled');
-  el.sub.textContent = [comic.author || t('common.anonymous'), comic.serial ? tf('common.volume', { n: comic.serial }) : tf('common.pages', { n: S.pages })].join(' · ');
-  el.total.textContent = S.pages;
+  el.name.textContent = S.comic.title || t('common.untitled');
+  const seg = segAt(S.index).seg;
+  el.sub.textContent = [S.comic.author || t('common.anonymous'), S.comic.serial ? tf('common.volume', { n: S.comic.serial }) : tf('common.pages', { n: seg.count })].join(' · ');
+  el.total.textContent = seg.count;
   setSelector(el.modes, S.mode);
   updateFitLabel();
   el.trans.hidden = true;
@@ -155,14 +212,19 @@ export async function openReader(comicId, startPage) {
 /* ---------- 上一话 / 下一话 ---------- */
 async function updateVolumeNav() {
   const c = S.comic;
-  S.vols = [];
-  S.volPos = -1;
-  if (c && c.seriesId) {
-    const all = await listComics().catch(() => []);
-    S.vols = all
-      .filter((x) => x.seriesId === c.seriesId)
-      .sort((a, b) => (Number(a.volumeNo) || 0) - (Number(b.volumeNo) || 0));
-    S.volPos = S.vols.findIndex((x) => x.id === c.id);
+  if (S.segments.length > 1) {
+    S.vols = S.segments.map((s) => s.comic);
+    S.volPos = S.segIndex;
+  } else {
+    S.vols = [];
+    S.volPos = -1;
+    if (c && c.seriesId) {
+      const all = await listComics().catch(() => []);
+      S.vols = all
+        .filter((x) => x.seriesId === c.seriesId)
+        .sort(volumeOrder);
+      S.volPos = S.vols.findIndex((x) => x.id === c.id);
+    }
   }
   if (!el.volNav) return;
   const many = S.vols.length > 1 && S.volPos >= 0;
@@ -219,12 +281,12 @@ async function goVolume(delta, atEnd = false) {
 
 /* ---------- 无缝阅读：读到本卷最后一页继续翻，自动进下一话 ---------- */
 function nextVolume() {
-  if (!prefs().seamless) return null;
+  if (!prefs().seamless || S.segments.length > 1) return null;
   return S.vols[S.volPos + 1] || null;
 }
 
 function prevVolume() {
-  if (!prefs().seamless) return null;
+  if (!prefs().seamless || S.segments.length > 1) return null;
   return S.vols[S.volPos - 1] || null;
 }
 
@@ -310,12 +372,13 @@ function exitReaderFullscreen() {
    iOS 上 IndexedDB 偶尔会卡住，以前 await 保存导致点了退出没反应。 */
 function progressSnapshot() {
   if (!S.comic) return null;
+  const { seg, local } = segAt(S.index);
   let offset = 0;
   if (S.mode === 'vertical') {
     const page = el.scroll.querySelector(`.rd-page[data-idx="${S.index}"]`);
     offset = page ? Math.max(0, el.scroll.scrollTop - page.offsetTop) : 0;
   }
-  return { id: S.comic.id, index: S.index, pages: S.pages, mode: S.mode, fit: S.fit, offset };
+  return { id: seg.comic.id, index: local, pages: seg.count, mode: S.mode, fit: S.fit, offset };
 }
 
 async function persistSnapshot(snap) {
@@ -329,6 +392,8 @@ async function persistSnapshot(snap) {
   fresh.fit = snap.fit;
   fresh.scrollOffset = snap.mode === 'vertical' ? snap.offset : 0;
   await putComic(fresh);
+  const seg = S.segments.find((s) => s.comic.id === snap.id);
+  if (seg) seg.comic = { ...seg.comic, ...fresh };
   if (S.comic && S.comic.id === snap.id) S.comic = fresh;
 }
 
@@ -387,8 +452,10 @@ function pageURL(idx) {
 /* 优先用本地核心的成品图，其次已缓存的上色图，最后原图。
    没缓存的上色放到图片显示之后异步做，避免整页先消失。 */
 async function pageBlob(idx) {
+  const { seg, local } = segAt(idx);
+  const cid = (seg.comic || S.comic).id;
   if (S.showTr) {
-    const row = await getTrPage(S.comic.id, idx).catch(() => null);
+    const row = await getTrPage(cid, local).catch(() => null);
     if (row && row.blob) {
       S.trPages.add(idx);
       return row.blob;
@@ -398,7 +465,7 @@ async function pageBlob(idx) {
     S.trPages.delete(idx);
   }
   if (S.colorize && !S.colorBroken && !S.colorFail.has(idx)) {
-    const colored = await getColorPage(S.comic.id, idx).catch(() => null);
+    const colored = await getColorPage(cid, local).catch(() => null);
     if (colored && colored.blob) {
       S.colorPages.add(idx);
       S.colorShown.add(idx);
@@ -406,7 +473,7 @@ async function pageBlob(idx) {
     }
   }
   S.colorShown.delete(idx);
-  return getPage(S.comic.id, idx);
+  return getPage(cid, local);
 }
 
 /* ---------- 上色：先显示原图，算好后做黑白→彩色消融 ---------- */
@@ -489,10 +556,12 @@ async function maybeColorPage(page, img, idx) {
   if (!S.colorize || S.colorBroken || S.colorFail.has(idx) || S.colorSkip.has(idx)) return;
   if (S.colorTarget && !S.colorTarget.has(idx)) return;
   if (S.colorShown.has(idx) || S.trPages.has(idx)) return;
-  const cached = await getColorPage(S.comic.id, idx).catch(() => null);
+  const { seg, local } = segAt(idx);
+  const cid = seg.comic.id;
+  const cached = await getColorPage(cid, local).catch(() => null);
   let blob = cached && cached.blob;
   if (!blob) {
-    const base = await getPage(S.comic.id, idx).catch(() => null);
+    const base = await getPage(cid, local).catch(() => null);
     if (!base) return;
     // GIF / 动图不参与上色：上色会把它压成一张静态图
     if (/gif|animated/i.test(base.type || '')) {
@@ -534,13 +603,15 @@ function colorizeInto(idx) {
   const task = colorQueue.then(async () => {
     if (!S.active || !S.colorize) return null;
     if (S.colorTarget && !S.colorTarget.has(idx)) return null;
+    const { seg, local } = segAt(idx);
+    const cid = seg.comic.id;
     // 已经上过色的页直接复用缓存，不再跑一遍推理
-    const cached = await getColorPage(S.comic.id, idx).catch(() => null);
+    const cached = await getColorPage(cid, local).catch(() => null);
     if (cached && cached.blob) {
       S.colorPages.add(idx);
       return cached.blob;
     }
-    const blob = await getPage(S.comic.id, idx);
+    const blob = await getPage(cid, local);
     if (!blob) throw new Error(t('core.noPage'));
     const wanted = Number(prefs().colorLongSide);
     const longSide = [256, 384, 576].includes(wanted) ? wanted : 384;
@@ -549,7 +620,7 @@ function colorizeInto(idx) {
       onProgress: (p) => { if (S.active) paintColorNote(p); },
     });
     if (S.active) {
-      await putColorPage(S.comic.id, idx, out, { longSide, engine: 'manga-colorizer-int8' });
+      await putColorPage(cid, local, out, { longSide, engine: 'manga-colorizer-int8' });
       S.colorPages.add(idx);
     }
     finishColorNote();
@@ -615,15 +686,14 @@ function queueColorPages(from) {
 async function runColorQueue() {
   if (S.colorQueueRun || !autoColorEnabled() || !S.comic) return;
   S.colorQueueRun = true;
-  const comicId = S.comic.id;
   const gen = S.colorGen || 0;
   try {
     while (S.active && S.colorize && !S.colorBroken && S.colorPendingList.length && (S.colorGen || 0) === gen) {
-      if (!S.comic || S.comic.id !== comicId) break;
       const idx = S.colorPendingList.shift();
       if (S.colorPages.has(idx) || S.colorSkip.has(idx) || S.colorFail.has(idx)) continue;
       // 已经有本地译图的页不重画
-      const trp = await getTrPage(comicId, idx).catch(() => null);
+      const { seg, local } = segAt(idx);
+      const trp = await getTrPage(seg.comic.id, local).catch(() => null);
       if (trp) { S.trPages.add(idx); continue; }
       // 正在看的这一页优先，等它算完再轮到后台
       while (S.active && S.colorPending.has(S.index)) await sleep(220);
@@ -655,15 +725,25 @@ async function toggleColorize() {
   S.colorBusyToggle = true;
   try {
     if (!S.colorize) {
-      // 打开上色前先选要处理的页：默认全选，也可以只挑几页
-      const pages = await openPagePicker({
-        title: t('color.pickPages'),
-        initial: Array.from({ length: S.pages }, (_, i) => i),
-        confirmText: t('color.pickOk'),
-      });
-      if (!pages || !pages.length) return;
-      S.colorTarget = new Set(pages);
-      S.colorize = true;
+      // 这一页已经有彩色缓存时直接切回彩色，像普通开关一样；
+      // 只有还没上过色才弹选页面板
+      const cur = segAt(S.index);
+      const cached = await getColorPage(cur.seg.comic.id, cur.local).catch(() => null);
+      if (cached && cached.blob) {
+        S.colorTarget = null;
+        S.colorize = true;
+      } else {
+        const pages = await openPagePicker({
+          scope: 'chain',
+          title: t('color.pickPages'),
+          initial: Array.from({ length: S.pages }, (_, i) => i),
+          confirmText: t('color.pickOk'),
+        });
+        if (!pages || !pages.length) return;
+        // 全选就当作整条页流都上色，翻到别的卷也继续；部分选择只作用在选中的页
+        S.colorTarget = pages.length >= S.pages ? null : new Set(pages);
+        S.colorize = true;
+      }
     } else {
       S.colorize = false;
       S.colorTarget = null;
@@ -857,16 +937,20 @@ function renderMissing(page, idx) {
 
 let aspectPending = {};
 const flushAspects = debounce(async () => {
-  if (!S.comic || !Object.keys(aspectPending).length) return;
-  const patch = aspectPending;
+  if (!Object.keys(aspectPending).length) return;
+  const pending = aspectPending;
   aspectPending = {};
-  try {
-    const fresh = await getComic(S.comic.id);
-    if (!fresh) return;
-    fresh.aspects = { ...(fresh.aspects || {}), ...patch };
-    await putComic(fresh);
-    S.comic.aspects = fresh.aspects;
-  } catch (e) { /* 记录失败不影响阅读 */ }
+  for (const [cid, patch] of Object.entries(pending)) {
+    try {
+      const fresh = await getComic(cid);
+      if (!fresh) continue;
+      fresh.aspects = { ...(fresh.aspects || {}), ...patch };
+      await putComic(fresh);
+      if (S.comic && S.comic.id === cid) S.comic.aspects = fresh.aspects;
+      const seg = S.segments.find((s) => s.comic && s.comic.id === cid);
+      if (seg) seg.comic.aspects = fresh.aspects;
+    } catch (e) { /* 记录失败不影响阅读 */ }
+  }
 }, 1200);
 
 /* 先把图片解码好再换 src：iOS 的 WKWebView 换 src 会立刻清空旧画面，
@@ -947,7 +1031,10 @@ function paintPageReady(page, img, idx) {
       const old = Number(S.aspects[idx]);
       if (!old || Math.abs(old - ratio) > 0.012) {
         S.aspects[idx] = ratio;
-        aspectPending[idx] = ratio;
+        const { seg, local } = segAt(idx);
+        const cid = (seg.comic || S.comic).id;
+        if (!aspectPending[cid]) aspectPending[cid] = {};
+        aspectPending[cid][local] = ratio;
         flushAspects();
       }
     }
@@ -1179,6 +1266,35 @@ function settleAfterLayout() {
   anchor.top = top;
 }
 
+/* 无缝阅读会把整个系列铺成一条长页流，读到后面时把远处的图片卸掉，
+   只留撑好高度的占位，避免十几卷的图片一直占着内存 */
+const pruneVertical = debounce(() => {
+  if (!S.active || S.mode !== 'vertical') return;
+  el.scroll.querySelectorAll('.rd-page').forEach((node) => {
+    const i = Number(node.dataset.idx);
+    if (!Number.isFinite(i)) return;
+    if (Math.abs(i - S.index) <= 12) return;
+    if (node.dataset.loaded !== '1') return;
+    const img = node.querySelector('img');
+    if (!img || !img.getAttribute('src')) return;
+    const h = node.offsetHeight;
+    if (h > 0) node.style.minHeight = `${h}px`;
+    node.dataset.loaded = '0';
+    node.classList.remove('is-ready');
+    img.classList.remove('is-ready');
+    img.removeAttribute('src');
+    img.dataset.srcUrl = '';
+    const rec = S.urls.get(i);
+    if (rec && rec.url) {
+      URL.revokeObjectURL(rec.url);
+      decoded.delete(rec.url);
+    }
+    S.urls.delete(i);
+    // 回来时再重新按需加载
+    if (S.io) S.io.observe(node);
+  });
+}, 700);
+
 function renderVertical(restore = true) {
   pageCache.clear();
   anchor = null;
@@ -1186,6 +1302,7 @@ function renderVertical(restore = true) {
   el.flip.innerHTML = '';
   el.scroll.hidden = false;
   el.scroll.innerHTML = '';
+  verticalNodes = [];
   if (S.io) { S.io.disconnect(); S.io = null; }
 
   S.io = new IntersectionObserver((entries) => {
@@ -1204,6 +1321,7 @@ function renderVertical(restore = true) {
     S.io.observe(page);
   }
   el.scroll.appendChild(frag);
+  verticalNodes = Array.from(el.scroll.querySelectorAll('.rd-page'));
 
   if (restore) {
     // 只定位一次；不要再反复跳，否则用户往下滚时会被拽回去
@@ -1238,13 +1356,7 @@ function onScroll() {
   }
   const box = el.scroll;
   const mid = box.scrollTop + box.clientHeight / 2;
-  const pages = box.querySelectorAll('.rd-page');
-  let idx = S.index;
-  for (const p of pages) {
-    const top = p.offsetTop;
-    const bottom = top + p.offsetHeight;
-    if (mid >= top && mid < bottom) { idx = Number(p.dataset.idx); break; }
-  }
+  const idx = pageAtY(mid);
   if (idx !== S.index) {
     const prev = S.index;
     S.index = idx;
@@ -1254,6 +1366,25 @@ function onScroll() {
     updateProgressOnly();
   }
   saveProgressDebounced();
+  pruneVertical();
+}
+
+/* 整条页流可能有几千页，滚动时不能再逐页量高度：页节点是有序的，直接二分 */
+let verticalNodes = [];
+function pageAtY(mid) {
+  if (!verticalNodes.length) return S.index;
+  let lo = 0;
+  let hi = verticalNodes.length - 1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    const p = verticalNodes[m];
+    const top = p.offsetTop;
+    const bottom = top + p.offsetHeight;
+    if (mid < top) hi = m - 1;
+    else if (mid >= bottom) lo = m + 1;
+    else return Number(p.dataset.idx);
+  }
+  return S.index;
 }
 
 /* ---------- 模式切换 ---------- */
@@ -1270,18 +1401,32 @@ async function renderMode(restore) {
 
 /* ---------- 界面状态 ---------- */
 function updateHud() {
-  el.page.textContent = S.index + 1;
-  el.total.textContent = S.pages;
+  const { seg, local } = segAt(S.index);
+  const total = seg.count || S.pages;
+  el.page.textContent = local + 1;
+  el.total.textContent = total;
   if (el.slider) {
-    el.slider.max = String(Math.max(1, S.pages));
-    el.slider.value = String(S.index + 1);
-    el.slider.setAttribute('aria-valuetext', `${S.index + 1} / ${S.pages}`);
+    el.slider.max = String(Math.max(1, total));
+    el.slider.value = String(local + 1);
+    el.slider.setAttribute('aria-valuetext', `${local + 1} / ${total}`);
   }
+  paintHeader(seg);
   updateProgressOnly();
   updateFitLabel();
   updateTrToggle();
   updateTxToggle();
   setSelector(el.modes, S.mode);
+}
+
+/* 跨卷时书名、卷号、页数一起换，像翻到下一本书的扉页 */
+function paintHeader(seg) {
+  const s = seg || segAt(S.index).seg;
+  const c = s.comic || S.comic;
+  if (el.name) el.name.textContent = c.title || t('common.untitled');
+  if (el.sub) {
+    el.sub.textContent = [c.author || t('common.anonymous'), c.serial ? tf('common.volume', { n: c.serial }) : tf('common.pages', { n: s.count })].join(' · ');
+  }
+  if (el.total) el.total.textContent = s.count;
 }
 
 /* 原图 / 本地译图 开关：只有这一页有成品图时才可用 */
@@ -1323,11 +1468,14 @@ async function toggleTxLayer() {
 
 async function clearTxLayer() {
   if (!S.comic) return;
-  await deleteTr(S.comic.id, S.index).catch(() => {});
+  const { seg, local } = segAt(S.index);
+  await deleteTr(seg.comic.id, local).catch(() => {});
+  S.trPages.delete(S.index);
   S.tr = null;
   S.trIdx = -1;
   clearAllOverlays();
   updateTxToggle();
+  updateTrToggle();
   if (S.transOpen) {
     el.transMeta.textContent = t('trans.sub');
     el.transBody.innerHTML = `<p class="trans-empty">${escapeHtml(t('trans.noTr'))}</p>`;
@@ -1374,6 +1522,8 @@ async function swapWithFade(render) {
 }
 
 function updateProgressOnly() {
+  const { seg, local } = segAt(S.index);
+  const total = Math.max(1, seg.count || S.pages);
   let pct;
   if (S.mode === 'vertical') {
     // 只算当前页内的偏移，避免滚到很后面时整条直接变满；
@@ -1383,9 +1533,9 @@ function updateProgressOnly() {
     const offset = page && h > 0
       ? clamp((el.scroll.scrollTop - page.offsetTop) / h, 0, 1)
       : 0;
-    pct = clamp(((S.index + offset) / Math.max(1, S.pages)) * 100, 0.5, 100);
+    pct = clamp(((local + offset) / total) * 100, 0.5, 100);
   } else {
-    pct = ((S.index + 1) / Math.max(1, S.pages)) * 100;
+    pct = ((local + 1) / total) * 100;
   }
   el.progress.style.width = `${pct}%`;
   // 底部页码滑条：看过的一段蓝色，没看过的一段灰色
@@ -1402,6 +1552,16 @@ function hintText() {
 }
 
 function afterIndexChange() {
+  // 翻到另一卷的第一页 / 最后一页：把上一卷读到哪停住，再切书名与卷号
+  const segIdx = segIndexAt(S.index);
+  const crossed = segIdx !== S.segIndex;
+  if (crossed) {
+    S.segIndex = segIdx;
+    S.comic = S.segments[segIdx].comic || S.comic;
+    S.tr = null;
+    S.trIdx = -1;
+    updateVolumeNav().catch(() => {});
+  }
   if (S.mode !== 'vertical') resetZoom(false);
   updateHud();
   el.hint.classList.remove('is-on');
@@ -1409,6 +1569,8 @@ function afterIndexChange() {
   maybeCachedTranslation();
   saveProgressDebounced();
   preloadNeighbors();
+  // 刚跨进新的一卷，接着把这一卷的页排队上色
+  if (crossed) queueColorPages(S.index);
 }
 
 /* 提前把前后两页的图片与 DOM 建好，翻页时直接复用，不会闪 */
@@ -1669,7 +1831,8 @@ function clearAllOverlays() {
 
 function maybeCachedTranslation() {
   if (!S.comic) return;
-  getTr(S.comic.id, S.index).then((tr) => {
+  const { seg, local } = segAt(S.index);
+  getTr(seg.comic.id, local).then((tr) => {
     if (!S.active) return;
     if (!tr) {
       S.tr = null;
@@ -1744,14 +1907,16 @@ function hideTransProg(delay = 0) {
 async function runTranslate(indices) {
   if (S.translating) return;
   if (!S.comic) return;
-  const list = Array.isArray(indices) && indices.length ? indices : [S.index];
+  const seg0 = segAt(S.index).seg;
+  const localNow = segAt(S.index).local;
+  const list = Array.isArray(indices) && indices.length ? indices : [localNow];
   S.translating = true;
   el.transRun.disabled = true;
   el.transRun.textContent = t('trans.working');
   setTransStatus(`<span class="spinner"></span> ${escapeHtml(t('trans.preparing'))}`);
   setTransProg(2);
 
-  const id = S.comic.id;
+  const id = seg0.comic.id;
   let done = 0;
   let lines = 0;
   let fail = 0;
@@ -1772,10 +1937,10 @@ async function runTranslate(indices) {
         });
         await putTr(id, idx, tr);
         lines += tr.lines.filter((l) => l.dst).length;
-        if (idx === S.index) {
+        if (idx === localNow) {
           currentTr = tr;
           S.tr = tr;
-          S.trIdx = idx;
+          S.trIdx = S.index;
           updateTxToggle();
         }
         done++;
@@ -1784,16 +1949,17 @@ async function runTranslate(indices) {
         lastMsg = err.message || String(err);
         if (err.partial) {
           await putTr(id, idx, err.partial).catch(() => {});
-          if (idx === S.index) {
+          if (idx === localNow) {
             currentTr = err.partial;
             S.tr = err.partial;
-            S.trIdx = idx;
+            S.trIdx = S.index;
             updateTxToggle();
           }
         }
       }
       setTransProg(((n + 1) / list.length) * 96 + 2);
     }
+    S.trPages = new Set([...S.trPages, ...list.map((i) => seg0.offset + i)]);
     if (currentTr) {
       renderTransBody(currentTr);
       const page = currentPageEl();
@@ -1819,14 +1985,16 @@ async function runTranslate(indices) {
 /* 本地核心：整页抹字 + 翻译 + 嵌字，回来一张成品图；可以一次处理多页 */
 async function runLocal(indices) {
   if (S.localRunning || !S.comic) return;
-  const list = Array.isArray(indices) && indices.length ? indices : [S.index];
+  const seg0 = segAt(S.index).seg;
+  const localNow = segAt(S.index).local;
+  const list = Array.isArray(indices) && indices.length ? indices : [localNow];
   S.localRunning = true;
   el.localRun.disabled = true;
   el.localRun.textContent = t('trans.localWorking');
   setTransStatus(`<span class="spinner"></span> ${escapeHtml(t('trans.waking'))}`);
   setTransProg(2);
 
-  const id = S.comic.id;
+  const id = seg0.comic.id;
   let done = 0;
   let lines = 0;
   let fail = 0;
@@ -1843,7 +2011,7 @@ async function runLocal(indices) {
             else if (s.text) setTransStatus(`<span class="spinner"></span> ${escapeHtml(s.text)}`);
           },
         });
-        S.trPages.add(idx);
+        S.trPages.add(seg0.offset + idx);
         lines += result.translated || 0;
         done++;
       } catch (err) {
@@ -1853,7 +2021,7 @@ async function runLocal(indices) {
       setTransProg(((n + 1) / list.length) * 96 + 2);
     }
     S.showTr = true;
-    if (list.includes(S.index)) {
+    if (list.includes(localNow)) {
       dropURLs();
       if (S.mode === 'vertical') renderVertical(true);
       else renderTrack();
@@ -1894,7 +2062,8 @@ function openTrans(open) {
   if (open) {
     clearTimeout(S.chromeTimer);
     el.reader.classList.remove('is-idle');
-    getTr(S.comic.id, S.index).then((tr) => {
+    const cur = segAt(S.index);
+    getTr(cur.seg.comic.id, cur.local).then((tr) => {
       if (tr && S.transOpen) {
         S.tr = tr; S.trIdx = S.index;
         updateTxToggle();
@@ -1953,7 +2122,9 @@ async function changeMode(mode) {
 /* ---------- 页码滑条 ---------- */
 function onSliderInput() {
   if (!el.slider || !S.pages) return;
-  const idx = clamp(Number(el.slider.value) - 1, 0, S.pages - 1);
+  // 滑条走的是当前这一卷的页号，换算成整条页流的全局页号
+  const { seg } = segAt(S.index);
+  const idx = clamp((Number(el.slider.value) - 1) + seg.offset, 0, S.pages - 1);
   if (idx === S.index) return;
   S.sliderLock = Date.now() + 700;
   // 拖动时整体压暗 + 轻微虚化，翻页不再是硬切；松手后淡回原样
@@ -1984,7 +2155,7 @@ function endScrub() {
 }
 
 /* ---------- 页面工作台：排序 / 删除 / 压缩 / 清理缓存 ---------- */
-const E = { open: false, io: null, urls: [], busy: false, sel: new Set(), dragIdx: null, bound: false };
+const E = { open: false, io: null, urls: [], busy: false, sel: new Set(), dragIdx: null, bound: false, id: '', count: 0 };
 const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none"><path d="m3.4 8.3 2.8 2.8 6.4-6.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 function revokeEditorURLs() {
@@ -2011,6 +2182,11 @@ function closeEditMenu() {
 
 async function openPageEditor() {
   if (!S.active || !S.comic || E.busy) return;
+  // 工作台一次只编辑当前这一卷，索引都用这一卷里的页号
+  const { seg } = segAt(S.index);
+  E.id = seg.comic.id;
+  E.count = seg.count;
+  E.sel.clear();
   E.open = true;
   el.edit.hidden = false;
   showChrome();
@@ -2023,7 +2199,7 @@ function bindEditorUI() {
   E.bound = true;
   document.getElementById('rd-edit-close')?.addEventListener('click', closePageEditor);
   document.getElementById('rd-edit-selectall')?.addEventListener('click', () => {
-    E.sel = new Set(Array.from({ length: S.pages }, (_, i) => i));
+    E.sel = new Set(Array.from({ length: E.count || S.pages }, (_, i) => i));
     paintEditorSelection();
   });
   document.getElementById('rd-edit-clearsel')?.addEventListener('click', () => {
@@ -2060,8 +2236,8 @@ async function renderEditor() {
   if (!E.open || !S.comic) return;
   if (E.io) { E.io.disconnect(); E.io = null; }
   revokeEditorURLs();
-  const id = S.comic.id;
-  const total = S.pages;
+  const id = E.id || S.comic.id;
+  const total = E.count || S.pages;
   const [trPages, trText, colorPages, wmPages] = await Promise.all([
     listTrPages(id).catch(() => []),
     listTr(id).catch(() => []),
@@ -2101,14 +2277,26 @@ async function renderEditor() {
 
 /* 缩略图按需加载：几百页也不会一次把所有图片读进内存 */
 function observeEditorThumbs(root, cardSel, sizeSel, urls = E.urls) {
-  const id = S.comic && S.comic.id;
-  if (!id) return;
+  const fromEditor = root === el.editBody;
+  if (fromEditor && !E.id && !(S.comic && S.comic.id)) return;
   const obs = new IntersectionObserver((entries) => {
     entries.forEach((en) => {
       if (!en.isIntersecting) return;
       const node = en.target;
       obs.unobserve(node);
-      const idx = Number(node.dataset.thumb);
+      const raw = Number(node.dataset.thumb);
+      // 工作台用卷内页号；选页面板可能跨卷，要换算回对应的那一卷
+      let id;
+      let idx;
+      if (fromEditor) {
+        id = E.id || S.comic.id;
+        idx = raw;
+      } else {
+        const g = P.chain ? raw : (P.base || 0) + raw;
+        const t = segAt(g);
+        id = t.seg.comic.id;
+        idx = t.local;
+      }
       getPage(id, idx).then((blob) => {
         if (!blob || !node.isConnected) return;
         const url = URL.createObjectURL(blob);
@@ -2119,7 +2307,7 @@ function observeEditorThumbs(root, cardSel, sizeSel, urls = E.urls) {
       }).catch(() => {});
     });
   }, { root, rootMargin: '320px 0px' });
-  if (root === el.editBody) E.io = obs;
+  if (fromEditor) E.io = obs;
   else P.io = obs;
   root.querySelectorAll(cardSel).forEach((n) => obs.observe(n));
 }
@@ -2134,7 +2322,7 @@ function editorSelection(action) {
 }
 
 function paintEditorSelection() {
-  const total = S.pages;
+  const total = E.count || S.pages;
   if (el.editBody) {
     el.editBody.querySelectorAll('.rd-card').forEach((card) => {
       const i = Number(card.dataset.pidx);
@@ -2210,11 +2398,12 @@ function editBusy(on, text) {
 
 /* 把一页挪到另一个位置（中间页依次让位），写入数据库后清掉会错位的缓存 */
 async function movePageAt(from, to) {
-  if (from === to || from < 0 || to < 0 || from >= S.pages || to >= S.pages) return;
+  const total = E.count || S.pages;
+  if (from === to || from < 0 || to < 0 || from >= total || to >= total) return;
   E.busy = true;
   editBusy(true);
   try {
-    const id = S.comic.id;
+    const id = E.id || S.comic.id;
     const moving = await getPage(id, from);
     if (!moving) return;
     if (from < to) {
@@ -2240,8 +2429,9 @@ async function movePageAt(from, to) {
 
 /* 删除选中的页：从后往前挪，最后统一改页数 */
 async function deletePages(indices) {
-  if (!indices || !indices.length || S.pages <= indices.length) {
-    if (indices && indices.length >= S.pages) toast(t('edit2.keepOne'), 2800);
+  const total = E.count || S.pages;
+  if (!indices || !indices.length || total <= indices.length) {
+    if (indices && indices.length >= total) toast(t('edit2.keepOne'), 2800);
     return;
   }
   const ok = await confirmDialog({
@@ -2254,8 +2444,8 @@ async function deletePages(indices) {
   E.busy = true;
   editBusy(true, t('edit2.busy'));
   try {
-    const id = S.comic.id;
-    let total = S.pages;
+    const id = E.id || S.comic.id;
+    let count = total;
     let bytesSaved = 0;
     const wanted = new Set(indices);
     const removedBytes = [];
@@ -2265,24 +2455,24 @@ async function deletePages(indices) {
     }
     // 从后往前删，避免下标错位
     for (const i of [...indices].sort((a, b) => b - a)) {
-      for (let k = i; k < total - 1; k++) {
+      for (let k = i; k < count - 1; k++) {
         const next = await getPage(id, k + 1).catch(() => null);
         if (next) await putPage(id, k, next);
       }
-      await deletePage(id, total - 1);
-      total -= 1;
+      await deletePage(id, count - 1);
+      count -= 1;
       bytesSaved += removedBytes.find((x) => x.idx === i)?.size || 0;
     }
     const c = await getComic(id);
     if (!c) return;
-    c.pageCount = total;
+    c.pageCount = count;
     c.bytes = Math.max(0, (c.bytes || 0) - bytesSaved);
     c.aspects = {};
     c.updatedAt = Date.now();
     await putComic(c);
     E.sel.clear();
     await afterPageEdit({ cover: wanted.has(0) });
-    const nextCount = Math.max(1, S.pages - indices.length);
+    const nextCount = Math.max(1, count);
     await reloadAfterEdit(Math.min(Math.min(...indices), nextCount - 1));
     toast(tf('edit2.deletedMany', { n: indices.length }), 2400);
   } finally {
@@ -2293,27 +2483,23 @@ async function deletePages(indices) {
 
 /* 页内容变了：清缓存、重建封面、让书架更新这一本 */
 async function afterPageEdit({ cover = false } = {}) {
-  const id = S.comic.id;
+  const id = E.id || S.comic.id;
   await clearComicCaches(id).catch(() => {});
-  S.trPages.clear();
-  S.colorPages.clear();
-  S.colorShown.clear();
-  S.colorSkip.clear();
   if (cover) await rebuildCover(id).catch(() => {});
   window.dispatchEvent(new CustomEvent('manbox:library-changed', { detail: { soft: true, id } }));
 }
 
 /* 原地刷新阅读器与工作台，不再重新 openReader，避免闪一下和滚动丢失 */
 async function reloadAfterEdit(idx) {
-  const id = S.comic.id;
+  const id = E.id || S.comic.id;
   const wantEditor = E.open;
   const fresh = await getComic(id);
   if (!fresh) return;
-  S.comic = fresh;
-  S.pages = fresh.pageCount || 0;
-  S.index = clamp(Number(idx) || 0, 0, Math.max(0, S.pages - 1));
-  S.trPages = new Set(await listTrPages(id).catch(() => []));
-  S.colorPages = new Set(await listColorPages(id).catch(() => []));
+  const local = clamp(Number(idx) || 0, 0, Math.max(0, (fresh.pageCount || 0) - 1));
+  // 页数变了，整条页流的偏移要重算；同时把译文 / 上色页集合按新偏移重建
+  await buildChain(fresh, local);
+  E.id = segAt(S.index).seg.comic.id;
+  E.count = segAt(S.index).seg.count;
   S.colorShown.clear();
   S.colorSkip.clear();
   S.colorFail.clear();
@@ -2332,7 +2518,9 @@ async function reloadAfterEdit(idx) {
     renderTrack();
   }
   updateHud();
+  updateVolumeNav().catch(() => {});
   maybeCachedTranslation();
+  el.name.textContent = S.comic.title || t('common.untitled');
   if (wantEditor) {
     E.open = true;
     el.edit.hidden = false;
@@ -2366,11 +2554,12 @@ async function compressBlob(blob) {
 
 async function compressPages(indices) {
   if (!S.comic || E.busy) return;
-  const list = Array.isArray(indices) ? indices : (indices == null ? Array.from({ length: S.pages }, (_, i) => i) : [indices]);
+  const total = E.count || S.pages;
+  const list = Array.isArray(indices) ? indices : (indices == null ? Array.from({ length: total }, (_, i) => i) : [indices]);
   if (!list.length) return;
   E.busy = true;
   editBusy(true);
-  const id = S.comic.id;
+  const id = E.id || S.comic.id;
   let saved = 0;
   let changed = 0;
   try {
@@ -2396,8 +2585,8 @@ async function compressPages(indices) {
       c.updatedAt = Date.now();
       await putComic(c);
     }
-    await afterPageEdit({ cover: list.includes(0) });
-    await reloadAfterEdit(S.index);
+    await afterPageEdit({ cover: list.includes(0) && segAt(S.index).seg.offset === 0 });
+    await reloadAfterEdit(segAt(S.index).local);
     toast(tf('edit2.compressed', { size: `${Math.max(1, Math.round(saved / 1024))} KB` }), 2600);
   } finally {
     E.busy = false;
@@ -2408,20 +2597,22 @@ async function compressPages(indices) {
 /* 清理上色 / 译文 / 去水印结果，可按选中页或整本 */
 async function cleanPages(kind, scope) {
   if (!S.comic || E.busy) return;
+  const total = E.count || S.pages;
   const all = scope === 'all';
-  const list = all ? Array.from({ length: S.pages }, (_, i) => i) : editorSelection('clean');
+  const list = all ? Array.from({ length: total }, (_, i) => i) : editorSelection('clean');
   if (!list.length) return;
-  const id = S.comic.id;
+  const id = E.id || S.comic.id;
   const label = kind === 'color' ? t('edit2.cleanColor') : kind === 'tr' ? t('edit2.cleanTr') : t('edit2.cleanWm');
   const ok = await confirmDialog({
     title: label,
-    message: all ? tf('edit2.cleanAllConfirm', { what: label, n: S.pages }) : tf('edit2.cleanSelConfirm', { what: label, n: list.length }),
+    message: all ? tf('edit2.cleanAllConfirm', { what: label, n: total }) : tf('edit2.cleanSelConfirm', { what: label, n: list.length }),
     confirmText: label,
     danger: true,
   });
   if (!ok) return;
   E.busy = true;
   editBusy(true);
+  const localNow = segAt(S.index).local;
   try {
     let done = 0;
     if (kind === 'wm') {
@@ -2447,7 +2638,7 @@ async function cleanPages(kind, scope) {
         S.colorFail.clear();
       } else {
         S.trPages = new Set(await listTrPages(id).catch(() => []));
-        if (list.includes(S.index)) {
+        if (list.includes(localNow)) {
           S.tr = null;
           S.trIdx = -1;
           const page = currentPageEl();
@@ -2455,7 +2646,7 @@ async function cleanPages(kind, scope) {
         }
       }
     }
-    await reloadAfterEdit(S.index);
+    await reloadAfterEdit(localNow);
     toast(tf('edit2.cleaned', { what: label, n: done }), 2800);
   } finally {
     E.busy = false;
@@ -2493,18 +2684,23 @@ function paintPickerSelection() {
     });
   }
   const count = document.getElementById('rd-pick-count');
-  if (count) count.textContent = tf('edit2.picked', { n: P.selected.size, m: S.pages });
+  if (count) count.textContent = tf('edit2.picked', { n: P.selected.size, m: P.total || S.pages });
 }
 
-function openPagePicker({ title, initial = [], confirmText } = {}) {
+function openPagePicker({ title, initial = [], confirmText, scope = 'volume' } = {}) {
   return new Promise((resolve) => {
     if (!S.active || !S.pages) { resolve(null); return; }
     if (P.open) closePagePicker(null);
     P.bound = true;
     P.resolve = resolve;
     P.open = true;
-    P.id = S.comic.id;
-    P.selected = new Set(initial.map(Number).filter((i) => i >= 0 && i < S.pages));
+    // volume：只列当前这一卷，返回卷内页号；chain：整条页流，返回全局页号
+    const seg = segAt(S.index).seg;
+    P.chain = scope === 'chain';
+    P.base = P.chain ? 0 : seg.offset;
+    P.total = P.chain ? S.pages : seg.count;
+    P.id = P.chain ? '' : seg.comic.id;
+    P.selected = new Set((initial || []).map(Number).map((n) => n - P.base).filter((i) => i >= 0 && i < P.total));
     const root = document.getElementById('rd-pick');
     const body = document.getElementById('rd-pick-body');
     const titleEl = document.getElementById('rd-pick-title');
@@ -2513,9 +2709,9 @@ function openPagePicker({ title, initial = [], confirmText } = {}) {
     if (!root || !body) { resolve(null); return; }
     pickerRevoke();
     if (titleEl) titleEl.textContent = title || t('edit2.pickTitle');
-    if (sub) sub.textContent = tf('edit2.pages', { n: S.pages });
+    if (sub) sub.textContent = tf('edit2.pages', { n: P.total });
     if (ok) ok.textContent = confirmText || t('edit2.pickOk');
-    body.innerHTML = Array.from({ length: S.pages }, (_, i) => `
+    body.innerHTML = Array.from({ length: P.total }, (_, i) => `
       <div class="rd-card${P.selected.has(i) ? ' is-on' : ''}" data-pidx="${i}" data-thumb="${i}" role="checkbox" aria-checked="${P.selected.has(i)}" aria-label="${escapeHtml(tf('edit2.pageNo', { n: i + 1 }))}">
         <span class="rd-card-shade"></span>
         <span class="rd-card-no">P.${String(i + 1).padStart(2, '0')}</span>
@@ -2543,11 +2739,11 @@ function bindPagePicker() {
   document.getElementById('rd-pick-close')?.addEventListener('click', () => closePagePicker(null));
   document.getElementById('rd-pick-cancel')?.addEventListener('click', () => closePagePicker(null));
   document.getElementById('rd-pick-all')?.addEventListener('click', () => {
-    P.selected = new Set(Array.from({ length: S.pages }, (_, i) => i));
+    P.selected = new Set(Array.from({ length: P.total || S.pages }, (_, i) => i));
     paintPickerSelection();
   });
   document.getElementById('rd-pick-cur')?.addEventListener('click', () => {
-    P.selected = new Set([S.index]);
+    P.selected = new Set([clamp(S.index - (P.base || 0), 0, (P.total || S.pages) - 1)]);
     paintPickerSelection();
   });
   document.getElementById('rd-pick-none')?.addEventListener('click', () => {
@@ -2557,7 +2753,8 @@ function bindPagePicker() {
   document.getElementById('rd-pick-ok')?.addEventListener('click', () => {
     const list = [...P.selected].sort((a, b) => a - b);
     if (!list.length) { toast(t('edit2.pickEmpty'), 2600); return; }
-    closePagePicker(list);
+    const base = P.base || 0;
+    closePagePicker(P.chain ? list : list.map((i) => i + base));
   });
 }
 
@@ -2575,7 +2772,12 @@ function bind() {
   el.volNext?.addEventListener('click', () => goVolume(1));
   el.editBtn?.addEventListener('click', () => openPageEditor());
   bindPagePicker();
-  setWatermarkPagePicker((opts) => openPagePicker(opts));
+  setWatermarkPagePicker((opts) => {
+    // 去水印用的是卷内页号，选页面板收的是整条页流的全局页号
+    const seg = segAt(S.index).seg;
+    const init = (opts && opts.initial) || [];
+    return openPagePicker({ ...opts, initial: init.map((i) => seg.offset + Number(i)) });
+  });
   el.slider?.addEventListener('change', endScrub);
   el.sheet.addEventListener('click', () => {
     if (!S.comic) return;
@@ -2624,12 +2826,16 @@ function bind() {
   el.colorToggle?.addEventListener('click', toggleColorize);
   el.wmBtn?.addEventListener('click', () => {
     if (!S.comic || S.pages === 0) return;
-    openWatermark(S.comic.id, S.index);
+    const { seg, local } = segAt(S.index);
+    openWatermark(seg.comic.id, local);
   });
   window.addEventListener('manbox:page-cleaned', (e) => {
     const d = e.detail || {};
-    if (!S.active || !S.comic || d.comicId !== S.comic.id) return;
-    refreshPagePixels(Number(d.idx) || 0);
+    if (!S.active || !S.comic) return;
+    // 去水印回传的是卷内页号 + 那一卷的 id，换算回整条页流的全局页号
+    const seg = S.segments.find((s) => s.comic && s.comic.id === d.comicId);
+    if (!seg) return;
+    refreshPagePixels(seg.offset + (Number(d.idx) || 0));
   });
   el.slider?.addEventListener('input', onSliderInput);
 
@@ -2753,8 +2959,7 @@ function bind() {
   // 切换语言时更新阅读器里的动态文案
   window.addEventListener('manbox:lang', () => {
     if (!S.active || !S.comic) return;
-    el.name.textContent = S.comic.title || t('common.untitled');
-    el.sub.textContent = [S.comic.author || t('common.anonymous'), S.comic.serial ? tf('common.volume', { n: S.comic.serial }) : tf('common.pages', { n: S.pages })].join(' · ');
+    paintHeader();
     updateHud();
     if (S.transOpen) {
       if (S.tr && S.trIdx === S.index) renderTransBody(S.tr, true);

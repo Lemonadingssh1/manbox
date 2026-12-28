@@ -1412,7 +1412,10 @@ textarea:focus { padding-bottom: 7px; }
 .rd-top { top: calc(env(safe-area-inset-top) + 10px); }
 .rd-bottom { bottom: calc(env(safe-area-inset-bottom) + 10px); justify-content: space-between; }
 body.is-electron .rd-top { -webkit-app-region: drag; }
+/* 顶栏是拖动区，里面的按钮必须单独标成 no-drag，否则点击会被窗口拖动吞掉 */
 body.is-electron .rd-top .rd-icon,
+body.is-electron .rd-top .rd-vol-nav,
+body.is-electron .rd-top .rd-vol,
 body.is-electron .rd-top .rd-window,
 body.is-electron .rd-top .rd-win { -webkit-app-region: no-drag; }
 .reader.is-idle .rd-top { opacity: 0; transform: translateY(-6px); pointer-events: none; }
@@ -1970,13 +1973,19 @@ body.wm-open .rd-bar { opacity: .18; pointer-events: none; }
 }
 .rd-card {
   position: relative;
-  aspect-ratio: 3 / 4;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, .1);
   background: #121316 center / contain no-repeat;
   overflow: hidden;
   cursor: pointer;
   transition: border-color .14s, transform .14s, box-shadow .14s;
+}
+/* iPad / Safari 里 grid 子项的 aspect-ratio 算不出高度，整行会叠在一起，
+   用内联伪元素撑出 3:4 的高度，各端一致 */
+.rd-card::before {
+  content: "";
+  display: block;
+  padding-bottom: 133.33%;
 }
 .rd-card:hover { border-color: rgba(96, 205, 255, .5); }
 .rd-card.is-on {
