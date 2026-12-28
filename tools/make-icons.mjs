@@ -1,4 +1,5 @@
-/* 生成应用图标：PNG / ICO / SVG（Fluent 圆角方块 + 书本字形） */
+/* 生成应用图标：以 build/icon-source.png 为源图，输出 PNG / ICO / SVG 与各端资源
+   源图是设计稿（1024×1024 蓝色书本），这里做高质量面积缩放，保证小尺寸不糊。 */
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -11,6 +12,7 @@ const BUILD = path.join(ROOT, 'build');
 fs.mkdirSync(ICONS, { recursive: true });
 fs.mkdirSync(BUILD, { recursive: true });
 
+/* ---------- PNG 编解码 ---------- */
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -44,9 +46,6 @@ function encodePNG(width, height, rgba) {
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8;
   ihdr[9] = 6;
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr),
@@ -55,78 +54,137 @@ function encodePNG(width, height, rgba) {
   ]);
 }
 
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const lerp = (a, b, t) => a + (b - a) * t;
-function sdRoundRect(px, py, cx, cy, hw, hh, r) {
-  const qx = Math.abs(px - cx) - hw + r;
-  const qy = Math.abs(py - cy) - hh + r;
-  return Math.min(Math.max(qx, qy), 0) + Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) - r;
-}
-
-function render(size, { background = true, pad = 0 } = {}) {
-  const w = size;
-  const h = size;
-  const buf = Buffer.alloc(w * h * 4);
-  const cx = w / 2;
-  const cy = h / 2;
-  const radius = w * 0.225;
-  const inner = 1 - pad;
-
+function decodePNG(buf) {
+  let pos = 8;
+  let w = 0, h = 0, depth = 0, color = 0, interlace = 0;
+  const idat = [];
+  while (pos + 8 <= buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString('ascii', pos + 4, pos + 8);
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === 'IHDR') {
+      w = data.readUInt32BE(0);
+      h = data.readUInt32BE(4);
+      depth = data[8];
+      color = data[9];
+      interlace = data[12];
+    } else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+    pos += 12 + len;
+  }
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[color];
+  if (!channels || depth !== 8 || interlace !== 0) {
+    throw new Error(`不支持的 PNG（depth=${depth} color=${color} interlace=${interlace}）`);
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = w * channels;
+  const out = Buffer.alloc(h * stride);
+  let p = 0;
   for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const px = x + 0.5;
-      const py = y + 0.5;
-      let r = 0, g = 0, b = 0, a = 0;
-
-      if (background) {
-        const d = sdRoundRect(px, py, cx, cy, cx - 0.5, cy - 0.5, radius);
-        const cov = clamp(0.5 - d, 0, 1);
-        if (cov > 0) {
-          const t = clamp((px * 0.55 + py * 0.45) / w, 0, 1);
-          r = lerp(66, 11, t);
-          g = lerp(158, 92, t);
-          b = lerp(235, 171, t);
-          // 顶部高光
-          const gloss = clamp((cy - py) / h, 0, 1) * 0.16;
-          r = clamp(r + 255 * gloss * 0.2, 0, 255);
-          g = clamp(g + 255 * gloss * 0.2, 0, 255);
-          b = clamp(b + 255 * gloss * 0.12, 0, 255);
-          a = cov;
-        }
+    const filter = raw[p++];
+    const line = raw.subarray(p, p + stride);
+    p += stride;
+    const prev = y ? out.subarray((y - 1) * stride, y * stride) : null;
+    const cur = out.subarray(y * stride, (y + 1) * stride);
+    for (let x = 0; x < stride; x++) {
+      const a = x >= channels ? cur[x - channels] : 0;
+      const b = prev ? prev[x] : 0;
+      const c = prev && x >= channels ? prev[x - channels] : 0;
+      let v = line[x];
+      if (filter === 1) v += a;
+      else if (filter === 2) v += b;
+      else if (filter === 3) v += (a + b) >> 1;
+      else if (filter === 4) {
+        const pa = Math.abs(b - c);
+        const pb = Math.abs(a - c);
+        const pc = Math.abs(a + b - 2 * c);
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
       }
-
-      // 书本字形
-      const bw = w * 0.29 * inner;
-      const bh = h * 0.245 * inner;
-      const gd = Math.abs(sdRoundRect(px, py, cx, cy, bw, bh, w * 0.042 * inner)) - w * 0.028 * inner;
-      let ga = clamp(0.5 - gd, 0, 1);
-
-      const lw = w * 0.026 * inner;
-      const halfSpan = bh * 0.88;
-      const dy = Math.abs(py - cy) - halfSpan;
-      const colA = Math.abs(px - (cx - w * 0.072 * inner)) - lw / 2;
-      const colB = Math.abs(px - (cx + w * 0.072 * inner)) - lw / 2;
-      const line = Math.max(
-        Math.max(0, Math.min(clamp(0.5 - colA, 0, 1), clamp(0.5 - dy, 0, 1))),
-        Math.max(0, Math.min(clamp(0.5 - colB, 0, 1), clamp(0.5 - dy, 0, 1))),
-      );
-      ga = Math.max(ga, line);
-
-      if (ga > 0.001) {
-        r = 255 * ga + r * (1 - ga);
-        g = 255 * ga + g * (1 - ga);
-        b = 255 * ga + b * (1 - ga);
-        a = Math.max(a, ga);
-      }
-
-      const i = (y * w + x) * 4;
-      buf[i] = Math.round(r);
-      buf[i + 1] = Math.round(g);
-      buf[i + 2] = Math.round(b);
-      buf[i + 3] = Math.round(a * 255);
+      cur[x] = v & 255;
     }
   }
-  return encodePNG(w, h, buf);
+  const rgba = Buffer.alloc(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const o = i * channels;
+    const t = i * 4;
+    if (channels >= 3) {
+      rgba[t] = out[o];
+      rgba[t + 1] = out[o + 1];
+      rgba[t + 2] = out[o + 2];
+      rgba[t + 3] = channels === 4 ? out[o + 3] : 255;
+    } else {
+      const g = out[o];
+      rgba[t] = g; rgba[t + 1] = g; rgba[t + 2] = g;
+      rgba[t + 3] = channels === 2 ? out[o + 1] : 255;
+    }
+  }
+  return { w, h, data: rgba };
+}
+
+/* 面积平均缩放（预乘 alpha，避免边缘发黑） */
+function resize(src, size) {
+  const { w, h, data } = src;
+  const out = Buffer.alloc(size * size * 4);
+  const sx = w / size;
+  const sy = h / size;
+  for (let y = 0; y < size; y++) {
+    const y0 = Math.max(0, Math.floor(y * sy));
+    const y1 = Math.min(h, Math.max(y0 + 1, Math.ceil((y + 1) * sy)));
+    for (let x = 0; x < size; x++) {
+      const x0 = Math.max(0, Math.floor(x * sx));
+      const x1 = Math.min(w, Math.max(x0 + 1, Math.ceil((x + 1) * sx)));
+      let r = 0, g = 0, b = 0, a = 0, n = 0;
+      for (let yy = y0; yy < y1; yy++) {
+        for (let xx = x0; xx < x1; xx++) {
+          const i = (yy * w + xx) * 4;
+          const al = data[i + 3] / 255;
+          r += data[i] * al;
+          g += data[i + 1] * al;
+          b += data[i + 2] * al;
+          a += al;
+          n++;
+        }
+      }
+      const o = (y * size + x) * 4;
+      out[o] = a > 0 ? Math.round(r / a) : 0;
+      out[o + 1] = a > 0 ? Math.round(g / a) : 0;
+      out[o + 2] = a > 0 ? Math.round(b / a) : 0;
+      out[o + 3] = Math.round((a / Math.max(1, n)) * 255);
+    }
+  }
+  return out;
+}
+
+function flatten(rgba) {
+  const out = Buffer.from(rgba);
+  for (let i = 0; i < out.length; i += 4) {
+    const a = out[i + 3] / 255;
+    if (a >= 1) continue;
+    out[i] = Math.round(out[i] * a + 255 * (1 - a));
+    out[i + 1] = Math.round(out[i + 1] * a + 255 * (1 - a));
+    out[i + 2] = Math.round(out[i + 2] * a + 255 * (1 - a));
+    out[i + 3] = 255;
+  }
+  return out;
+}
+
+/* 透明画布中间放一张小图（Android 自适应图标前景用） */
+function inset(rgba, srcSize, canvasSize, scale) {
+  const out = Buffer.alloc(canvasSize * canvasSize * 4);
+  const target = Math.round(canvasSize * scale);
+  const image = resize({ w: srcSize, h: srcSize, data: rgba }, target);
+  const off = Math.round((canvasSize - target) / 2);
+  for (let y = 0; y < target; y++) {
+    for (let x = 0; x < target; x++) {
+      const s = (y * target + x) * 4;
+      const d = ((y + off) * canvasSize + x + off) * 4;
+      out[d] = image[s];
+      out[d + 1] = image[s + 1];
+      out[d + 2] = image[s + 2];
+      out[d + 3] = image[s + 3];
+    }
+  }
+  return out;
 }
 
 function makeICO(entries) {
@@ -158,46 +216,78 @@ const write = (file, buf) => {
   console.log('  ✓', path.relative(ROOT, file), `${Math.round(buf.length / 1024)} KB`);
 };
 
+/* ---------- 源图 ---------- */
+const SOURCE = path.join(BUILD, 'icon-source.png');
+if (!fs.existsSync(SOURCE)) {
+  console.error('缺少设计稿：build/icon-source.png');
+  process.exit(1);
+}
+const master = decodePNG(fs.readFileSync(SOURCE));
+console.log(`源图 ${master.w}×${master.h}`);
+
 const sizes = [16, 24, 32, 48, 64, 128, 180, 192, 256, 512, 1024];
 const cache = new Map();
-for (const s of sizes) cache.set(s, render(s));
+for (const s of sizes) cache.set(s, resize(master, s));
 
-write(path.join(ICONS, 'icon-192.png'), cache.get(192));
-write(path.join(ICONS, 'icon-512.png'), cache.get(512));
-write(path.join(ICONS, 'icon-1024.png'), cache.get(1024));
-write(path.join(ICONS, 'apple-touch-icon.png'), cache.get(180));
-write(path.join(ICONS, 'favicon-32.png'), cache.get(32));
-write(path.join(BUILD, 'icon.png'), cache.get(512));
-write(path.join(BUILD, 'icon.ico'), makeICO([16, 24, 32, 48, 64, 128, 256].map((s) => ({ size: s, buf: cache.get(s) }))));
+write(path.join(ICONS, 'icon-192.png'), encodePNG(192, 192, cache.get(192)));
+write(path.join(ICONS, 'icon-512.png'), encodePNG(512, 512, cache.get(512)));
+write(path.join(ICONS, 'icon-1024.png'), encodePNG(1024, 1024, cache.get(1024)));
+write(path.join(ICONS, 'apple-touch-icon.png'), encodePNG(180, 180, cache.get(180)));
+write(path.join(ICONS, 'favicon-32.png'), encodePNG(32, 32, cache.get(32)));
+write(path.join(BUILD, 'icon.png'), encodePNG(512, 512, cache.get(512)));
+write(
+  path.join(BUILD, 'icon.ico'),
+  makeICO([16, 24, 32, 48, 64, 128, 256].map((s) => ({ size: s, buf: encodePNG(s, s, cache.get(s)) }))),
+);
 
+/* 手写的 SVG 版：和设计稿同一套形状，放大缩小都不糊 */
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#429eea"/>
-      <stop offset="1" stop-color="#0b5cab"/>
+    <linearGradient id="g" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#3aa4f7"/>
+      <stop offset="1" stop-color="#0a5fe0"/>
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="115" fill="url(#g)"/>
-  <rect x="147" y="128" width="218" height="256" rx="22" fill="none" stroke="#fff" stroke-width="27"/>
-  <path d="M219 148v216M293 148v216" stroke="#fff" stroke-width="25" stroke-linecap="round"/>
+  <rect x="103" y="130" width="306" height="252" rx="27" fill="none" stroke="#fff" stroke-width="20"/>
+  <path d="M206 150v212M306 150v212" stroke="#fff" stroke-width="20" stroke-linecap="round"/>
 </svg>
 `;
 write(path.join(ICONS, 'icon.svg'), Buffer.from(svg, 'utf8'));
 
-/* Android 资源（若已生成 android 工程则直接覆盖） */
+/* ---------- Android ---------- */
 const androidRes = path.join(ROOT, 'android', 'app', 'src', 'main', 'res');
 if (fs.existsSync(androidRes)) {
   const legacy = { 'mipmap-mdpi': 48, 'mipmap-hdpi': 72, 'mipmap-xhdpi': 96, 'mipmap-xxhdpi': 144, 'mipmap-xxxhdpi': 192 };
   const fg = { 'mipmap-mdpi': 108, 'mipmap-hdpi': 162, 'mipmap-xhdpi': 216, 'mipmap-xxhdpi': 324, 'mipmap-xxxhdpi': 432 };
   for (const [dir, s] of Object.entries(legacy)) {
-    const buf = cache.get(s) || render(s);
+    const buf = encodePNG(s, s, resize(master, s));
     write(path.join(androidRes, dir, 'ic_launcher.png'), buf);
     write(path.join(androidRes, dir, 'ic_launcher_round.png'), buf);
   }
+  // 自适应图标前景：背景是白色，所以把小尺寸圆角图标居中放进去就够干净
   for (const [dir, s] of Object.entries(fg)) {
-    write(path.join(androidRes, dir, 'ic_launcher_foreground.png'), render(s, { background: false, pad: 0.18 }));
+    write(path.join(androidRes, dir, 'ic_launcher_foreground.png'), encodePNG(s, s, inset(cache.get(1024), 1024, s, 0.66)));
   }
   fs.rmSync(path.join(androidRes, 'mipmap-anydpi-v26'), { recursive: true, force: true });
+}
+
+/* ---------- iOS ---------- */
+const iosIcon = path.join(ROOT, 'ios', 'App', 'App', 'Assets.xcassets', 'AppIcon.appiconset', 'AppIcon-512@2x.png');
+if (fs.existsSync(path.dirname(iosIcon))) {
+  // iOS 不接受透明通道，铺白底
+  write(iosIcon, encodePNG(1024, 1024, flatten(cache.get(1024))));
+}
+
+/* ---------- HarmonyOS ---------- */
+const harmonyIcons = [
+  path.join(ROOT, 'harmony', 'AppScope', 'resources', 'base', 'media', 'app_icon.png'),
+  path.join(ROOT, 'harmony', 'entry', 'src', 'main', 'resources', 'base', 'media', 'icon.png'),
+];
+for (const file of harmonyIcons) {
+  if (fs.existsSync(path.dirname(file))) {
+    write(file, encodePNG(512, 512, cache.get(512)));
+  }
 }
 
 console.log('图标生成完成');

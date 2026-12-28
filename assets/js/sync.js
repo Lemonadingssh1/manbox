@@ -3,6 +3,7 @@ import { $, $$, toast, fmtBytes } from './ui.js';
 import {
   listComics, getComic, putComic, getPage, putPage,
   getTrPage, putTrPage, countTrPages,
+  getColorPage, putColorPage, countColorPages,
 } from './db.js';
 import { prefs, savePrefs } from './prefs.js';
 import { t, tf, currentLang } from './i18n.js';
@@ -30,6 +31,7 @@ const S = {
   busy: false,
   withPages: true,
   withTr: true,
+  withColor: true,
   autoImport: new Set(),
   expect: new Map(),      // deviceId → { requestId, want }
   watch: new Map(),       // deviceId → base：对方的服务也要看一眼（两台电脑互传时用）
@@ -692,26 +694,41 @@ async function consumeInbox() {
   }
 }
 
+/* 同一本书在两台设备上各自导入时 id 不同，用「书名+页数+体积」当身份证查重 */
+function bookKey(c) {
+  return `${String(c && c.title || '').trim().toLowerCase()}|${(c && c.pageCount) || 0}|${(c && c.bytes) || 0}`;
+}
+
 async function importPacket(packet, key) {
   const base = packet._base || S.base;
+  const localBooks = await listComics();
+  const byId = new Map(localBooks.map((c) => [c.id, c]));
+  const byKey = new Map(localBooks.map((c) => [bookKey(c), c]));
   const total = packet.comics.reduce(
-    (s, c) => s + (c.pageCount || 0) + (c.tr ? c.pageCount || 0 : 0) + (c.hasCover ? 1 : 0),
+    (s, c) => s + (c.pageCount || 0) + (c.tr ? c.pageCount || 0 : 0) + (c.color ? c.pageCount || 0 : 0) + (c.hasCover ? 1 : 0),
     0,
   );
   let done = 0;
   let bytes = 0;
+  let skipped = 0;
   taskSet(key, { name: packet.from.name, action: t('sync.modeRecv'), state: 'run', done, total, bytes });
   try {
     for (const comic of packet.comics) {
-      const local = await getComic(comic.id);
-      // 封面单独传，几十 KB，但有它书架才好看
+      const local = byId.get(comic.id) || byKey.get(bookKey(comic)) || null;
+      const sameId = !!local && local.id === comic.id;
+      const sameBook = !!local
+        && (local.pageCount || 0) === (comic.pageCount || 0)
+        && (Number(local.bytes) || 0) === (Number(comic.bytes) || 0);
+      const pages = comic.pageCount || 0;
+      // 封面单独传，几十 KB，但有它书架才好看；本机已有的封面不用再下
       let cover = null;
-      if (comic.hasCover) {
+      if (comic.hasCover && !(local && local.cover)) {
         cover = await getBlob(`${base}/api/air/inbox/${packet.id}/cover/${encodeURIComponent(comic.id)}`);
-        done++;
         if (cover) bytes += cover.size;
-        taskSet(key, { done, bytes });
       }
+      done++;
+      taskSet(key, { done, bytes });
+
       const meta = {
         id: comic.id,
         title: comic.title || t('common.untitled'),
@@ -719,7 +736,7 @@ async function importPacket(packet, key) {
         tags: comic.tags || [],
         serial: comic.serial || '',
         desc: comic.desc || '',
-        pageCount: comic.pageCount || 0,
+        pageCount: pages,
         createdAt: comic.createdAt || Date.now(),
         updatedAt: comic.updatedAt || Date.now(),
         readAt: comic.readAt || 0,
@@ -732,6 +749,15 @@ async function importPacket(packet, key) {
         volumeNo: comic.volumeNo || 0,
         multiVolume: !!comic.multiVolume,
       };
+
+      // 同一个文件、不同 id：说明两台设备各自导入过，直接跳过整本
+      if (local && !sameId) {
+        skipped++;
+        done += pages + (comic.tr ? pages : 0) + (comic.color ? pages : 0);
+        taskSet(key, { done, bytes });
+        continue;
+      }
+
       if (!local) {
         await putComic({ ...meta, cover, existed: true });
       } else {
@@ -746,8 +772,15 @@ async function importPacket(packet, key) {
         await putComic(next);
       }
 
+      // 内容完全一致（页数、体积都对得上）就不再重复搬运
+      if (sameBook) {
+        skipped++;
+        done += pages + (comic.tr ? pages : 0) + (comic.color ? pages : 0);
+        taskSet(key, { done, bytes });
+        continue;
+      }
+
       let comicBytes = 0;
-      const pages = comic.pageCount || 0;
       for (let i = 0; i < pages; i++) {
         const blob = await getBlob(`${base}/api/air/inbox/${packet.id}/page/${encodeURIComponent(comic.id)}/${i}`);
         if (blob) {
@@ -762,6 +795,14 @@ async function importPacket(packet, key) {
         for (let i = 0; i < pages; i++) {
           const blob = await getBlob(`${base}/api/air/inbox/${packet.id}/tr/${encodeURIComponent(comic.id)}/${i}`);
           if (blob) await putTrPage(comic.id, i, blob, { engine: 'lan' });
+          done++;
+          if (done % 2 === 0 || done === total) taskSet(key, { done, bytes });
+        }
+      }
+      if (comic.color) {
+        for (let i = 0; i < pages; i++) {
+          const blob = await getBlob(`${base}/api/air/inbox/${packet.id}/color/${encodeURIComponent(comic.id)}/${i}`);
+          if (blob) await putColorPage(comic.id, i, blob, { engine: 'lan' });
           done++;
           if (done % 2 === 0 || done === total) taskSet(key, { done, bytes });
         }
@@ -781,9 +822,11 @@ async function importPacket(packet, key) {
       state: 'done',
       done: total,
       bytes,
-      note: `${tf('common.books', { n: packet.comics.length })} · ${fmtBytes(bytes)}`,
+      note: `${tf('common.books', { n: packet.comics.length })} · ${fmtBytes(bytes)}`
+        + (skipped ? ` · ${tf('sync.skipped', { n: skipped })}` : ''),
     });
     log(tf('sync.logSent', { n: packet.comics.length, size: fmtBytes(bytes) }));
+    if (skipped) toast(tf('sync.skippedToast', { n: skipped }), 3200);
     window.dispatchEvent(new CustomEvent('manbox:library-changed'));
   } catch (e) {
     taskSet(key, { state: 'fail', note: e.message });
@@ -909,6 +952,7 @@ async function buildManifest(books) {
       pageCount: comic.pageCount || 0,
       pages: comic.pageCount || 0,
       tr: comic.trPages || 0,
+      color: comic.colorPages || 0,
       bytes: comic.bytes || 0,
       hasCover: !!comic.cover,
       createdAt: comic.createdAt || 0,
@@ -943,7 +987,11 @@ async function sendPacket(dev, books, key, action) {
   if (!created || !created.id) throw new Error(t('sync.noPacket'));
 
   const total = books.reduce(
-    (sum, c) => sum + (S.withPages ? (c.pageCount || 0) : 0) + (S.withTr ? (c.trPages || 0) : 0) + (c.cover ? 1 : 0),
+    (sum, c) => sum
+      + (S.withPages ? (c.pageCount || 0) : 0)
+      + (S.withTr ? (c.trPages || 0) : 0)
+      + (S.withColor ? (c.colorPages || 0) : 0)
+      + (c.cover ? 1 : 0),
     0,
   );
   let done = 0;
@@ -981,6 +1029,19 @@ async function sendPacket(dev, books, key, action) {
         if (!row || !row.blob) continue;
         await putBlob(
           `${base}/api/air/packet/${created.id}/tr/${encodeURIComponent(comic.id)}/${i}`,
+          row.blob,
+        );
+        done++;
+        bytes += row.blob.size;
+        if (done % 2 === 0 || done === total) taskSet(key, { done, bytes });
+      }
+    }
+    if (S.withColor) {
+      for (let i = 0; i < (comic.pageCount || 0); i++) {
+        const row = await getColorPage(comic.id, i).catch(() => null);
+        if (!row || !row.blob) continue;
+        await putBlob(
+          `${base}/api/air/packet/${created.id}/color/${encodeURIComponent(comic.id)}/${i}`,
           row.blob,
         );
         done++;
@@ -1138,12 +1199,18 @@ async function loadBooks() {
   const out = [];
   for (const comic of list) {
     let trPages = 0;
+    let colorPages = 0;
     try {
       trPages = await countTrPages(comic.id);
     } catch (e) {
       trPages = 0;
     }
-    out.push({ ...comic, trPages });
+    try {
+      colorPages = await countColorPages(comic.id);
+    } catch (e) {
+      colorPages = 0;
+    }
+    out.push({ ...comic, trPages, colorPages });
   }
   S.books = out;
   S.pickedBooks = new Set(out.map((c) => c.id));
@@ -1288,6 +1355,7 @@ async function goSend() {
   if (!books.length) { toast(t('sync.noBook')); return; }
   S.withPages = !!($('#lan-with-pages') && $('#lan-with-pages').checked);
   S.withTr = !!($('#lan-with-tr') && $('#lan-with-tr').checked);
+  S.withColor = !!($('#lan-with-color') && $('#lan-with-color').checked);
   beginRun();
   try {
     for (const dev of targets) {
@@ -1310,6 +1378,7 @@ async function goBoth() {
   if (!targets.length) { toast(t('sync.noDevice')); return; }
   S.withPages = !!($('#lan-with-pages') && $('#lan-with-pages').checked);
   S.withTr = !!($('#lan-with-tr') && $('#lan-with-tr').checked);
+  S.withColor = !!($('#lan-with-color') && $('#lan-with-color').checked);
   beginRun();
   try {
     for (const dev of targets) await requestSync(dev, 'both');
@@ -1330,6 +1399,7 @@ async function goRecv() {
   if (!targets.length) { toast(t('sync.noDevice')); return; }
   S.withPages = !!($('#lan-with-pages') && $('#lan-with-pages').checked);
   S.withTr = !!($('#lan-with-tr') && $('#lan-with-tr').checked);
+  S.withColor = !!($('#lan-with-color') && $('#lan-with-color').checked);
   beginRun();
   try {
     for (const dev of targets) await requestSync(dev, 'pull');

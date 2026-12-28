@@ -287,6 +287,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: false,
+      // 窗口最小化 / 被遮住时不要降频，上色与译制要继续跑
+      backgroundThrottling: false,
     },
   });
 

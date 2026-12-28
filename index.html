@@ -184,7 +184,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.3.1 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.3.2 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -339,6 +339,10 @@
               <label class="row">
                 <span class="row-txt"><b data-i18n="sync.tr">连同本地译图</b><i data-i18n="sync.trHint">已经译好的成品页，一起带过去。</i></span>
                 <input type="checkbox" id="lan-with-tr" class="switch" checked />
+              </label>
+              <label class="row">
+                <span class="row-txt"><b data-i18n="sync.color">连同彩漫</b><i data-i18n="sync.colorHint">已经上色好的页面，一起带过去。</i></span>
+                <input type="checkbox" id="lan-with-color" class="switch" checked />
               </label>
             </div>
 
@@ -569,6 +573,10 @@
               <span class="row-txt"><b data-i18n="settings.colorAuto">打开漫画时自动上色</b><i data-i18n="settings.colorAutoHint">阅读器里也可以随时用底部「上色」按钮切换。</i></span>
               <input type="checkbox" id="pref-colorize-on" class="switch" />
             </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="settings.colorBack">后台上色剩余页</b><i data-i18n="settings.colorBackHint">开着上色时，把这一卷剩下的页面排队算完；切到别的应用也继续跑。</i></span>
+              <input type="checkbox" id="pref-color-auto" class="switch" />
+            </div>
             <div class="btn-row">
               <button class="btn" id="color-clear" data-i18n="settings.colorClear">清空上色缓存</button>
             </div>
@@ -597,7 +605,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.3.1</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.3.2</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
@@ -699,12 +707,49 @@
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.6c4.7 0 8.4 3.4 8.4 7.8 0 2.5-1.9 4.2-4.4 4.2h-1.6c-.9 0-1.6.7-1.6 1.6 0 .4.1.7.3 1 .3.4.5.8.5 1.3 0 1.1-.9 1.9-2 1.9-4.3 0-7.6-3.7-7.6-8.4S7.3 3.6 12 3.6Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8.5" cy="10.2" r="1.1" fill="currentColor"/><circle cx="12" cy="8.1" r="1.1" fill="currentColor"/><circle cx="15.6" cy="10" r="1.1" fill="currentColor"/></svg>
           <span class="rd-tool-lbl" data-i18n="reader.color">上色</span>
         </button>
+        <button class="rd-tool" id="rd-wmbtn" title="手动去水印（本页）" data-i18n-title="reader.wmTitle">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.5 19.5h6.2l8.6-8.6a2.2 2.2 0 0 0 0-3.1l-3.1-3.1a2.2 2.2 0 0 0-3.1 0L4.5 13.3v6.2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="m9.6 9.7 4.7 4.7M14.3 4.7l5 5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <span class="rd-tool-lbl" data-i18n="reader.wm">去水印</span>
+        </button>
         <button class="rd-tool accent" id="rd-trans" title="翻译本页">
           <svg viewBox="0 0 24 24" fill="none"><path d="M4 6h9M8.5 6c0 4.6-1.6 8.2-4.5 10.5M11 6c-.6 5-3.7 9.5-7 11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="m13 19 3.4-8.4L19.8 19M14.1 16.4h4.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span data-i18n="trans.badge">译</span>
         </button>
       </div>
     </footer>
+
+    <!-- 去水印涂抹层：只改本地图片，不上传任何内容 -->
+    <div class="rd-wm" id="rd-wm" hidden>
+      <div class="rd-wm-head">
+        <b data-i18n="wm.title">去水印</b>
+        <span class="rd-wm-sub" id="rd-wm-sub">第 1 页</span>
+        <div class="rd-wm-acts">
+          <button class="rd-wm-mini" id="rd-wm-undo" type="button" data-i18n="wm.undo" disabled>撤销</button>
+          <button class="rd-wm-mini" id="rd-wm-clear" type="button" data-i18n="wm.clear" disabled>清空</button>
+          <button class="rd-wm-mini" id="rd-wm-close" type="button" data-i18n-aria="wm.close" aria-label="关闭">
+            <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.4 1.4l7.2 7.2M8.6 1.4L1.4 8.6" stroke="currentColor" stroke-width="1.2"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="rd-wm-body" id="rd-wm-body">
+        <canvas id="rd-wm-canvas"></canvas>
+      </div>
+      <div class="rd-wm-foot">
+        <label class="rd-wm-brush">
+          <i data-i18n="wm.brush">笔刷</i>
+          <input type="range" id="rd-wm-size" min="6" max="160" step="2" value="35" aria-label="笔刷大小" data-i18n-aria="wm.brush" />
+        </label>
+        <div class="rd-wm-btns">
+          <button class="rd-wm-go" id="rd-wm-page" type="button" data-i18n="wm.page">清除本页</button>
+          <button class="rd-wm-go alt" id="rd-wm-all" type="button" data-i18n="wm.book">全书同位置</button>
+        </div>
+      </div>
+      <p class="rd-wm-tip" data-i18n="wm.hint">涂抹水印区域，笔刷盖住即可</p>
+      <div class="rd-wm-busy" id="rd-wm-busy" hidden>
+        <span class="spinner"></span>
+        <em id="rd-wm-busy-text"></em>
+      </div>
+    </div>
 
     <section class="trans" id="trans" hidden>
       <div class="trans-head">

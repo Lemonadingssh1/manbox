@@ -13,6 +13,7 @@ import { demoComics } from './demo.js';
 import { openReader, isReaderOpen } from './reader.js';
 import { prefs, savePrefs } from './prefs.js';
 import { parseAlbumFile } from './album.js';
+import { makeCover } from './cover.js';
 import { t, tf } from './i18n.js';
 
 let comics = [];
@@ -140,27 +141,6 @@ function compareComics(a, b) {
 
 function orderComics(list) {
   return list.sort(compareComics);
-}
-
-async function makeCover(blob) {
-  try {
-    const bmp = await createImageBitmap(blob);
-    const W = 480, H = 640;
-    const canvas = document.createElement('canvas');
-    canvas.width = W; canvas.height = H;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#ececec';
-    ctx.fillRect(0, 0, W, H);
-    // 按「铺满」裁剪，不再给封面留白边
-    const scale = Math.max(W / bmp.width, H / bmp.height);
-    const w = bmp.width * scale;
-    const h = bmp.height * scale;
-    ctx.drawImage(bmp, (W - w) / 2, (H - h) / 2, w, h);
-    if (bmp.close) bmp.close();
-    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.88));
-  } catch (e) {
-    return blob;
-  }
 }
 
 function coverURL(blob) {
@@ -653,7 +633,9 @@ function renderDetail(c, volumes = []) {
         ${esc(t((c.progress || 0) > 0.001 ? 'detail.continue' : 'detail.read'))}
       </button>
       <button class="btn" data-act="edit">${esc(t('detail.edit'))}</button>
-      ${inSeries ? '' : `<button class="btn" data-act="make-series">${esc(t('series.mark'))}</button>`}
+      ${inSeries
+        ? `<button class="btn" data-act="split-series">${esc(t('series.split'))}</button>`
+        : `<button class="btn" data-act="make-series">${esc(t('series.mark'))}</button>`}
     </div>
     ${inSeries ? `<input id="ed-volume-file" type="file" accept=".zip,.cbz" multiple hidden />` : `<p class="hint">${esc(t('series.hint'))}</p>`}
     <div class="dt-sub">${esc(t('detail.info'))}</div>
@@ -948,23 +930,69 @@ async function saveDetail(id) {
       return;
     }
   }
-  const oldTitle = c.title;
   Object.assign(c, { title, author, serial, publishedAt, desc, tags: [...editTags], updatedAt: Date.now() });
-  await putComic(c);
   // 多卷系列的书架只显示系列名：改书名时把同系列的 seriesTitle 一起更新，
   // 否则书架会继续显示改名前的旧名字。
-  if (c.seriesId && title !== oldTitle) {
-    const siblings = comics.filter((x) => x.seriesId === c.seriesId);
-    for (const v of siblings) {
+  // 注意：必须逐本从数据库重新读，不能拿内存里的 comics 数组直接写回，
+  // 否则会用改名前的旧对象覆盖刚保存的新书名。
+  if (c.seriesId) {
+    c.seriesTitle = title;
+    const ids = new Set(comics.filter((x) => x.seriesId === c.seriesId).map((x) => x.id));
+    ids.add(c.id);
+    for (const vid of ids) {
+      if (vid === c.id) {
+        await putComic(c);
+        continue;
+      }
+      const v = await getComic(vid);
+      if (!v) continue;
       v.seriesTitle = title;
       v.updatedAt = Date.now();
       await putComic(v);
     }
+  } else {
+    await putComic(c);
   }
   await refresh();
   toast(t('edit.saved'));
   const fresh = await getComic(id);
   if (fresh) renderDetail(fresh, await volumesOf(fresh));
+}
+
+/* 多卷系列退回单卷：系列里已有的每一卷都拆成独立单本 */
+async function splitSeries(c) {
+  if (!c || !c.seriesId) return;
+  const members = comics.filter((x) => x.seriesId === c.seriesId);
+  if (!members.length) return;
+  const ok = await confirmDialog({
+    title: t('series.splitTitle'),
+    message: tf('series.splitConfirm', { n: members.length }),
+    confirmText: t('series.split'),
+    danger: true,
+  });
+  if (!ok) return;
+  const now = Date.now();
+  const used = new Set(comics.filter((x) => x.seriesId !== c.seriesId).map((x) => (x.title || '').trim().toLowerCase()));
+  for (const v of members) {
+    const next = { ...v };
+    let title = (next.title || '').trim();
+    // 拆开后同名会分不清，用「· 第N卷」补上卷号
+    if (!title || used.has(title.toLowerCase())) {
+      const base = (next.seriesTitle || c.seriesTitle || title || t('common.untitled')).trim();
+      title = `${base} · ${tf('series.volumeNo', { n: volumeNoOf(v) })}`;
+    }
+    used.add(title.toLowerCase());
+    next.title = title;
+    next.seriesId = '';
+    next.seriesTitle = '';
+    next.volumeNo = 0;
+    next.multiVolume = false;
+    next.updatedAt = now;
+    await putComic(next);
+  }
+  await refresh();
+  await openDetail(c.id);
+  toast(tf('series.splitDone', { n: members.length }));
 }
 
 async function removeComic(id) {
@@ -1014,6 +1042,9 @@ function bindSheet() {
     } else if (act === 'make-series') {
       const c = await getComic(id);
       if (c) await makeSeries(c);
+    } else if (act === 'split-series') {
+      const c = await getComic(id);
+      if (c) await splitSeries(c);
     } else if (act === 'add-volume') {
       $('#ed-volume-file')?.click();
     } else if (act === 'edit') {

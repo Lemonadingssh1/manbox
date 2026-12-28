@@ -1,5 +1,5 @@
 /* 漫匣 Service Worker —— 外壳缓存，离线可用；优先取新版本，避免升级后还跑旧界面 */
-const VERSION = 'manbox-v1.3.1';
+const VERSION = 'manbox-v1.3.2';
 const SHELL = [
   './',
   './index.html',
@@ -16,6 +16,8 @@ const SHELL = [
   './assets/js/reader.js',
   './assets/js/translate.js',
   './assets/js/colorize.js',
+  './assets/js/watermark.js',
+  './assets/js/cover.js',
   './assets/js/core.js',
   './assets/js/sync.js',
   './assets/js/album.js',
@@ -57,14 +59,15 @@ async function freshThenCache(req) {
   }
 }
 
-/* ONNX Runtime 的 CDN 资源缓存起来：上色功能第一次联网用过后，离线也能跑 */
+/* ONNX Runtime 这类 CDN 大文件缓存起来：上色功能第一次联网用过后，离线也能跑 */
 const CDN_CACHE = 'manbox-cdn';
 async function cacheFirst(req) {
   const cache = await caches.open(CDN_CACHE);
   const hit = await cache.match(req);
   if (hit) return hit;
   const res = await fetch(req);
-  if (res && res.ok) cache.put(req, res.clone());
+  // 脚本标签发的是 no-cors 请求，拿到的是 opaque 响应（status 0），同样要缓存
+  if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone());
   return res;
 }
 

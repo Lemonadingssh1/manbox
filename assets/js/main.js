@@ -10,7 +10,7 @@ import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.3.2';
 let currentView = 'library';
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
@@ -238,6 +238,12 @@ function bindColorize() {
   if (auto) {
     auto.checked = !!prefs().colorizeOn;
     auto.addEventListener('change', () => savePrefs({ colorizeOn: auto.checked }));
+  }
+
+  const back = $('#pref-color-auto');
+  if (back) {
+    back.checked = prefs().colorAuto !== false;
+    back.addEventListener('change', () => savePrefs({ colorAuto: back.checked }));
   }
 
   download.addEventListener('click', async () => {

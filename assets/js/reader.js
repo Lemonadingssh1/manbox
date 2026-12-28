@@ -5,6 +5,7 @@ import { prefs, savePrefs } from './prefs.js';
 import { paintOverlay, clearOverlay, translatePage } from './translate.js';
 import { translatePageLocal, coreAvailable } from './core.js';
 import { colorizeBlob, looksColored } from './colorize.js';
+import { openWatermark, closeWatermark, isWatermarkOpen } from './watermark.js';
 import { t, tf } from './i18n.js';
 
 const S = {
@@ -51,8 +52,14 @@ const S = {
   colorUrls: new Map(),
   colorJump: 0,
   colorNoteTimer: 0,
+  // 后台上色队列：开着上色时把本卷剩下的页排队算完
+  colorQueueRun: false,
+  colorPendingList: [],
+  colorAutoDone: 0,
   // 滚动模式页内偏移，用于恢复上次停下的位置
   pendingOffset: 0,
+  // 拖动页码滑条后短暂锁定，避免滚动居中计算把页码抢回去
+  sliderLock: 0,
 };
 
 let el = {};
@@ -93,6 +100,9 @@ export async function openReader(comicId, startPage) {
   S.colorSkip = new Set();
   S.colorShown = new Set();
   S.colorUrls = new Map();
+  S.colorQueueRun = false;
+  S.colorPendingList = [];
+  S.colorAutoDone = 0;
   S.colorize = comic.colorize != null ? !!comic.colorize : !!prefs().colorizeOn;
   paintColorToggle();
 
@@ -110,6 +120,7 @@ export async function openReader(comicId, startPage) {
 
   await renderMode(true);
   updateHud();
+  queueColorPages(S.index);
   // 打开时就把这一页缓存过的译文铺上，不必等翻页
   maybeCachedTranslation();
   showChrome();
@@ -167,6 +178,8 @@ function exitReaderFullscreen() {
 
 export async function closeReader() {
   if (!S.active) return;
+  if (isWatermarkOpen()) closeWatermark();
+  S.colorPendingList = [];
   await saveProgress(true);
   S.active = false;
   stopClock();
@@ -367,6 +380,61 @@ function finishColorNote() {
   S.colorNoteTimer = setTimeout(() => { el.colorNote.hidden = true; }, 1600);
 }
 
+/* ---------- 后台上色：把本卷剩下的页排队算完，切到别的应用也继续 ---------- */
+function autoColorEnabled() {
+  return !!(S.colorize && !S.colorBroken && prefs().colorAuto);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function queueColorPages(from) {
+  if (!autoColorEnabled() || !S.comic) return;
+  const list = [];
+  for (let i = Math.max(0, from | 0); i < S.pages; i++) {
+    if (S.colorPages.has(i) || S.colorSkip.has(i) || S.colorFail.has(i) || S.trPages.has(i)) continue;
+    list.push(i);
+  }
+  S.colorPendingList = list;
+  runColorQueue();
+}
+
+async function runColorQueue() {
+  if (S.colorQueueRun || !autoColorEnabled() || !S.comic) return;
+  S.colorQueueRun = true;
+  const comicId = S.comic.id;
+  try {
+    while (S.active && S.colorize && !S.colorBroken && S.colorPendingList.length) {
+      if (!S.comic || S.comic.id !== comicId) break;
+      const idx = S.colorPendingList.shift();
+      if (S.colorPages.has(idx) || S.colorSkip.has(idx) || S.colorFail.has(idx)) continue;
+      // 已经有本地译图的页不重画
+      const trp = await getTrPage(comicId, idx).catch(() => null);
+      if (trp) { S.trPages.add(idx); continue; }
+      // 正在看的这一页优先，等它算完再轮到后台
+      while (S.active && S.colorPending.has(S.index)) await sleep(220);
+      try {
+        const out = await colorizeInto(idx);
+        if (out) {
+          S.colorAutoDone++;
+          paintQueueNote();
+        }
+      } catch (e) { /* 单页失败不打断整卷 */ }
+      // 每页之间喘口气，避免后台把 CPU 一直占满
+      await sleep(320);
+    }
+  } finally {
+    S.colorQueueRun = false;
+  }
+}
+
+function paintQueueNote() {
+  if (!el.colorNote || !S.active || !S.colorPendingList.length) return;
+  clearTimeout(S.colorNoteTimer);
+  el.colorNote.hidden = false;
+  el.colorNote.textContent = tf('color.background', { n: S.colorPendingList.length });
+  S.colorNoteTimer = setTimeout(() => { if (el.colorNote) el.colorNote.hidden = true; }, 1500);
+}
+
 async function toggleColorize() {
   S.colorize = !S.colorize;
   S.colorJob = null;
@@ -387,24 +455,28 @@ async function toggleColorize() {
       return putComic(fresh);
     }).catch(() => {});
   }
-  dropURLs();
-  if (S.mode === 'vertical') {
-    // 用 false 关掉「回到页面顶部」，再按切换前的 scrollTop 精确还原，
-    // 否则彩色 ↔ 黑白切换会跳回开头。
-    renderVertical(false);
-    requestAnimationFrame(() => {
-      el.scroll.scrollTop = keepScroll;
-      captureAnchor();
-      updateProgressOnly();
-    });
-  } else {
-    renderTrack();
-  }
+  await swapWithFade(() => {
+    dropURLs();
+    if (S.mode === 'vertical') {
+      // 用 false 关掉「回到页面顶部」，再按切换前的 scrollTop 精确还原，
+      // 否则彩色 ↔ 黑白切换会跳回开头。
+      renderVertical(false);
+      requestAnimationFrame(() => {
+        el.scroll.scrollTop = keepScroll;
+        captureAnchor();
+        updateProgressOnly();
+      });
+    } else {
+      renderTrack();
+    }
+  });
   updateHud();
   showChrome();
   if (S.colorize) {
     toast(t('color.onToast'), 2600);
+    queueColorPages(S.index);
   } else {
+    S.colorPendingList = [];
     toast(t('color.offToast'), 2000);
   }
 }
@@ -636,6 +708,35 @@ function snapBack() {
   el.flip.style.transform = `translate3d(${-w}px,0,0)`;
 }
 
+/* 页面像素被改写（去水印）后，丢掉旧缓存重新加载这一页 */
+function refreshPagePixels(idx) {
+  S.urls.delete(idx);
+  pageCache.delete(idx);
+  const cu = S.colorUrls.get(idx);
+  if (cu) { URL.revokeObjectURL(cu); S.colorUrls.delete(idx); }
+  S.colorShown.delete(idx);
+  S.colorPages.delete(idx);
+  S.trPages.delete(idx);
+  S.colorSkip.delete(idx);
+  S.colorFail.delete(idx);
+  if (S.mode === 'vertical') {
+    const page = el.scroll.querySelector(`.rd-page[data-idx="${idx}"]`);
+    if (!page) return;
+    page.dataset.loaded = '0';
+    page.classList.remove('is-ready');
+    const img = page.querySelector('img');
+    if (img) {
+      img.classList.remove('is-ready');
+      img.removeAttribute('src');
+    }
+    const tx = page.querySelector('.tx-layer');
+    if (tx) tx.innerHTML = '';
+    loadPage(page, idx);
+  } else if (idx === S.index) {
+    renderTrack();
+  }
+}
+
 function makeBlind() {
   const blind = document.createElement('div');
   blind.className = 'rd-page';
@@ -771,6 +872,12 @@ function scrollToIndex(index) {
 
 function onScroll() {
   if (!S.active || S.mode !== 'vertical') return;
+  // 刚从滑条跳页时，以滑条选的页为准，不让居中计算改写页码
+  if (Date.now() < S.sliderLock) {
+    updateProgressOnly();
+    saveProgressDebounced();
+    return;
+  }
   const box = el.scroll;
   const mid = box.scrollTop + box.clientHeight / 2;
   const pages = box.querySelectorAll('.rd-page');
@@ -828,28 +935,53 @@ function updateTrToggle() {
   el.trToggle.title = has ? t('reader.toggleTr') : t('reader.noTr');
 }
 
-function toggleShowTr() {
+async function toggleShowTr() {
   if (!S.trPages.has(S.index)) {
     toast(t('reader.noTrToast'));
     return;
   }
   S.showTr = !S.showTr;
-  dropURLs();
-  if (S.mode === 'vertical') {
-    renderVertical(true);
-  } else {
-    renderTrack();
-  }
+  const keepScroll = S.mode === 'vertical' ? el.scroll.scrollTop : 0;
+  await swapWithFade(() => {
+    dropURLs();
+    if (S.mode === 'vertical') {
+      renderVertical(false);
+      requestAnimationFrame(() => {
+        el.scroll.scrollTop = keepScroll;
+        captureAnchor();
+      });
+    } else {
+      renderTrack();
+    }
+  });
   updateHud();
   showChrome();
+}
+
+/* 切换原图/译图、黑白/彩色时，整屏淡出再淡入，避免硬切 */
+async function swapWithFade(render) {
+  const view = el.view;
+  view.style.transition = 'opacity .16s ease, filter .16s ease';
+  view.style.opacity = '0';
+  view.style.filter = 'blur(2px)';
+  await new Promise((resolve) => setTimeout(resolve, 170));
+  render();
+  requestAnimationFrame(() => {
+    view.style.opacity = '1';
+    view.style.filter = '';
+    setTimeout(() => { view.style.transition = ''; }, 260);
+  });
 }
 
 function updateProgressOnly() {
   let pct;
   if (S.mode === 'vertical') {
-    const max = el.scroll.scrollHeight - el.scroll.clientHeight;
-    const ratio = max > 0 ? clamp(el.scroll.scrollTop / max, 0, 1) : 0;
-    pct = clamp(((S.index + ratio) / S.pages) * 100, 0.5, 100);
+    // 只算当前页内的偏移，避免滚到很后面时整条直接变满
+    const page = el.scroll.querySelector(`.rd-page[data-idx="${S.index}"]`);
+    const offset = page
+      ? clamp((el.scroll.scrollTop - page.offsetTop) / Math.max(1, page.offsetHeight), 0, 1)
+      : 0;
+    pct = clamp(((S.index + offset) / S.pages) * 100, 0.5, 100);
   } else {
     pct = ((S.index + 1) / S.pages) * 100;
   }
@@ -1352,6 +1484,7 @@ function onSliderInput() {
   if (!el.slider || !S.pages) return;
   const idx = clamp(Number(el.slider.value) - 1, 0, S.pages - 1);
   if (idx === S.index) return;
+  S.sliderLock = Date.now() + 700;
   const prev = S.index;
   S.index = idx;
   if (S.mode === 'vertical') {
@@ -1413,6 +1546,15 @@ function bind() {
   el.localRun.addEventListener('click', runLocal);
   el.trToggle.addEventListener('click', toggleShowTr);
   el.colorToggle?.addEventListener('click', toggleColorize);
+  el.wmBtn?.addEventListener('click', () => {
+    if (!S.comic || S.pages === 0) return;
+    openWatermark(S.comic.id, S.index);
+  });
+  window.addEventListener('manbox:page-cleaned', (e) => {
+    const d = e.detail || {};
+    if (!S.active || !S.comic || d.comicId !== S.comic.id) return;
+    refreshPagePixels(Number(d.idx) || 0);
+  });
   el.slider?.addEventListener('input', onSliderInput);
 
   // 手机切后台 / 关掉应用前，把当前页与页内偏移记下来
@@ -1452,6 +1594,7 @@ function bind() {
 
   document.addEventListener('keydown', (e) => {
     if (!S.active) return;
+    if (isWatermarkOpen()) return;
     if (e.key === 'Escape') { closeReader(); return; }
     if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
       e.preventDefault();
@@ -1521,6 +1664,7 @@ export function initReader() {
     slider: $('#rd-slider'),
     colorToggle: $('#rd-color'),
     colorNote: $('#rd-color-note'),
+    wmBtn: $('#rd-wmbtn'),
     transBtn: $('#rd-trans'),
     trToggle: $('#rd-trtoggle'),
     trans: $('#trans'),

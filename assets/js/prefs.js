@@ -29,6 +29,8 @@ export const PREFS_DEFAULT = {
   // AI 上色：模型运行时下载并缓存在本机，权重不随安装包分发
   colorizeOn: false,
   colorLongSide: 384,
+  // 开着上色时后台把本卷剩余页排队算完（切到别的应用也继续）
+  colorAuto: true,
   aiBase: '',
   aiKey: '',
   aiModel: '',

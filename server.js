@@ -354,6 +354,7 @@ async function handleAir(req, res, pathname, url) {
     const dir = airPacketDir(id);
     fs.mkdirSync(path.join(dir, 'pages'), { recursive: true });
     fs.mkdirSync(path.join(dir, 'tr'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'color'), { recursive: true });
     writeJSONAtomic(path.join(dir, 'manifest.json'), {
       id,
       from: {
@@ -377,11 +378,12 @@ async function handleAir(req, res, pathname, url) {
     return;
   }
 
-  const fileMatch = pathname.match(/^\/api\/air\/packet\/([A-Za-z0-9_-]{6,32})\/(page|tr)\/([^/]+)\/(\d+)$/);
+  const fileMatch = pathname.match(/^\/api\/air\/packet\/([A-Za-z0-9_-]{6,32})\/(page|tr|color)\/([^/]+)\/(\d+)$/);
   if (fileMatch) {
     const [, id, kind, comicId, idx] = fileMatch;
     if (!idOk(comicId)) { sendJSON(res, 400, { error: 'bad id' }); return; }
-    const file = path.join(airPacketDir(id), kind === 'page' ? 'pages' : 'tr', `${comicId}-${idx}.bin`);
+    const folder = kind === 'page' ? 'pages' : kind;
+    const file = path.join(airPacketDir(id), folder, `${comicId}-${idx}.bin`);
     await handleImage(req, res, file, MAX_PAGE);
     return;
   }
@@ -416,7 +418,7 @@ async function handleAir(req, res, pathname, url) {
     return;
   }
 
-  const inboxMatch = pathname.match(/^\/api\/air\/inbox\/([A-Za-z0-9_-]{6,32})(\/(?:page|tr)\/([^/]+)\/(\d+))?$/);
+  const inboxMatch = pathname.match(/^\/api\/air\/inbox\/([A-Za-z0-9_-]{6,32})(\/(?:page|tr|color)\/([^/]+)\/(\d+))?$/);
   if (inboxMatch) {
     const [, id, sub, comicId, idxRaw] = inboxMatch;
     const dir = airPacketDir(id);
@@ -435,7 +437,7 @@ async function handleAir(req, res, pathname, url) {
     }
     if (sub && req.method === 'GET') {
       if (!idOk(comicId)) { sendJSON(res, 400, { error: 'bad id' }); return; }
-      const kind = sub.includes('/tr/') ? 'tr' : 'pages';
+      const kind = sub.includes('/tr/') ? 'tr' : sub.includes('/color/') ? 'color' : 'pages';
       const file = path.join(dir, kind, `${comicId}-${Number(idxRaw)}.bin`);
       await handleImage(req, res, file, MAX_PAGE);
       return;
