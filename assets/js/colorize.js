@@ -194,6 +194,46 @@ async function bitmapOf(blob) {
   });
 }
 
+/* 判断一页是不是本来就是彩色的：缩略图里统计色度，避免给彩漫重复上色 */
+export async function looksColored(blob) {
+  try {
+    const bmp = await bitmapOf(blob);
+    const w = bmp.width || bmp.naturalWidth;
+    const h = bmp.height || bmp.naturalHeight;
+    if (!w || !h) return false;
+    const scale = 64 / Math.max(w, h);
+    const cw = Math.max(1, Math.round(w * scale));
+    const ch = Math.max(1, Math.round(h * scale));
+    const canvas = makeCanvas(cw, ch);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bmp, 0, 0, cw, ch);
+    const data = ctx.getImageData(0, 0, cw, ch).data;
+    if (bmp.close) bmp.close();
+    let sum = 0;
+    let vivid = 0;
+    let n = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i]; const g = data[i + 1]; const b = data[i + 2];
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      if (mx > 246 && mn > 236) continue; // 白纸
+      if (mx < 10) continue; // 纯黑线稿
+      n++;
+      const chroma = mx - mn;
+      const sat = mx ? chroma / mx : 0;
+      sum += sat;
+      // 只看明显有彩度的像素；泛黄扫描件（低饱和）仍按黑白处理
+      if (sat > 0.26 && chroma > 18) vivid++;
+    }
+    if (!n) return false;
+    const avg = sum / n;
+    const ratio = vivid / n;
+    return avg > 0.17 || ratio > 0.1;
+  } catch (e) {
+    return false;
+  }
+}
+
 /* 模型输出：RGB 在 [-1,1]，按参考实现先裁掉 padding 再放大 */
 function outputToCanvas(rgb, dims, contentW, contentH) {
   const data = rgb;

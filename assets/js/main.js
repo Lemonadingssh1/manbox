@@ -10,7 +10,7 @@ import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 let currentView = 'library';
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
@@ -452,6 +452,14 @@ function installBackHandler() {
 
 async function boot() {
   await loadPrefs();
+
+  // 1.3.1：先判断原页是不是彩色再上色，旧的彩色页缓存一次性清掉
+  if (prefs().colorCacheVersion !== 1) {
+    try {
+      await clearColorPages();
+      await savePrefs({ colorCacheVersion: 1 });
+    } catch (e) { /* 清缓存失败不影响启动 */ }
+  }
 
   // 语言与主题：默认跟随系统
   setLang(prefs().lang || 'zh');

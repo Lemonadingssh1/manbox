@@ -13,6 +13,8 @@ export const PREFS_DEFAULT = {
   readerFullscreen: false,
   readerClock: true,
   readerClockSeconds: true,
+  // 上色缓存版本：1.3.1 起先判断原页是否彩色，旧缓存一次性清掉
+  colorCacheVersion: 0,
   // 书架排列与隐私
   sortBy: 'created',
   sortDir: 'desc',

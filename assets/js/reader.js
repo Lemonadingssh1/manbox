@@ -4,7 +4,7 @@ import { getComic, getPage, putComic, getTr, putTr, getTrPage, getColorPage, put
 import { prefs, savePrefs } from './prefs.js';
 import { paintOverlay, clearOverlay, translatePage } from './translate.js';
 import { translatePageLocal, coreAvailable } from './core.js';
-import { colorizeBlob } from './colorize.js';
+import { colorizeBlob, looksColored } from './colorize.js';
 import { t, tf } from './i18n.js';
 
 const S = {
@@ -46,6 +46,10 @@ const S = {
   colorJob: null,
   colorFail: new Set(),
   colorBroken: false,
+  colorSkip: new Set(),
+  colorShown: new Set(),
+  colorUrls: new Map(),
+  colorJump: 0,
   colorNoteTimer: 0,
   // 滚动模式页内偏移，用于恢复上次停下的位置
   pendingOffset: 0,
@@ -86,6 +90,9 @@ export async function openReader(comicId, startPage) {
   S.colorJob = null;
   S.colorFail = new Set();
   S.colorBroken = false;
+  S.colorSkip = new Set();
+  S.colorShown = new Set();
+  S.colorUrls = new Map();
   S.colorize = comic.colorize != null ? !!comic.colorize : !!prefs().colorizeOn;
   paintColorToggle();
 
@@ -201,7 +208,8 @@ function pageURL(idx) {
   return rec.promise;
 }
 
-/* 优先用本地核心的成品图，其次 AI 上色图，最后原图 */
+/* 优先用本地核心的成品图，其次已缓存的上色图，最后原图。
+   没缓存的上色放到图片显示之后异步做，避免整页先消失。 */
 async function pageBlob(idx) {
   if (S.showTr) {
     const row = await getTrPage(S.comic.id, idx).catch(() => null);
@@ -215,20 +223,91 @@ async function pageBlob(idx) {
     const colored = await getColorPage(S.comic.id, idx).catch(() => null);
     if (colored && colored.blob) {
       S.colorPages.add(idx);
+      S.colorShown.add(idx);
       return colored.blob;
     }
+  }
+  S.colorShown.delete(idx);
+  return getPage(S.comic.id, idx);
+}
+
+/* ---------- 上色：先显示原图，算好后做黑白→彩色消融 ---------- */
+function colorObjectURL(idx, blob) {
+  const old = S.colorUrls.get(idx);
+  if (old) URL.revokeObjectURL(old);
+  const url = URL.createObjectURL(blob);
+  S.colorUrls.set(idx, url);
+  return url;
+}
+
+function showColorBusy(page) {
+  const zoom = page.querySelector('.rd-zoom');
+  if (!zoom) return { remove() {} };
+  const busy = document.createElement('div');
+  busy.className = 'rd-color-busy';
+  busy.innerHTML = `<span class="spinner"></span><em>${escapeHtml(t('color.inferring'))}</em>`;
+  zoom.appendChild(busy);
+  return busy;
+}
+
+function revealColor(img, url) {
+  const zoom = img.closest('.rd-zoom');
+  if (!zoom) { img.src = url; return; }
+  const old = zoom.querySelector('.rd-color-reveal');
+  if (old) old.remove();
+  if (!img.isConnected) {
+    img.src = url;
+    img.classList.add('is-ready');
+    return;
+  }
+  const overlay = document.createElement('img');
+  overlay.className = 'rd-color-reveal';
+  overlay.alt = '';
+  overlay.draggable = false;
+  overlay.src = url;
+  overlay.addEventListener('load', () => {
+    requestAnimationFrame(() => overlay.classList.add('is-on'));
+    setTimeout(() => {
+      img.src = url;
+      img.classList.add('is-ready');
+      overlay.remove();
+    }, 900);
+  }, { once: true });
+  overlay.addEventListener('error', () => overlay.remove(), { once: true });
+  zoom.appendChild(overlay);
+}
+
+async function maybeColorPage(page, img, idx) {
+  if (!S.colorize || S.colorBroken || S.colorFail.has(idx) || S.colorSkip.has(idx)) return;
+  if (S.colorShown.has(idx) || S.trPages.has(idx)) return;
+  const cached = await getColorPage(S.comic.id, idx).catch(() => null);
+  let blob = cached && cached.blob;
+  if (!blob) {
+    const base = await getPage(S.comic.id, idx).catch(() => null);
+    if (!base) return;
+    // 已经是彩色的页面不用再上色
+    if (await looksColored(base)) {
+      S.colorSkip.add(idx);
+      return;
+    }
+    const busy = showColorBusy(page);
     try {
-      const out = await colorizeInto(idx);
-      if (out) return out;
+      blob = await colorizeInto(idx);
     } catch (e) {
+      busy.remove();
       S.colorFail.add(idx);
       if (!S.colorBroken) {
         S.colorBroken = true;
         toast(tf('color.pageFail', { msg: e.message }), 4600);
       }
+      return;
+    } finally {
+      busy.remove();
     }
   }
-  return getPage(S.comic.id, idx);
+  if (!blob || !S.active || !S.colorize || !img.isConnected) return;
+  const url = colorObjectURL(idx, blob);
+  revealColor(img, url);
 }
 
 /* 整页上色：同一页只跑一次，前后页排队算，避免同时吃满 CPU */
@@ -293,6 +372,9 @@ async function toggleColorize() {
   S.colorJob = null;
   S.colorFail = new Set();
   S.colorBroken = false;
+  S.colorSkip = new Set();
+  S.colorShown = new Set();
+  const keepScroll = S.mode === 'vertical' ? el.scroll.scrollTop : 0;
   paintColorToggle();
   el.colorNote.hidden = true;
   await savePrefs({ colorizeOn: S.colorize });
@@ -307,7 +389,14 @@ async function toggleColorize() {
   }
   dropURLs();
   if (S.mode === 'vertical') {
-    renderVertical(true);
+    // 用 false 关掉「回到页面顶部」，再按切换前的 scrollTop 精确还原，
+    // 否则彩色 ↔ 黑白切换会跳回开头。
+    renderVertical(false);
+    requestAnimationFrame(() => {
+      el.scroll.scrollTop = keepScroll;
+      captureAnchor();
+      updateProgressOnly();
+    });
   } else {
     renderTrack();
   }
@@ -330,6 +419,8 @@ function paintColorToggle() {
 function dropURLs() {
   S.urls.forEach((rec) => { if (rec.url) URL.revokeObjectURL(rec.url); });
   S.urls.clear();
+  S.colorUrls.forEach((url) => URL.revokeObjectURL(url));
+  S.colorUrls.clear();
   pageCache.clear();
   anchor = null;
 }
@@ -452,6 +543,8 @@ function loadPage(page, idx) {
         requestAnimationFrame(settleAfterLayout);
       }
       if (S.tr && S.trIdx === idx) paintOverlay(page, S.tr);
+      // 先让原图露出来，再在后台算彩色版，算好后消融切换
+      if (!S.colorShown.has(idx)) maybeColorPage(page, img, idx).catch(() => {});
     }, { once: true });
     img.addEventListener('error', () => {
       img.classList.remove('is-ready');
@@ -761,6 +854,8 @@ function updateProgressOnly() {
     pct = ((S.index + 1) / S.pages) * 100;
   }
   el.progress.style.width = `${pct}%`;
+  // 底部页码滑条：看过的一段蓝色，没看过的一段灰色
+  if (el.slider) el.slider.style.setProperty('--fill', `${pct}%`);
 }
 
 function updateFitLabel() {

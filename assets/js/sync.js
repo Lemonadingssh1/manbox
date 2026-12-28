@@ -270,6 +270,7 @@ function renderDevices(force = false) {
     empty.className = 'lan-empty';
     empty.textContent = t('sync.noDevices');
     list.appendChild(empty);
+    updateTaskPanel();
     return;
   }
   others.forEach((dev) => {
@@ -297,9 +298,11 @@ function renderDevices(force = false) {
       else S.picked.delete(dev.id);
       row.classList.toggle('is-on', box.checked);
       S.deviceSig = '';
+      updateTaskPanel();
     });
     list.appendChild(row);
   });
+  updateTaskPanel();
 }
 
 /* ---------- 雷达 ---------- */
@@ -1127,6 +1130,7 @@ function setMode(mode) {
   if (goRecv) goRecv.hidden = mode !== 'receive';
   if (goBoth) goBoth.hidden = mode !== 'both';
   if (mode === 'both') renderBothStat();
+  updateTaskPanel();
 }
 
 async function loadBooks() {
@@ -1187,6 +1191,43 @@ function updateBooksNote() {
     note.textContent = t('sync.booksNote')
       .replace('{n}', String(S.pickedBooks.size))
       .replace('{m}', String(S.books.length));
+  }
+  updateTaskPanel();
+}
+
+/* 右侧任务概览：选了几本、多少页、多大、发给谁、上次同步 */
+function updateTaskPanel() {
+  const books = $('#lan-ov-books');
+  if (!books) return;
+  const list = S.mode === 'send'
+    ? S.books.filter((c) => S.pickedBooks.has(c.id))
+    : S.books;
+  const pages = list.reduce((sum, c) => sum + (c.pageCount || 0), 0);
+  const bytes = list.reduce((sum, c) => sum + (c.bytes || 0), 0);
+  books.textContent = String(list.length);
+  const pagesEl = $('#lan-ov-pages');
+  if (pagesEl) pagesEl.textContent = String(pages);
+  const sizeEl = $('#lan-ov-size');
+  if (sizeEl) sizeEl.textContent = fmtBytes(bytes || 0);
+  const kicker = $('#lan-ov-kicker');
+  if (kicker) {
+    kicker.textContent = t(S.mode === 'send' ? 'sync.overviewSend' : S.mode === 'receive' ? 'sync.overviewRecv' : 'sync.overviewBoth');
+  }
+  const targets = selectedDevices();
+  const name = $('#lan-ov-name');
+  if (name) name.textContent = targets.length ? targets.map((d) => d.name).join('、') : t('sync.ovNoTarget');
+  const targetBox = $('#lan-ov-target');
+  if (targetBox) targetBox.classList.toggle('is-on', targets.length > 0);
+  const lastEl = $('#lan-ov-last');
+  if (lastEl) {
+    const last = Number(prefs().lastSyncAt) || 0;
+    lastEl.textContent = last
+      ? tf('sync.ovLast', {
+        t: new Date(last).toLocaleString(currentLang() === 'en' ? 'en-GB' : 'zh-CN', {
+          month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+        }),
+      })
+      : t('sync.ovNever');
   }
 }
 
@@ -1253,6 +1294,7 @@ async function goSend() {
       await sendPacket(dev, books, `send:${dev.id}`, t('sync.modeSend'));
     }
     await savePrefs({ lastSyncAt: Date.now() });
+    updateTaskPanel();
     toast(tf('sync.sentToast', { n: books.length, m: targets.length }));
   } catch (e) {
     log(tf('sync.sendFail', { msg: e.message }));

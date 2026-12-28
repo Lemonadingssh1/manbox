@@ -151,7 +151,8 @@ async function makeCover(blob) {
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#ececec';
     ctx.fillRect(0, 0, W, H);
-    const scale = Math.min(W / bmp.width, H / bmp.height);
+    // 按「铺满」裁剪，不再给封面留白边
+    const scale = Math.max(W / bmp.width, H / bmp.height);
     const w = bmp.width * scale;
     const h = bmp.height * scale;
     ctx.drawImage(bmp, (W - w) / 2, (H - h) / 2, w, h);
@@ -191,7 +192,7 @@ export async function refresh() {
 let repairing = false;
 async function repairBooks() {
   if (repairing) return 0;
-  const need = comics.filter((c) => !c.cover || !c.bytes);
+  const need = comics.filter((c) => !c.cover || !c.bytes || c.coverFit !== 2);
   if (!need.length) return 0;
   repairing = true;
   let fixed = 0;
@@ -206,9 +207,13 @@ async function repairBooks() {
         }
         if (bytes) { c.bytes = bytes; changed = true; }
       }
-      if (!c.cover) {
+      if (!c.cover || c.coverFit !== 2) {
         const first = await getPage(c.id, 0).catch(() => null);
-        if (first) { c.cover = await makeCover(first); changed = true; }
+        if (first) {
+          c.cover = await makeCover(first);
+          c.coverFit = 2;
+          changed = true;
+        }
       }
       if (changed) {
         await putComic(c);
@@ -511,6 +516,7 @@ export async function importZipBlob(blob, meta = {}) {
     serial: meta.serial || '',
     desc: meta.desc || '',
     cover,
+    coverFit: 2,
     pageCount: images.length,
     bytes,
     createdAt: now,
@@ -545,7 +551,7 @@ async function importImageSet(files) {
   }
   const now = Date.now();
   await putComic({
-    id, title, author: '', tags: [], serial: '', desc: '', cover,
+    id, title, author: '', tags: [], serial: '', desc: '', cover, coverFit: 2,
     pageCount: files.length, bytes, createdAt: now, updatedAt: now,
     readAt: 0, lastPage: 0, progress: 0, mode: prefs().mode, fit: prefs().fit,
   });
@@ -942,8 +948,19 @@ async function saveDetail(id) {
       return;
     }
   }
+  const oldTitle = c.title;
   Object.assign(c, { title, author, serial, publishedAt, desc, tags: [...editTags], updatedAt: Date.now() });
   await putComic(c);
+  // 多卷系列的书架只显示系列名：改书名时把同系列的 seriesTitle 一起更新，
+  // 否则书架会继续显示改名前的旧名字。
+  if (c.seriesId && title !== oldTitle) {
+    const siblings = comics.filter((x) => x.seriesId === c.seriesId);
+    for (const v of siblings) {
+      v.seriesTitle = title;
+      v.updatedAt = Date.now();
+      await putComic(v);
+    }
+  }
   await refresh();
   toast(t('edit.saved'));
   const fresh = await getComic(id);
