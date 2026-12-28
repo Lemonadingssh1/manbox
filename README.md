@@ -74,8 +74,8 @@
 | --- | --- | --- |
 | Windows x64 | `Manbox-Setup-1.3.3.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
 | Android / HarmonyOS 4 | `Manbox-1.3.3.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
-| iOS / iPadOS | `Manbox-1.3.3.ipa`（未签名，需自签安装） | `dist/ios/` |
-| Linux x64 | `Manbox-1.3.3-*.AppImage` / `.deb`（CI 构建，不含本地核心） | `dist/linux/` |
+| iOS / iPadOS | `Manbox-1.3.3.ipa`（未签名，需自签安装） | `dist/` |
+| Linux x64 | `Manbox-1.3.3-*.AppImage` / `.deb`（CI 构建，不含本地核心） | `dist/` |
 | HarmonyOS NEXT | `harmony/` 工程 + `dist/harmony/` 离线包，需 DevEco Studio 配置签名后编译 | `harmony/` |
 
 Windows 首次运行若被 SmartScreen 拦下：更多信息 → 仍要运行（安装包暂未做代码签名）。
