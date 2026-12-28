@@ -176,7 +176,7 @@ npm run build:android# 打 Android APK
 │       ├── core.js            本地核心：调用 manbox-core、阶段进度、成品图缓存
 │       ├── colorize.js        AI 上色：ONNX Runtime Web、模型下载校验、亮度保线稿
 │       ├── sync.js            局域网同步：发现设备、发送 / 接收 / 完全同步、导入与进度
-│       ├── db.js              IndexedDB：comics / pages / tr / trpages / colorpages / kv
+│       ├── db.js              IndexedDB：comics / pages / tr / trpages / colorpages / wmbackup / kv
 │       ├── prefs.js           本机偏好
 │       ├── ui.js              DOM / Toast / 文本自适应等工具
 │       ├── zip.js             零依赖 ZIP 解析
@@ -202,7 +202,8 @@ npm run build:android# 打 Android APK
 - `pages`：原图页（按 `[comicId, idx]`）
 - `tr`：轻量译制的文字层（每页一份）
 - `trpages`：本地核心产出的整页成品图
-- `colorpages`：AI 上色后的整页图（含所用精度）
+- colorpages：AI 上色后的整页图（含所用精度）
+- wmbackup：去水印前的原图备份，支持按页 / 整本复原
 - `kv`：偏好设置、同步状态、上色模型缓存（`colorModel`）
 
 清空入口在「设置 → 本机数据」，会同时清掉以上所有 store。
