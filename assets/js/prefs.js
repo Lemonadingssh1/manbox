@@ -13,6 +13,8 @@ export const PREFS_DEFAULT = {
   readerFullscreen: false,
   readerClock: true,
   readerClockSeconds: true,
+  // 无缝阅读：多卷漫画读到最后一页继续翻，自动进入下一话
+  seamless: false,
   // 上色缓存版本：1.3.1 起先判断原页是否彩色，旧缓存一次性清掉
   colorCacheVersion: 0,
   // 书架排列与隐私

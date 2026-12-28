@@ -10,7 +10,7 @@ import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.3.4';
+const APP_VERSION = '1.4.0';
 let currentView = 'library';
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
@@ -143,6 +143,12 @@ function bindSettings() {
   }
   syncClockSeconds();
 
+  const seamless = $('#pref-seamless');
+  if (seamless) {
+    seamless.checked = !!prefs().seamless;
+    seamless.addEventListener('change', () => savePrefs({ seamless: seamless.checked }));
+  }
+
   // 隐私：模糊封面 / 模糊书名 / 书名换序号
   const privacyCover = $('#pref-privacy-cover');
   if (privacyCover) {
@@ -224,31 +230,50 @@ function bindStorage() {
   const api = window.manbox && window.manbox.storage;
   if (!api) { card.hidden = true; return; }
   card.hidden = false;
+  const input = $('#storage-input');
   const paint = async () => {
     try {
       const info = await api.info();
-      const pathEl = $('#storage-path');
-      if (pathEl) pathEl.textContent = info.dir || '—';
+      if (input && document.activeElement !== input) input.value = info.dir || '';
       if (info.lastError) toast(info.lastError, 5200);
     } catch (e) { /* 旧版本桌面端没有这个接口 */ }
   };
   paint();
   $('#storage-open')?.addEventListener('click', () => api.open());
-  $('#storage-choose')?.addEventListener('click', async () => {
-    const dir = await api.choose();
-    if (!dir) return;
+
+  // 路径既可以手输，也可以点「选择目录」挑一个再迁移
+  const migrateTo = async (dir) => {
+    const target = String(dir || '').trim();
+    if (!target) {
+      toast(t('settings.storageEmpty'), 3600);
+      if (input) input.focus();
+      return;
+    }
     const ok = await confirmDialog({
       title: t('settings.storage'),
-      message: tf('settings.storageConfirm', { dir }),
-      confirmText: t('settings.storageChoose'),
+      message: tf('settings.storageConfirm', { dir: target }),
+      confirmText: t('settings.storageApply'),
     });
     if (!ok) return;
-    const res = await api.migrate(dir);
+    const res = await api.migrate(target);
     if (!res || !res.ok) {
       toast((res && res.error) || t('settings.storageFail'), 5200);
       return;
     }
     toast(t('settings.storageMoving'), 8000);
+  };
+
+  $('#storage-apply')?.addEventListener('click', () => migrateTo(input && input.value));
+  input?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      migrateTo(input.value);
+    }
+  });
+  $('#storage-choose')?.addEventListener('click', async () => {
+    const dir = await api.choose();
+    if (!dir) return;
+    if (input) input.value = dir;
   });
 }
 

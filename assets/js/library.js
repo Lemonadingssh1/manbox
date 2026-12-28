@@ -360,6 +360,63 @@ function openTagPop(open) {
   if (open) renderTagPicker();
   pop.hidden = !open;
   trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) placeTagPop();
+}
+
+/* 弹出层贴着触发按钮，并且不越出屏幕右边 */
+function placeTagPop() {
+  const pop = $('#tag-pop');
+  const trigger = $('#tag-trigger');
+  if (!pop || !trigger || pop.hidden) return;
+  const r = trigger.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const w = Math.min(pop.offsetWidth || 248, vw - 20);
+  const left = clamp(r.left, 10, Math.max(10, vw - w - 10));
+  const top = Math.min(r.bottom + 7, Math.max(10, vh - 120));
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+}
+
+/* 手机端排序下拉：自绘按钮 + 菜单，不再用系统 select */
+const SORT_OPTIONS = ['created', 'serial', 'published', 'title', 'author'];
+
+function sortLabel(key) {
+  return t(`sort.${key}`);
+}
+
+function renderSortMenu() {
+  const pop = $('#lib-sort-pop');
+  if (!pop) return;
+  const cur = prefs().sortBy || 'created';
+  pop.innerHTML = SORT_OPTIONS.map((key) => `
+    <button class="sortsel-opt${key === cur ? ' is-on' : ''}" type="button" role="option" aria-selected="${key === cur}" data-sort="${key}">
+      <span>${esc(sortLabel(key))}</span>
+      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.4 8.3 2.8 2.8 6.4-6.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>`).join('');
+}
+
+function openSortPop(open) {
+  const pop = $('#lib-sort-pop');
+  const btn = $('#lib-sort-btn');
+  if (!pop || !btn) return;
+  if (open) renderSortMenu();
+  pop.hidden = !open;
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {
+    const r = btn.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const w = pop.offsetWidth || 168;
+    pop.style.left = `${clamp(r.left, 8, Math.max(8, vw - w - 8))}px`;
+    pop.style.top = `${r.bottom + 6}px`;
+  }
+}
+
+function closeSortPop() {
+  const pop = $('#lib-sort-pop');
+  const btn = $('#lib-sort-btn');
+  if (pop) pop.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
 }
 
 function closeTagPop() {
@@ -377,13 +434,15 @@ function toggleTag(name) {
 }
 
 function updateSortUi() {
-  const sel = $('#lib-sort');
-  if (sel) sel.value = prefs().sortBy || 'created';
+  const label = $('#lib-sort-label');
+  if (label) label.textContent = sortLabel(prefs().sortBy || 'created');
+  renderSortMenu();
   const dir = $('#lib-sort-dir');
   if (dir) {
     const asc = prefs().sortDir === 'asc';
     dir.textContent = asc ? '↑' : '↓';
     dir.setAttribute('aria-label', t(asc ? 'filter.asc' : 'filter.desc'));
+    dir.classList.toggle('is-asc', asc);
   }
 }
 
@@ -701,10 +760,10 @@ function renderDetail(c, volumes = []) {
             <b>${esc(v.serial || bookTitle(v))}</b>
             <i>${blank ? esc(t('series.blankHint')) : `${esc(tf('common.pages', { n: v.pageCount || 0 }))}${v.bytes ? ` · ${fmtBytes(v.bytes)}` : ''}`}</i>
           </span>
-          ${v.cover ? `<span class="vol-cover" data-cover-key="${vKey}"${vSrc ? ` style="background-image:url(&quot;${vSrc}&quot;)"` : ''}></span>` : ''}
           <button class="vol-del" type="button" data-vol-del="${v.id}" title="${esc(t('series.deleteVolume'))}" aria-label="${esc(t('series.deleteVolume'))}">
             <svg viewBox="0 0 24 24" fill="none"><path d="M5 7h14M9.5 7V5.2h5V7M7.2 7l.8 12h8l.8-12M10.4 10.6v5.2M13.6 10.6v5.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
+          ${v.cover ? `<span class="vol-cover" data-cover-key="${vKey}"${vSrc ? ` style="background-image:url(&quot;${vSrc}&quot;)"` : ''}></span>` : ''}
         </div>`;
       }).join('')}
       </div>
@@ -875,6 +934,32 @@ async function reorderVolume(dragId, targetId, after) {
   if (changed) toast(t('series.reordered'));
 }
 
+/* 删除一卷之后把剩下的卷号从 1 重新排好；自动生成的标题跟着卷号走 */
+async function renumberSeries(seriesId) {
+  const vols = (await listComics())
+    .filter((x) => x.seriesId === seriesId)
+    .sort((a, b) => volumeNoOf(a) - volumeNoOf(b));
+  for (let i = 0; i < vols.length; i++) {
+    const v = vols[i];
+    const no = i + 1;
+    const oldNo = volumeNoOf(v);
+    let dirty = false;
+    if (oldNo !== no) {
+      v.volumeNo = no;
+      dirty = true;
+      if (v.seriesTitle && oldNo) {
+        const auto = `${v.seriesTitle} · ${tf('series.volumeNo', { n: oldNo })}`;
+        if (v.title === auto) v.title = `${v.seriesTitle} · ${tf('series.volumeNo', { n: no })}`;
+      }
+    }
+    if (dirty) {
+      v.updatedAt = Date.now();
+      await putComic(v);
+    }
+  }
+  return vols;
+}
+
 async function deleteVolume(id) {
   const c = await getComic(id);
   if (!c) return;
@@ -896,6 +981,9 @@ async function deleteVolume(id) {
     delete only.multiVolume;
     only.updatedAt = Date.now();
     await putComic(only);
+  } else if (rest.length > 1) {
+    // 删掉中间一卷后，后面的卷号要补上来：1、2、4 → 1、2、3
+    await renumberSeries(c.seriesId);
   }
   await refresh();
   if (currentDetailId === id) {
@@ -1428,8 +1516,15 @@ function bindToolbar() {
 
   $('#search').addEventListener('input', debounce(() => applyFilter(), 140));
 
-  $('#lib-sort')?.addEventListener('change', (e) => {
-    savePrefs({ sortBy: e.target.value });
+  $('#lib-sort-btn')?.addEventListener('click', () => {
+    const pop = $('#lib-sort-pop');
+    openSortPop(!!(pop && pop.hidden));
+  });
+  $('#lib-sort-pop')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-sort]');
+    if (!btn) return;
+    closeSortPop();
+    savePrefs({ sortBy: btn.dataset.sort });
     applyFilter();
   });
   $('#lib-sort-dir')?.addEventListener('click', () => {
@@ -1438,6 +1533,7 @@ function bindToolbar() {
   });
   $('#tag-trigger')?.addEventListener('click', () => {
     const pop = $('#tag-pop');
+    closeSortPop();
     openTagPop(!!(pop && pop.hidden));
   });
   $('#tag-list')?.addEventListener('click', (e) => {
@@ -1458,12 +1554,23 @@ function bindToolbar() {
   });
   document.addEventListener('pointerdown', (e) => {
     const pop = $('#tag-pop');
-    if (!pop || pop.hidden) return;
-    if (!e.target.closest('#tag-picker')) closeTagPop();
+    if (pop && !pop.hidden && !e.target.closest('#tag-picker') && !e.target.closest('#tag-pop')) closeTagPop();
+    const sort = $('#lib-sort-pop');
+    if (sort && !sort.hidden && !e.target.closest('#lib-sort') && !e.target.closest('#lib-sort-pop')) closeSortPop();
   });
   document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    closeSortPop();
     const pop = $('#tag-pop');
-    if (e.key === 'Escape' && pop && !pop.hidden) closeTagPop();
+    if (pop && !pop.hidden) closeTagPop();
+  });
+  document.querySelector('.content')?.addEventListener('scroll', () => {
+    closeSortPop();
+    placeTagPop();
+  }, { passive: true });
+  window.addEventListener('resize', () => {
+    placeTagPop();
+    if ($('#lib-sort-pop') && !$('#lib-sort-pop').hidden) openSortPop(true);
   });
 
   $('#view-seg').addEventListener('click', (e) => {

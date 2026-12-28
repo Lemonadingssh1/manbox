@@ -68,6 +68,8 @@ const S = {
   sliderLock: 0,
   scrubbing: false,
   scrubTimer: 0,
+  // 翻页动画进行中时锁住，避免连点时多次重排把页面节点弄丢
+  flipLock: 0,
 };
 
 let el = {};
@@ -167,13 +169,14 @@ async function updateVolumeNav() {
   el.volNext.title = S.volPos < S.vols.length - 1
     ? t('reader.nextVolume') + ' · ' + volumeName(S.vols[S.volPos + 1])
     : t('reader.nextVolume');
+  paintVolSentinel();
 }
 
 function volumeName(v) {
   return String(v.serial || v.title || '').trim();
 }
 
-async function goVolume(delta) {
+async function goVolume(delta, atEnd = false) {
   const target = S.vols[S.volPos + delta];
   if (!target || target.id === (S.comic && S.comic.id)) return;
   const snap = progressSnapshot();
@@ -184,7 +187,37 @@ async function goVolume(delta) {
   S.colorPendingList = [];
   pageCache.clear();
   dropURLs();
-  await openReader(target.id, 0);
+  const start = atEnd ? Math.max(0, (target.pageCount || 1) - 1) : 0;
+  await openReader(target.id, start);
+}
+
+/* ---------- 无缝阅读：读到本卷最后一页继续翻，自动进下一话 ---------- */
+function nextVolume() {
+  if (!prefs().seamless) return null;
+  return S.vols[S.volPos + 1] || null;
+}
+
+function prevVolume() {
+  if (!prefs().seamless) return null;
+  return S.vols[S.volPos - 1] || null;
+}
+
+/* 滚动模式：在最后加一个「下一话」的接续按钮，滚到底就能点（或再拉一把） */
+function paintVolSentinel() {
+  if (!el.scroll) return;
+  const old = el.scroll.querySelector('.rd-next-vol');
+  if (old) old.remove();
+  const next = nextVolume();
+  if (S.mode !== 'vertical' || !next) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'rd-next-vol';
+  btn.innerHTML = `<span>${escapeHtml(t('reader.nextVolume'))}</span><b>${escapeHtml(String(next.serial || next.title || ''))}</b>`;
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    goVolume(1);
+  });
+  el.scroll.appendChild(btn);
 }
 
 /* ---------- 阅读时钟 ---------- */
@@ -681,13 +714,23 @@ function dropURLs() {
 }
 
 function cleanupURLs() {
+  // 只回收确定没人用的地址：当前页前后 3 页、缓存里的节点、还有画面上的节点都要留着。
+  // 之前按「前后 2 页」硬砍，正在加载 / 刚被复用的节点会被抽走地址，于是整页变黑再也不出来。
   const keep = new Set();
-  for (let i = S.index - 2; i <= S.index + 2; i++) {
+  for (let i = S.index - 3; i <= S.index + 3; i++) {
     if (i >= 0 && i < S.pages) keep.add(i);
+  }
+  for (const idx of pageCache.keys()) keep.add(idx);
+  for (const node of el.flip.children) {
+    const idx = Number(node.dataset.idx);
+    if (Number.isFinite(idx)) keep.add(idx);
   }
   for (const [idx, rec] of S.urls) {
     if (keep.has(idx)) continue;
-    if (rec.url) URL.revokeObjectURL(rec.url);
+    if (rec.url) {
+      URL.revokeObjectURL(rec.url);
+      decoded.delete(rec.url);
+    }
     S.urls.delete(idx);
   }
 }
@@ -714,6 +757,15 @@ function makePage(idx, { lazy = false } = {}) {
     const cached = pageCache.get(idx);
     if (cached) {
       cached.classList.toggle('fit-width', S.fit === 'width');
+      // 复用的节点如果地址已经被回收，就当没加载过，重新来一遍
+      const img = cached.querySelector('img');
+      const rec = S.urls.get(idx);
+      if (cached.dataset.loaded === '1' && img && (!rec || (rec.url && img.dataset.srcUrl !== rec.url))) {
+        cached.dataset.loaded = '0';
+        cached.dataset.retried = '0';
+        img.classList.remove('is-ready');
+        cached.classList.remove('is-ready');
+      }
       if (!lazy && cached.dataset.loaded !== '1') loadPage(cached, idx);
       return cached;
     }
@@ -805,37 +857,59 @@ function loadPage(page, idx) {
       page.dataset.loaded = '0';
       return;
     }
-    img.src = url;
-    img.addEventListener('load', () => {
-      img.classList.add('is-ready');
-      page.classList.add('is-ready');
-      if (S.mode === 'vertical') {
-        page.style.minHeight = '';
-        const nw = img.naturalWidth;
-        const nh = img.naturalHeight;
-        if (nw > 0 && nh > 0) {
-          const ratio = nh / nw;
-          const old = Number(S.aspects[idx]);
-          if (!old || Math.abs(old - ratio) > 0.012) {
-            S.aspects[idx] = ratio;
-            aspectPending[idx] = ratio;
-            flushAspects();
-          }
-        }
-        requestAnimationFrame(settleAfterLayout);
-      }
-      if (S.tr && S.trIdx === idx) paintOverlay(page, S.tr);
-      // 先让原图露出来，再在后台算彩色版，算好后消融切换
-      if (!S.colorShown.has(idx)) maybeColorPage(page, img, idx).catch(() => {});
-    }, { once: true });
-    img.addEventListener('error', () => {
+    if (img.dataset.srcUrl === url && img.classList.contains('is-ready')) return;
+
+    // 地址失效（对象 URL 已被回收）时重新取一次，避免永久黑屏
+    img.onerror = () => {
+      if (!img.isConnected) return;
       img.classList.remove('is-ready');
       page.classList.remove('is-ready');
-    }, { once: true });
+      const tries = Number(page.dataset.retried) || 0;
+      if (tries >= 2) return;
+      page.dataset.retried = String(tries + 1);
+      page.dataset.loaded = '0';
+      S.urls.delete(idx);
+      if (img.dataset.srcUrl) decoded.delete(img.dataset.srcUrl);
+      img.dataset.srcUrl = '';
+      setTimeout(() => { if (img.isConnected && page.dataset.loaded === '0') loadPage(page, idx); }, 140);
+    };
+
+    img.dataset.srcUrl = url;
+    img.src = url;
+    // 先把这张图解码完，再一次性点亮：不做淡入，翻页不会再「先黑一下」
+    if (img.decode) {
+      try { await img.decode(); } catch (e) { /* 解码失败时交给 onerror 兜底 */ }
+    }
+    if (!img.isConnected || img.dataset.srcUrl !== url) return;
+    if (!img.naturalWidth && img.complete) return;
+    paintPageReady(page, img, idx);
   }).catch(() => {
     page.dataset.loaded = '0';
     renderMissing(page, idx);
   });
+}
+
+/* 图片真正可画了：点亮这一页，顺便记下比例、铺译文、排上色 */
+function paintPageReady(page, img, idx) {
+  img.classList.add('is-ready');
+  page.classList.add('is-ready');
+  if (S.mode === 'vertical') {
+    page.style.minHeight = '';
+    const nw = img.naturalWidth;
+    const nh = img.naturalHeight;
+    if (nw > 0 && nh > 0) {
+      const ratio = nh / nw;
+      const old = Number(S.aspects[idx]);
+      if (!old || Math.abs(old - ratio) > 0.012) {
+        S.aspects[idx] = ratio;
+        aspectPending[idx] = ratio;
+        flushAspects();
+      }
+    }
+    requestAnimationFrame(settleAfterLayout);
+  }
+  if (S.tr && S.trIdx === idx) paintOverlay(page, S.tr);
+  if (!S.colorShown.has(idx)) maybeColorPage(page, img, idx).catch(() => {});
 }
 
 /* ---------- 缩放：整个画面一起放大，排版保持不动 ---------- */
@@ -906,6 +980,7 @@ function renderTrack() {
   el.flip.style.transition = 'none';
   el.flip.style.transform = `translate3d(${-w}px,0,0)`;
   void el.flip.offsetWidth;
+  S.flipLock = 0;
   cleanupURLs();
   pruneCache();
   preloadNeighbors();
@@ -984,11 +1059,19 @@ function rotateTrack(visualSign) {
 
 function commitFlip(visualSign) {
   const w = stageW();
+  // 上一次翻页还没落位时忽略新的翻页请求：
+  // 以前连点会让多个定时器用同一个旧页码反复重排，节点被搬走，画面直接变黑
+  if (Date.now() < S.flipLock) return;
   const newIndex = S.mode === 'rtl' ? S.index + visualSign : S.index - visualSign;
   if (newIndex < 0 || newIndex >= S.pages) {
+    // 滑到本卷尽头：无缝阅读时直接接下一话 / 上一话
+    const forward = S.mode === 'rtl' ? visualSign > 0 : visualSign < 0;
+    if (forward && nextVolume()) { goVolume(1); return; }
+    if (!forward && prevVolume()) { goVolume(-1, true); return; }
     snapBack();
     return;
   }
+  S.flipLock = Date.now() + 340;
   el.flip.style.transition = 'transform .3s cubic-bezier(.2,0,0,1)';
   el.flip.style.transform = `translate3d(${-w + visualSign * w}px,0,0)`;
   const prev = S.index;
@@ -1003,11 +1086,23 @@ function commitFlip(visualSign) {
 function go(delta) {
   if (S.mode === 'vertical') {
     const target = clamp(S.index + delta, 0, S.pages - 1);
+    if (target === S.index) {
+      if (delta > 0 && nextVolume()) goVolume(1);
+      else if (delta < 0 && prevVolume()) goVolume(-1, true);
+      return;
+    }
     scrollToIndex(target);
     return;
   }
   if (S.zoom > 1) return;
-  commitFlip(S.mode === 'rtl' ? delta : -delta);
+  const visual = S.mode === 'rtl' ? delta : -delta;
+  const newIndex = S.mode === 'rtl' ? S.index + visual : S.index - visual;
+  if (newIndex < 0 || newIndex >= S.pages) {
+    // 无缝阅读：最后一页再往前翻，直接接下一话；第一页往回翻接上一话的最后一页
+    if (delta > 0 && nextVolume()) { goVolume(1); return; }
+    if (delta < 0 && prevVolume()) { goVolume(-1, true); return; }
+  }
+  commitFlip(visual);
 }
 
 /* ---------- 滚动模式 ---------- */
@@ -1069,6 +1164,7 @@ function renderVertical(restore = true) {
       captureAnchor();
     });
   }
+  paintVolSentinel();
   resetZoom(false);
   updateHud();
 }
@@ -1481,7 +1577,20 @@ function onWheel(e) {
       }
     }
   }
-  if (S.mode === 'vertical') return;
+  if (S.mode === 'vertical') {
+    // 滚到最后一页还继续往下：无缝阅读直接进下一话
+    if (e.deltaY > 0 && nextVolume()) {
+      const box = el.scroll;
+      if (box.scrollTop + box.clientHeight >= box.scrollHeight - 4) {
+        const now = Date.now();
+        if (now - S.wheelAt > 700) {
+          S.wheelAt = now;
+          goVolume(1);
+        }
+      }
+    }
+    return;
+  }
   const now = Date.now();
   if (now - S.wheelAt < 300) return;
   if (Math.abs(e.deltaY) < 8) return;
@@ -2014,12 +2123,14 @@ async function compressPages(onlyIdx) {
 
 /* ---------- 初始化 ---------- */
 function bind() {
-  el.back.addEventListener('click', closeReader);
-  // iOS 的 WKWebView 偶尔吞掉 click，补一个 pointerup 兜底（closeReader 自己会防重）
-  el.back.addEventListener('pointerup', (e) => {
-    e.preventDefault();
+  // 返回书架：iOS 的 WKWebView 偶尔吞 click，这里 click / pointerup / touchend 都接一遍
+  const leaveReader = (e) => {
+    if (e) { e.preventDefault(); e.stopPropagation(); }
     closeReader();
-  });
+  };
+  el.back.addEventListener('click', leaveReader);
+  el.back.addEventListener('pointerup', leaveReader);
+  el.back.addEventListener('touchend', leaveReader, { passive: false });
   el.volPrev?.addEventListener('click', () => goVolume(-1));
   el.volNext?.addEventListener('click', () => goVolume(1));
   el.editBtn?.addEventListener('click', () => openPageEditor());
@@ -2116,6 +2227,22 @@ function bind() {
   });
 
   el.scroll.addEventListener('scroll', onScroll, { passive: true });
+
+  // 手机滚动模式：停在最后一页还继续上拉，接下一话
+  let pullY = 0;
+  el.scroll.addEventListener('touchstart', (e) => {
+    if (!S.active || S.mode !== 'vertical' || !nextVolume()) { pullY = 0; return; }
+    const box = el.scroll;
+    pullY = box.scrollTop + box.clientHeight >= box.scrollHeight - 8 ? e.touches[0].clientY : 0;
+  }, { passive: true });
+  el.scroll.addEventListener('touchmove', (e) => {
+    if (!pullY) return;
+    if (pullY - e.touches[0].clientY > 64) {
+      pullY = 0;
+      goVolume(1);
+    }
+  }, { passive: true });
+  el.scroll.addEventListener('touchend', () => { pullY = 0; }, { passive: true });
 
   document.addEventListener('keydown', (e) => {
     if (!S.active) return;

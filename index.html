@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8" />
@@ -115,16 +115,13 @@
         </header>
 
         <div class="lib-tools">
-          <label class="sortbox">
-            <span data-i18n="filter.sort">排序</span>
-            <select id="lib-sort" data-i18n-aria="filter.sort" aria-label="书架排序方式">
-              <option value="created" data-i18n="sort.created">最近添加</option>
-              <option value="serial" data-i18n="sort.serial">序列号</option>
-              <option value="published" data-i18n="sort.published">出版日期</option>
-              <option value="title" data-i18n="sort.title">作品名</option>
-              <option value="author" data-i18n="sort.author">作者</option>
-            </select>
-          </label>
+          <div class="sortsel" id="lib-sort">
+            <button class="sortsel-btn" id="lib-sort-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="书架排序方式" data-i18n-aria="filter.sort">
+              <span class="sortsel-label" id="lib-sort-label">最近添加</span>
+              <svg class="sortsel-caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m8 10 4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div class="sortsel-pop" id="lib-sort-pop" role="listbox" hidden></div>
+          </div>
           <button class="sort-dir" id="lib-sort-dir" type="button" aria-label="切换升序或降序" title="升序 / 降序">↓</button>
           <div class="tag-picker" id="tag-picker" hidden>
             <button class="tag-trigger" id="tag-trigger" type="button" aria-haspopup="true" aria-expanded="false">
@@ -184,7 +181,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.3.4 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.4.0 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -306,9 +303,10 @@
               </div>
               <div class="lan-books" id="lan-books"></div>
               <label class="row lan-info-only">
-                <span class="row-txt"><b data-i18n="sync.infoOnly">资料同步</b><i data-i18n="sync.infoOnlyHint">只更新已有漫画的名称、作者、标签、分卷与页面，不新增漫画。</i></span>
+                <span class="row-txt"><b data-i18n="sync.infoOnly">资料同步</b><i data-i18n="sync.infoOnlyHint">只更新对方已有的漫画：名称、作者、标签、分卷与页面，不新增漫画。</i></span>
                 <input type="checkbox" id="lan-info-only" class="switch" />
               </label>
+              <p class="hint lan-info-note" id="lan-info-note"></p>
             </div>
 
             <div id="lan-both-panel" hidden>
@@ -452,6 +450,10 @@
                 <button data-fit="contain" class="is-on" data-i18n="settings.fitContain">整页</button>
                 <button data-fit="width" data-i18n="settings.fitWidth">适宽</button>
               </div>
+            </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="settings.seamless">无缝阅读</b><i data-i18n="settings.seamlessHint">多卷漫画读到最后一页再翻，直接进入下一话。</i></span>
+              <input type="checkbox" id="pref-seamless" class="switch" />
             </div>
             <div class="row">
               <span class="row-txt"><b data-i18n="settings.motion">界面动效</b><i data-i18n="settings.motionHint">翻页过渡与列表浮现。</i></span>
@@ -608,9 +610,12 @@
               <h2 data-i18n="settings.storage">漫画存储目录</h2>
               <p data-i18n="settings.storageHint">桌面版可以把整套书库放到你指定的磁盘，迁移后自动重启。</p>
             </div>
-            <div class="storage-path"><code id="storage-path">—</code></div>
+            <div class="storage-path">
+              <input id="storage-input" type="text" spellcheck="false" autocomplete="off" aria-label="漫画存储目录路径" placeholder="D:\Manbox" />
+            </div>
             <div class="btn-row">
-              <button class="btn" id="storage-choose" data-i18n="settings.storageChoose">更改目录并迁移</button>
+              <button class="btn" id="storage-apply" data-i18n="settings.storageApply">按这个路径迁移</button>
+              <button class="btn ghost" id="storage-choose" data-i18n="settings.storageChooseShort">选择目录</button>
               <button class="btn ghost" id="storage-open" data-i18n="settings.storageOpen">打开目录</button>
             </div>
             <p class="hint" data-i18n="settings.storageNote">迁移会把当前书库复制到新目录，完成后自动重启；原目录不会自动删除。</p>
@@ -622,7 +627,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.3.4</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.4.0</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>

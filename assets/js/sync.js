@@ -33,6 +33,10 @@ const S = {
   withTr: true,
   withColor: true,
   infoOnly: false,
+  peerLibs: new Map(),
+  optBackup: {},
+  libAt: 0,
+  libSig: '',
   autoImport: new Set(),
   expect: new Map(),      // deviceId → { requestId, want }
   watch: new Map(),       // deviceId → base：对方的服务也要看一眼（两台电脑互传时用）
@@ -332,7 +336,7 @@ function renderDevices(force = false) {
     return;
   }
   others.forEach((dev) => {
-    const row = document.createElement('label');
+    const row = document.createElement('div');
     const offline = !dev.online;
     row.className = `lan-device${S.picked.has(dev.id) ? ' is-on' : ''}${offline ? ' is-off' : ''}`;
     row.innerHTML = `
@@ -360,10 +364,137 @@ function renderDevices(force = false) {
       row.classList.toggle('is-on', box.checked);
       S.deviceSig = '';
       updateTaskPanel();
+      if (S.infoOnly) detectPeerLibs();
     });
+    // 点行切换勾选；点删除按钮只删这条记录
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('.lan-device-del') || e.target.closest('input')) return;
+      if (offline) return;
+      box.checked = !box.checked;
+      box.dispatchEvent(new Event('change'));
+    });
+    // 以前连过、现在不在线的设备可以删掉，不再占着列表
+    if (offline || dev.source === 'known') {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'lan-device-del';
+      del.title = t('sync.forgetDevice');
+      del.setAttribute('aria-label', t('sync.forgetDevice'));
+      del.innerHTML = '<svg viewBox="0 0 24 24" fill="none"><path d="M6.4 6.4l11.2 11.2M17.6 6.4 6.4 17.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+      del.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        forgetDevice(dev.id);
+      });
+      row.appendChild(del);
+    }
     list.appendChild(row);
   });
   updateTaskPanel();
+}
+
+/* 从「联系过的设备」里删掉一条；在线设备下次搜索还会回来 */
+function forgetDevice(id) {
+  S.devices = S.devices.filter((d) => d.id !== id);
+  S.picked.delete(id);
+  S.peerLibs.delete(id);
+  S.deviceSig = '';
+  saveKnownDevices();
+  renderDevices(true);
+  radarBlips(S.devices);
+  toast(t('sync.deviceRemoved'), 3200);
+  if (S.infoOnly) detectPeerLibs();
+}
+
+/* ---------- 资料同步：先看对方书架上有什么 ---------- */
+function compactLibrary() {
+  return S.books.map((c) => ({
+    id: c.id,
+    title: c.title || '',
+    seriesId: c.seriesId || '',
+    seriesTitle: c.seriesTitle || '',
+    volumeNo: c.volumeNo || 0,
+    pageCount: c.pageCount || 0,
+  }));
+}
+
+/* 把自己的书架目录报给服务端，别人开资料同步时能先看到 */
+async function publishLibrary() {
+  if (!S.base || !S.me || !S.books.length) return;
+  const lib = compactLibrary();
+  const sig = `${lib.length}|${lib.slice(0, 3).map((x) => x.id).join(',')}|${lib.reduce((s, x) => s + x.pageCount, 0)}`;
+  if (sig === S.libSig) return;
+  S.libSig = sig;
+  try {
+    await postJSON(`${S.base}/api/air/lib`, { deviceId: S.me.id, lib }, 8000);
+  } catch (e) { /* 对方还是旧版本时忽略 */ }
+}
+
+function peerHasBook(lib, book) {
+  return (lib || []).some((p) => {
+    if (!p) return false;
+    if (p.id && p.id === book.id) return true;
+    if (book.seriesId && p.seriesId === book.seriesId && Number(p.volumeNo) === Number(book.volumeNo || 0)) return true;
+    return String(p.title || '').trim() === String(book.title || '').trim()
+      && Number(p.pageCount) === Number(book.pageCount || 0);
+  });
+}
+
+let infoToken = 0;
+async function detectPeerLibs() {
+  if (!S.infoOnly) return;
+  const note = $('#lan-info-note');
+  const devs = selectedDevices();
+  const token = ++infoToken;
+  S.peerLibs = new Map();
+  if (!devs.length) {
+    if (note) note.textContent = t('sync.infoNeedDevice');
+    return;
+  }
+  if (note) note.textContent = t('sync.infoDetecting');
+  await Promise.all(devs.map(async (dev) => {
+    const base = dev.base || S.base;
+    if (!base) { S.peerLibs.set(dev.id, null); return; }
+    try {
+      const r = await getJSON(`${base}/api/air/lib?deviceId=${encodeURIComponent(dev.id)}`, 3500);
+      S.peerLibs.set(dev.id, r && Array.isArray(r.lib) ? r.lib : null);
+    } catch (e) {
+      S.peerLibs.set(dev.id, null);
+    }
+  }));
+  if (token !== infoToken || !S.infoOnly) return;
+  const ready = devs.filter((d) => Array.isArray(S.peerLibs.get(d.id)));
+  if (!ready.length) {
+    if (note) note.textContent = t('sync.infoNoLib');
+    return;
+  }
+  const books = S.books.filter((c) => S.pickedBooks.has(c.id));
+  const matched = books.filter((b) => ready.some((d) => peerHasBook(S.peerLibs.get(d.id), b)));
+  const total = ready.reduce((sum, d) => sum + S.peerLibs.get(d.id).length, 0);
+  if (note) note.textContent = tf('sync.infoDetected', { total, matched: matched.length, picked: books.length });
+}
+
+/* 资料同步开关：其它传输选项跟着变灰，并且先去问对方有什么书 */
+function setInfoOnly(on) {
+  S.infoOnly = !!on;
+  ['lan-with-pages', 'lan-with-tr', 'lan-with-color'].forEach((id) => {
+    const box = document.getElementById(id);
+    if (!box) return;
+    const row = box.closest('.row');
+    if (on) {
+      if (!box.disabled) S.optBackup[id] = box.checked;
+      box.checked = false;
+      box.disabled = true;
+      if (row) row.classList.add('is-disabled');
+    } else {
+      box.disabled = false;
+      if (row) row.classList.remove('is-disabled');
+      if (id in S.optBackup) box.checked = S.optBackup[id];
+    }
+  });
+  const note = $('#lan-info-note');
+  if (on) detectPeerLibs();
+  else if (note) note.textContent = '';
 }
 
 /* ---------- 雷达 ---------- */
@@ -585,6 +716,7 @@ async function scan() {
   found.forEach((item) => S.picked.add(item.id));
   S.devices = S.devices.filter((d) => d.id !== S.me.id);
   renderDevices(true);
+  if (S.infoOnly) detectPeerLibs();
   radarBlips(S.devices);
   setRadar(S.devices.length ? 'done' : 'idle', S.devices.length
     ? tf('sync.deviceCount', { n: S.devices.length })
@@ -615,7 +747,15 @@ async function refresh(quiet = true) {
   try {
     const snap = isDesktop()
       ? await getJSON(`${S.base}/api/air/peers?deviceId=${encodeURIComponent(S.me.id)}`, 5000)
-      : await postJSON(`${S.base}/api/air/beacon`, { deviceId: S.me.id, name: S.me.name, kind: S.me.kind });
+      : await postJSON(`${S.base}/api/air/beacon`, (() => {
+        const body = { deviceId: S.me.id, name: S.me.name, kind: S.me.kind };
+        // 手机顺带把书架目录报上去，别人开资料同步就能先看到
+        if (S.books.length && Date.now() - S.libAt > 15000) {
+          body.lib = compactLibrary();
+          S.libAt = Date.now();
+        }
+        return body;
+      })());
     const extra = await watchSnapshots();
     if (extra.packets.length) snap.inbox = dedupe([...(snap.inbox || []), ...extra.packets]);
     if (extra.outgoing.length) snap.outgoing = dedupe([...(snap.outgoing || []), ...extra.outgoing]);
@@ -1310,6 +1450,12 @@ function setMode(mode) {
   if (recv) recv.hidden = mode !== 'receive';
   const opts = $('#lan-opts');
   if (opts) opts.hidden = mode === 'receive';
+  // 资料同步只作用于「发送」；切走时把其它开关恢复可用
+  if (mode !== 'send' && S.infoOnly) {
+    const info = $('#lan-info-only');
+    if (info) info.checked = false;
+    setInfoOnly(false);
+  }
   const goSend = $('#lan-go-send');
   const goRecv = $('#lan-go-recv');
   const goBoth = $('#lan-go-both');
@@ -1342,6 +1488,8 @@ async function loadBooks() {
   S.pickedBooks = new Set(out.map((c) => c.id));
   renderBooks();
   renderBothStat();
+  publishLibrary();
+  if (S.infoOnly) detectPeerLibs();
 }
 
 function renderBooks() {
@@ -1483,14 +1631,42 @@ async function goSend() {
   S.withTr = !!($('#lan-with-tr') && $('#lan-with-tr').checked);
   S.withColor = !!($('#lan-with-color') && $('#lan-with-color').checked);
   S.infoOnly = !!($('#lan-info-only') && $('#lan-info-only').checked);
+  if (S.infoOnly) {
+    // 资料同步完全看对方有什么：先确认对方书架上报名单，再按单子挑书
+    S.withPages = false;
+    S.withTr = false;
+    S.withColor = false;
+    if (!S.peerLibs.size) await detectPeerLibs();
+    const ready = targets.filter((d) => Array.isArray(S.peerLibs.get(d.id)));
+    if (!ready.length) {
+      toast(t('sync.infoNoLib'), 4600);
+      return;
+    }
+  }
   beginRun();
   try {
+    let sentTotal = 0;
     for (const dev of targets) {
-      await sendPacket(dev, books, `send:${dev.id}`, S.infoOnly ? t('sync.infoOnly') : t('sync.modeSend'));
+      let list = books;
+      if (S.infoOnly) {
+        const lib = S.peerLibs.get(dev.id);
+        if (!Array.isArray(lib)) {
+          log(tf('sync.infoSkipNoLib', { name: dev.name }));
+          continue;
+        }
+        list = books.filter((b) => peerHasBook(lib, b));
+        if (!list.length) {
+          taskSet(`send:${dev.id}`, { name: dev.name, action: t('sync.infoOnly'), state: 'done', note: t('sync.infoNoMatch') });
+          log(tf('sync.infoSkipNone', { name: dev.name }));
+          continue;
+        }
+      }
+      sentTotal += list.length;
+      await sendPacket(dev, list, `send:${dev.id}`, S.infoOnly ? t('sync.infoOnly') : t('sync.modeSend'));
     }
     await savePrefs({ lastSyncAt: Date.now() });
     updateTaskPanel();
-    toast(tf('sync.sentToast', { n: books.length, m: targets.length }));
+    toast(tf('sync.sentToast', { n: sentTotal, m: targets.length }));
   } catch (e) {
     log(tf('sync.sendFail', { msg: e.message }));
     toast(tf('sync.sendFail', { msg: e.message }), 4600);
@@ -1562,8 +1738,11 @@ function bind() {
     all.addEventListener('change', () => {
       S.pickedBooks = all.checked ? new Set(S.books.map((c) => c.id)) : new Set();
       renderBooks();
+      if (S.infoOnly) detectPeerLibs();
     });
   }
+
+  $('#lan-info-only')?.addEventListener('change', (e) => setInfoOnly(e.target.checked));
 
   const name = $('#lan-me-name');
   if (name) {

@@ -392,6 +392,30 @@ ipcMain.handle('win:fullscreen', (_e, on) => {
   return win.isFullScreen();
 });
 
+/* 窗口尺寸补间：横屏 ↔ 竖屏切换时一帧一帧推过去，不再硬跳 */
+function animateBounds(target, ms = 280) {
+  return new Promise((resolve) => {
+    if (!win || win.isDestroyed()) { resolve(); return; }
+    const from = win.getBounds();
+    const ease = (t) => 1 - Math.pow(1 - t, 3);
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (!win || win.isDestroyed()) { clearInterval(timer); resolve(); return; }
+      const t = Math.min(1, (Date.now() - started) / ms);
+      const e = ease(t);
+      try {
+        win.setBounds({
+          x: Math.round(from.x + (target.x - from.x) * e),
+          y: Math.round(from.y + (target.y - from.y) * e),
+          width: Math.round(from.width + (target.width - from.width) * e),
+          height: Math.round(from.height + (target.height - from.height) * e),
+        }, false);
+      } catch (err) { /* 窗口正在关闭 */ }
+      if (t >= 1) { clearInterval(timer); resolve(); }
+    }, 16);
+  });
+}
+
 async function togglePortrait(force) {
   if (!win || win.isDestroyed()) return winState();
   const next = typeof force === 'boolean' ? force : !portrait;
@@ -415,16 +439,16 @@ async function togglePortrait(force) {
     const height = Math.max(560, Math.min(900, area.height - 80));
     const width = Math.round(height * 0.462);
     win.setMinimumSize(360, 520);
-    win.setBounds({
+    portrait = true;
+    await animateBounds({
       x: Math.round(area.x + (area.width - width) / 2),
       y: Math.round(area.y + (area.height - height) / 2),
       width,
       height,
-    }, true);
-    portrait = true;
+    }, 300);
   } else {
     portrait = false;
-    if (restoreBounds) win.setBounds(restoreBounds, true);
+    if (restoreBounds) await animateBounds(restoreBounds, 300);
     win.setMinimumSize(940, 620);
     if (restoreMaximized) win.maximize();
     if (restoreFullscreen) win.setFullScreen(true);

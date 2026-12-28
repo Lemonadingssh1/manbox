@@ -4,8 +4,9 @@
  *   启动：node server.js
  *   作用：把本机变成局域网里的同步中枢
  *   接口：/api/air/hello      我是谁（扫描用）
- *         /api/air/beacon     手机定时报到，顺带取收件箱与同步请求
+ *         /api/air/beacon     手机定时报到，顺带取收件箱与同步请求、上报书架目录
  *         /api/air/peers      电脑取在线设备、收件箱、同步请求
+ *         /api/air/lib        上报 / 读取某台设备的书架目录（资料同步用）
  *         /api/air/packet     建包 / 传页 / 收尾
  *         /api/air/inbox      收件箱
  *         /api/air/request    发送 / 接收 / 完全同步的握手
@@ -252,6 +253,29 @@ function airRequests() {
   return readJSON(path.join(airRoot(), 'requests.json'), {});
 }
 
+/* 每台设备上报的「书架目录」：资料同步前先看对方有哪些书 */
+function airLibFile(id) {
+  return path.join(airRoot(), 'libs', `${id}.json`);
+}
+
+function airLib(id) {
+  const rec = readJSON(airLibFile(id), null);
+  return rec && Array.isArray(rec.lib) ? rec : null;
+}
+
+function saveAirLib(id, lib) {
+  const slim = lib.slice(0, 4000).map((item) => ({
+    id: String((item && item.id) || '').slice(0, 96),
+    title: String((item && item.title) || '').slice(0, 200),
+    seriesId: String((item && item.seriesId) || '').slice(0, 96),
+    seriesTitle: String((item && item.seriesTitle) || '').slice(0, 200),
+    volumeNo: Number((item && item.volumeNo) || 0),
+    pageCount: Number((item && item.pageCount) || 0),
+  })).filter((item) => item.id);
+  writeJSONAtomic(airLibFile(id), { at: Date.now(), lib: slim });
+  return slim.length;
+}
+
 function saveAirRequests(map) {
   writeJSONAtomic(path.join(airRoot(), 'requests.json'), map);
 }
@@ -330,11 +354,28 @@ async function handleAir(req, res, pathname, url) {
   }
 
   if (pathname === '/api/air/beacon' && req.method === 'POST') {
-    const body = await readJSONBody(req, 8 * 1024);
+    const body = await readJSONBody(req, 1024 * 1024);
     const id = String(body.deviceId || '');
     if (!idOk(id)) { sendJSON(res, 400, { error: 'bad device' }); return; }
     touchPresence(id, body.name, body.kind);
+    if (Array.isArray(body.lib)) saveAirLib(id, body.lib);
     sendJSON(res, 200, airSnapshot(id, device.id));
+    return;
+  }
+
+  if (pathname === '/api/air/lib') {
+    if (req.method === 'POST') {
+      const body = await readJSONBody(req, 1024 * 1024);
+      const id = String(body.deviceId || '');
+      if (!idOk(id) || !Array.isArray(body.lib)) { sendJSON(res, 400, { error: 'bad lib' }); return; }
+      const count = saveAirLib(id, body.lib);
+      sendJSON(res, 200, { ok: true, count });
+      return;
+    }
+    const asked = String(url.searchParams.get('deviceId') || '');
+    if (!idOk(asked)) { sendJSON(res, 400, { error: 'bad device' }); return; }
+    const rec = airLib(asked);
+    sendJSON(res, 200, { deviceId: asked, at: rec ? rec.at : 0, lib: rec ? rec.lib : null });
     return;
   }
 
