@@ -90,7 +90,7 @@ export async function readZipImages(file, onProgress) {
       } else {
         try {
           const lh = localOffset;
-          if (view.getUint32(lh, true) !== 0x04034b50) throw new Error('本地头损坏');
+          if (view.getUint32(lh, true) !== 0x04034b50) throw new Error(t('zip.badHead'));
           const lNameLen = view.getUint16(lh + 26, true);
           const lExtraLen = view.getUint16(lh + 28, true);
           const start = lh + 30 + lNameLen + lExtraLen;
@@ -100,7 +100,7 @@ export async function readZipImages(file, onProgress) {
             blob = raw;
           } else {
             if (typeof DecompressionStream === 'undefined') {
-              throw new Error('当前环境不支持 deflate 解压');
+              throw new Error(t('zip.noDeflate'));
             }
             const stream = raw.stream().pipeThrough(new DecompressionStream('deflate-raw'));
             blob = await new Response(stream).blob();

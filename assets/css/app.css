@@ -2268,7 +2268,8 @@ body.wm-open .rd-bar { opacity: .18; pointer-events: none; }
   .rd-edit-head b { font-size: 14px; }
   .rd-edit-kicker { display: none; }
   #rd-edit-clearsel { display: none; }
-  .rd-edit-acts .rd-chip { height: 26px; padding: 0 8px; font-size: 10.5px; }
+  .rd-edit-acts .rd-chip,
+  .rd-edit-tools .rd-chip { height: 26px; padding: 0 8px; font-size: 10.5px; }
   .rd-edit-tip { display: none; }
   .rd-edit-body, .rd-pick-body { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 9px; }
 }
@@ -2602,6 +2603,48 @@ body.is-dragging::after {
   filter: brightness(1.07);
 }
 body.is-dialog { overflow: hidden; }
+
+/* ---------- .manbox 导出 / 导入与更新公告 ---------- */
+.mbox-card { width: min(460px, 100%); max-height: calc(100vh - 48px); overflow-y: auto; }
+.mbox-card .confirm-card { width: min(460px, 100%); }
+.mbox-card h3 { margin-bottom: 6px; }
+.mbox-card > p { margin: 0 0 14px; }
+.mbox-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 14px;
+  max-height: 42vh;
+  overflow-y: auto;
+}
+.mbox-opt {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.mbox-opt:hover { background: var(--surface-sunken); }
+.mbox-opt.is-fixed { cursor: default; opacity: .82; }
+.mbox-opt span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mbox-opt b { font-size: 12.5px; font-weight: 600; }
+.mbox-opt i { font-style: normal; font-size: 10.5px; color: var(--text-3); line-height: 1.5; }
+.mbox-opt input { flex: 0 0 auto; width: 15px; height: 15px; accent-color: var(--accent); }
+.mbox-pass .field { margin-bottom: 10px; }
+.mbox-pass input { height: 34px; }
+#mbox-hint { min-height: 16px; margin: 0 0 4px; }
+.update-notes {
+  max-height: 42vh;
+  overflow-y: auto;
+  margin: 4px 0 6px;
+  padding: 2px 2px 2px 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 
 /* 阅读器顶部：时钟与桌面窗口按钮 */
 .rd-clock {

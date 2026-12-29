@@ -7,7 +7,8 @@ import {
 } from './db.js';
 import { prefs, savePrefs } from './prefs.js';
 import { t, tf, currentLang } from './i18n.js';
-import { shelfOrder } from './library.js';
+import { shelfOrder, BLANK_IMG } from './library.js';
+import { displayTitle } from './titles.js';
 
 const PORT = 8123;
 
@@ -1804,9 +1805,10 @@ function renderBooks() {
       const img = document.createElement('img');
       img.alt = '';
       img.draggable = false;
+      img.src = BLANK_IMG;
       card.querySelector('.lan-bookcard-cover').appendChild(img);
       paintBookCover(comic, img);
-      card.querySelector('b').textContent = comic.title || t('common.untitled');
+      card.querySelector('b').textContent = displayTitle(comic.title, t('common.untitled'));
       card.querySelector('i').textContent = meta;
       card.addEventListener('click', () => {
         const next = !S.pickedBooks.has(comic.id);
@@ -1821,7 +1823,7 @@ function renderBooks() {
     row.className = `lan-book${on ? ' is-on' : ''}`;
     row.dataset.bookId = comic.id;
     row.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''} /><span class="lan-book-txt"><b></b><i></i></span>${bookBadge(comic)}`;
-    row.querySelector('b').textContent = comic.title || t('common.untitled');
+    row.querySelector('b').textContent = displayTitle(comic.title, t('common.untitled'));
     row.querySelector('i').textContent = meta;
     const box = row.querySelector('input');
     box.addEventListener('change', () => {

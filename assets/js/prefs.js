@@ -25,6 +25,10 @@ export const PREFS_DEFAULT = {
   privacyTitle: false,
   privacyTags: false,
   serialAsTitle: false,
+  // 书名翻译：按界面语言翻译外文书名，结果缓存在本机
+  translateTitles: false,
+  // 启动时检查更新
+  updateCheck: true,
   ocrLang: 'jpn+eng',
   mtProvider: 'auto',
   trCover: true,

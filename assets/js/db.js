@@ -253,6 +253,13 @@ export async function listTr(comicId) {
   return rows.map((row) => row.idx).sort((a, b) => a - b);
 }
 
+/* 导出备份时要拿到整段译文，而不只是页号 */
+export async function getAllTr(comicId) {
+  const store = await tx('tr');
+  const rows = await wrap(store.getAll(pageRange(comicId)));
+  return rows.sort((a, b) => a.idx - b.idx);
+}
+
 /* ---------- colorpages：AI 上色后的整页图 ---------- */
 export async function getColorPage(comicId, idx) {
   const store = await tx('colorpages');

@@ -23,6 +23,22 @@ let ortPromise = null;
 let sessionPromise = null;
 let modelMemo = null;
 
+/* 备份 / 迁移：把上色模型原样带走，新设备导入后不用重新下载 */
+export async function exportColorModel() {
+  const buf = await getKV(MODEL_KEY, null).catch(() => null);
+  if (!buf || buf.byteLength !== MODEL_BYTES) return null;
+  return buf;
+}
+
+export async function importColorModel(buf) {
+  if (!buf || buf.byteLength !== MODEL_BYTES) return false;
+  await setKV(MODEL_KEY, buf);
+  await setKV(MODEL_META_KEY, { bytes: buf.byteLength, sha: MODEL_SHA256, at: Date.now(), url: 'manbox-backup' });
+  modelMemo = buf;
+  sessionPromise = null;
+  return true;
+}
+
 /* ---------- 运行时 ---------- */
 function loadScript(url) {
   return new Promise((resolve, reject) => {

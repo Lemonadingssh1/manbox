@@ -1,16 +1,18 @@
 /* 应用入口：导航、主题、设置、PWA、原生窗口桥 */
-import { $, $$, toast, setSelector, blobToDataURL, download, fmtDate, confirmDialog, enhanceSelects } from './ui.js';
+import { $, $$, toast, setSelector, confirmDialog, enhanceSelects, busyStart, busyProgress, busyEnd, fmtBytes } from './ui.js';
 import { loadPrefs, prefs, savePrefs } from './prefs.js';
-import { initLibrary, refresh, isDetailOpen, closeDetail, applyReadingProgress } from './library.js';
+import { initLibrary, refresh, isDetailOpen, closeDetail, applyReadingProgress, refreshTitles } from './library.js';
 import { initReader, isReaderOpen, closeReader } from './reader.js';
 import { initSync } from './sync.js';
-import { listComics, clearAll, clearColorPages } from './db.js';
+import { clearAll, clearColorPages } from './db.js';
+import { exportLibrary, importLibrary } from './backup.js';
+import { checkUpdate, initUpdateDialog } from './update.js';
 import { detectCore, coreAvailable } from './core.js';
 import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.4.4';
+const APP_VERSION = '1.4.5';
 let currentView = 'library';
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
@@ -93,6 +95,21 @@ function bindSettings() {
       $('#tb-page').textContent = PAGE_NAMES()[currentView] || '';
       window.dispatchEvent(new CustomEvent('manbox:lang'));
     });
+  }
+
+  const translateTitles = $('#pref-translate-titles');
+  if (translateTitles) {
+    translateTitles.checked = !!prefs().translateTitles;
+    translateTitles.addEventListener('change', async () => {
+      await savePrefs({ translateTitles: translateTitles.checked });
+      refreshTitles();
+    });
+  }
+
+  const updateCheck = $('#pref-update-check');
+  if (updateCheck) {
+    updateCheck.checked = prefs().updateCheck !== false;
+    updateCheck.addEventListener('change', () => savePrefs({ updateCheck: updateCheck.checked }));
   }
 
   setSelector($('#pref-mode'), prefs().mode || 'ltr');
@@ -395,28 +412,122 @@ function bindCore() {
   check();
 }
 
+/* ---------- .manbox 导出 / 导入 ---------- */
+let mboxMode = 'export';
+let mboxImportFile = null;
+
+function openMboxDialog(mode) {
+  mboxMode = mode;
+  const dlg = $('#mbox');
+  const scrim = $('#mbox-scrim');
+  if (!dlg || !scrim) return;
+  $('#mbox-title').textContent = t(mode === 'export' ? 'manbox.exportTitle' : 'manbox.importTitle');
+  $('#mbox-sub').textContent = t(mode === 'export' ? 'manbox.exportSub' : 'manbox.importSub');
+  $('#mbox-opts').hidden = mode !== 'export';
+  $('#mbox-pass2-field').hidden = mode !== 'export';
+  $('#mbox-ok').textContent = t(mode === 'export' ? 'manbox.export' : 'manbox.import');
+  $('#mbox-hint').textContent = '';
+  $('#mbox-pass').value = '';
+  $('#mbox-pass2').value = '';
+  scrim.hidden = false;
+  dlg.hidden = false;
+  requestAnimationFrame(() => {
+    scrim.classList.add('is-open');
+    dlg.classList.add('is-open');
+    $('#mbox-pass').focus();
+  });
+  document.body.classList.add('is-dialog');
+}
+
+function closeMboxDialog() {
+  const dlg = $('#mbox');
+  const scrim = $('#mbox-scrim');
+  if (dlg) { dlg.classList.remove('is-open'); dlg.hidden = true; }
+  if (scrim) { scrim.classList.remove('is-open'); scrim.hidden = true; }
+  document.body.classList.remove('is-dialog');
+  mboxImportFile = null;
+}
+
+async function runMboxExport() {
+  const password = $('#mbox-pass').value;
+  const again = $('#mbox-pass2').value;
+  const hint = $('#mbox-hint');
+  if (password.length < 4) { hint.textContent = t('manbox.passShort'); return; }
+  if (password !== again) { hint.textContent = t('manbox.passDiff'); return; }
+  const options = {
+    progress: $('#mbox-opt-progress').checked,
+    settings: $('#mbox-opt-settings').checked,
+    titles: $('#mbox-opt-titles').checked,
+    caches: $('#mbox-opt-caches').checked,
+    model: $('#mbox-opt-model').checked,
+  };
+  closeMboxDialog();
+  busyStart(t('manbox.exporting'), t('manbox.exportWait'));
+  try {
+    const res = await exportLibrary({
+      password,
+      options,
+      appVersion: APP_VERSION,
+      onProgress: (done, total) => busyProgress(total ? (done / total) * 100 : 0, tf('manbox.exportProgress', { done, total })),
+    });
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(res.blob);
+    a.download = `Manbox-${APP_VERSION}-${stamp}.manbox`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 6000);
+    busyEnd();
+    toast(tf('manbox.exportDone', { n: res.comics, size: fmtBytes(res.bytes) }), 4200);
+  } catch (e) {
+    busyEnd();
+    toast(tf('manbox.exportFail', { msg: e.message }), 5200);
+  }
+}
+
+async function runMboxImport() {
+  if (!mboxImportFile) return;
+  const password = $('#mbox-pass').value;
+  const hint = $('#mbox-hint');
+  if (!password) { hint.textContent = t('manbox.passEmpty'); return; }
+  const file = mboxImportFile;
+  closeMboxDialog();
+  busyStart(t('manbox.importing'), t('manbox.importWait'));
+  try {
+    const res = await importLibrary(file, password, {
+      onProgress: (done, total) => busyProgress(total ? (done / total) * 100 : 0, tf('manbox.importProgress', { done, total })),
+    });
+    busyEnd();
+    toast(tf('manbox.importDone', { n: res.imported, s: res.skipped }), 4600);
+    setTimeout(() => location.reload(), 900);
+  } catch (e) {
+    busyEnd();
+    toast(tf('manbox.importFail', { msg: e.message }), 5600);
+  }
+}
+
 function bindData() {
-  $('#btn-export').addEventListener('click', async () => {
-    try {
-      const list = await listComics();
-      const out = [];
-      for (const c of list) {
-        out.push({
-          id: c.id, title: c.title, author: c.author, tags: c.tags, serial: c.serial,
-          desc: c.desc, pageCount: c.pageCount, bytes: c.bytes,
-          createdAt: c.createdAt, updatedAt: c.updatedAt, readAt: c.readAt,
-          lastPage: c.lastPage, progress: c.progress, mode: c.mode, fit: c.fit,
-          seriesId: c.seriesId, seriesTitle: c.seriesTitle, volumeNo: c.volumeNo, multiVolume: c.multiVolume,
-          cover: c.cover ? await blobToDataURL(c.cover) : null,
-        });
-      }
-      const payload = { app: 'manbox', version: 1, exportedAt: Date.now(), comics: out };
-      download(`manbox-index-${fmtDate(Date.now()).replace(/\./g, '')}.json`,
-        new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
-      toast(t('main.exportDone'), 3600);
-    } catch (e) {
-      toast(tf('main.exportFail', { msg: e.message }));
-    }
+  $('#btn-export').addEventListener('click', () => openMboxDialog('export'));
+  $('#btn-import').addEventListener('click', () => $('#manbox-file').click());
+  $('#manbox-file').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    mboxImportFile = file;
+    openMboxDialog('import');
+  });
+  $('#mbox-cancel').addEventListener('click', closeMboxDialog);
+  $('#mbox-scrim').addEventListener('click', closeMboxDialog);
+  $('#mbox-pass2').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && mboxMode === 'export') runMboxExport();
+  });
+  $('#mbox-pass').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    if (mboxMode === 'export') $('#mbox-pass2').focus();
+    else runMboxImport();
+  });
+  $('#mbox-ok').addEventListener('click', () => {
+    if (mboxMode === 'export') runMboxExport();
+    else runMboxImport();
   });
 
   $('#btn-clear').addEventListener('click', async () => {
@@ -583,6 +694,12 @@ async function boot() {
 
   nav('library');
   installBackHandler();
+
+  // 更新检查：等书架、同步都就绪后再问一次 GitHub，别抢首屏
+  initUpdateDialog();
+  if (prefs().updateCheck !== false) {
+    setTimeout(() => { checkUpdate(APP_VERSION); }, 2800);
+  }
 
   // Esc 关闭抽屉（阅读器打开时保留）
   document.addEventListener('keydown', (e) => {

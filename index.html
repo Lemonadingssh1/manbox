@@ -36,16 +36,16 @@
       <span class="tb-page" id="tb-page">书架</span>
     </div>
     <div class="tb-right">
-      <button class="cap cap-portrait" id="cap-portrait" title="竖屏模式（手机比例窗口）" aria-label="竖屏模式">
+      <button class="cap cap-portrait" id="cap-portrait" title="竖屏模式（手机比例窗口）" aria-label="竖屏模式" data-i18n-title="reader.portrait" data-i18n-aria="reader.portrait">
         <svg viewBox="0 0 10 10"><rect x="3.1" y="1.1" width="3.8" height="7.8" rx="0.9" fill="none" stroke="currentColor" stroke-width="1"/></svg>
       </button>
-      <button class="cap" id="cap-min" title="最小化" aria-label="最小化">
+      <button class="cap" id="cap-min" title="最小化" aria-label="最小化" data-i18n-title="reader.minimize" data-i18n-aria="reader.minimize">
         <svg viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1"/></svg>
       </button>
-      <button class="cap" id="cap-max" title="最大化" aria-label="最大化">
+      <button class="cap" id="cap-max" title="最大化" aria-label="最大化" data-i18n-title="reader.maximize" data-i18n-aria="reader.maximize">
         <svg viewBox="0 0 10 10"><rect x="1.2" y="1.2" width="7.6" height="7.6" fill="none" stroke="currentColor" stroke-width="1"/></svg>
       </button>
-      <button class="cap cap-close" id="cap-close" title="关闭" aria-label="关闭">
+      <button class="cap cap-close" id="cap-close" title="关闭" aria-label="关闭" data-i18n-title="reader.close" data-i18n-aria="reader.close">
         <svg viewBox="0 0 10 10"><path d="M1.4 1.4l7.2 7.2M8.6 1.4L1.4 8.6" stroke="currentColor" stroke-width="1"/></svg>
       </button>
     </div>
@@ -54,7 +54,7 @@
   <div class="shell">
 
     <!-- ── 导航 ── -->
-    <nav class="nav" aria-label="主导航">
+    <nav class="nav" aria-label="主导航" data-i18n-aria="a11y.mainNav">
       <div class="nav-top">
         <button class="nav-item is-active" data-nav="library">
           <svg viewBox="0 0 24 24" fill="none"><path d="M4 5.2h5v13.6H4zM10.4 5.2h4.2v13.6h-4.2zM16 6.3l4-.9 2.9 13.1-4 .9z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
@@ -102,7 +102,7 @@
               <svg viewBox="0 0 24 24" fill="none"><circle cx="10.6" cy="10.6" r="5.6" stroke="currentColor" stroke-width="1.5"/><path d="m15 15 4.2 4.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
               <input id="search" type="search" placeholder="搜索书名、作者或标签" data-i18n-ph="library.search" autocomplete="off" />
             </label>
-            <div class="selector" id="view-seg" role="tablist" aria-label="书架视图">
+            <div class="selector" id="view-seg" role="tablist" aria-label="书架视图" data-i18n-aria="a11y.libraryView">
               <span class="selector-pill" aria-hidden="true"></span>
               <button class="is-on" data-view="grid" role="tab" data-i18n="view.grid">书封</button>
               <button data-view="shelf" role="tab" data-i18n="view.shelf">书脊</button>
@@ -122,7 +122,7 @@
             </button>
             <div class="sortsel-pop" id="lib-sort-pop" role="listbox" hidden></div>
           </div>
-          <button class="sort-dir" id="lib-sort-dir" type="button" aria-label="切换升序或降序" title="升序 / 降序">↓</button>
+          <button class="sort-dir" id="lib-sort-dir" type="button" aria-label="切换升序或降序" title="升序 / 降序" data-i18n-aria="a11y.sortDir" data-i18n-title="a11y.sortDir">↓</button>
           <div class="tag-picker" id="tag-picker" hidden>
             <button class="tag-trigger" id="tag-trigger" type="button" aria-haspopup="true" aria-expanded="false">
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.6 6.2h9.2M4.6 10.6h6.4M4.6 15h11.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M16.8 16.2v4.2M14.7 18.3h4.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -197,7 +197,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.4.4 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.4.5 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -224,7 +224,7 @@
           <div class="lan-inbox" id="lan-inbox"></div>
         </section>
 
-        <div class="lan-modes" id="lan-modes" role="tablist" aria-label="同步方式">
+        <div class="lan-modes" id="lan-modes" role="tablist" aria-label="同步方式" data-i18n-aria="a11y.syncMode">
           <button class="lan-mode is-on" data-mode="send" role="tab" aria-selected="true">
             <span class="lan-mode-ic">
               <svg viewBox="0 0 24 24" fill="none"><path d="M13.8 6.2h4v4M17.8 6.2l-6.4 6.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.4 5.8H6.2A1.7 1.7 0 0 0 4.5 7.5v10.3a1.7 1.7 0 0 0 1.7 1.7h10.3a1.7 1.7 0 0 0 1.7-1.7v-4.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
@@ -260,7 +260,7 @@
                 <svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4.6" width="18" height="11.6" rx="1.8" stroke="currentColor" stroke-width="1.5"/><path d="M8.6 20h6.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
               </span>
               <span class="lan-me-txt">
-                <input id="lan-me-name" class="lan-name" type="text" maxlength="32" spellcheck="false" aria-label="设备名字" />
+                <input id="lan-me-name" class="lan-name" type="text" maxlength="32" spellcheck="false" aria-label="设备名字" data-i18n-aria="a11y.deviceName" />
                 <i id="lan-me-sub" data-i18n="sync.thisDeviceName">这台设备</i>
               </span>
               <span class="lan-me-tag" data-i18n="sync.thisDevice">本机</span>
@@ -322,7 +322,7 @@
               <div class="lan-books-head">
                 <label class="lan-check"><input type="checkbox" id="lan-all-books" checked /> <span data-i18n="sync.all">全选</span></label>
                 <span id="lan-books-note"></span>
-                <div class="lan-bookseg" id="lan-book-view" role="tablist" aria-label="选书视图">
+                <div class="lan-bookseg" id="lan-book-view" role="tablist" aria-label="选书视图" data-i18n-aria="a11y.bookView">
                   <button type="button" class="is-on" data-bview="list" role="tab" aria-selected="true" data-i18n="sync.viewList">列表</button>
                   <button type="button" data-bview="cover" role="tab" aria-selected="false" data-i18n="sync.viewCover">封面</button>
                 </div>
@@ -427,7 +427,12 @@
                 <span class="selector-pill" aria-hidden="true"></span>
                 <button data-value="zh" class="is-on">中文</button>
                 <button data-value="en">English</button>
+                <button data-value="ja">日本語</button>
               </div>
+            </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="settings.translateTitles">翻译书名</b><i data-i18n="settings.translateTitlesHint">把与界面语言不同的书名翻成当前语言，译文缓存在本机，下次不用再翻。</i></span>
+              <input type="checkbox" id="pref-translate-titles" class="switch" />
             </div>
           </section>
 
@@ -625,9 +630,11 @@
               <div><b id="data-pages">0</b><i data-i18n="settings.dataPages">页数</i></div>
             </div>
             <div class="btn-row">
-              <button class="btn" id="btn-export" data-i18n="settings.export">导出备份</button>
+              <button class="btn" id="btn-export" data-i18n="settings.export">导出 .manbox</button>
+              <button class="btn" id="btn-import" data-i18n="settings.import">导入 .manbox</button>
               <button class="btn danger" id="btn-clear" data-i18n="settings.clear">清空本机数据</button>
             </div>
+            <input id="manbox-file" type="file" accept=".manbox" hidden />
           </section>
 
           <section class="card" id="storage-card" hidden>
@@ -636,7 +643,7 @@
               <p data-i18n="settings.storageHint">桌面版可以把整套书库放到你指定的磁盘，迁移后自动重启。</p>
             </div>
             <div class="storage-path">
-              <input id="storage-input" type="text" spellcheck="false" autocomplete="off" aria-label="漫画存储目录路径" placeholder="D:\Manbox" />
+              <input id="storage-input" type="text" spellcheck="false" autocomplete="off" aria-label="漫画存储目录路径" data-i18n-aria="a11y.storagePath" placeholder="D:\Manbox" />
             </div>
             <div class="btn-row">
               <button class="btn" id="storage-apply" data-i18n="settings.storageApply">按这个路径迁移</button>
@@ -652,13 +659,17 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.4.4</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.4.5</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
               <li><b data-i18n="about.color">上色</b><span data-i18n="about.colorText">manga-colorization ONNX 模型在本机把黑白页转彩色，结果按页缓存</span></li>
               <li><b data-i18n="about.sync">同步</b><span data-i18n="about.syncText">同一 Wi-Fi 直接对传，发送 / 接收 / 完全同步，不用账号也没有同步码</span></li>
             </ul>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="settings.updateCheck">检查更新</b><i data-i18n="settings.updateCheckHint">启动时看看 GitHub 上有没有新版本，有就弹出更新公告。</i></span>
+              <input type="checkbox" id="pref-update-check" class="switch" checked />
+            </div>
           </section>
         </div>
       </section>
@@ -667,7 +678,7 @@
   </div>
 
   <!-- 移动端底栏 -->
-  <nav class="tabbar" aria-label="移动导航">
+  <nav class="tabbar" aria-label="移动导航" data-i18n-aria="a11y.mobileNav">
     <button class="tab is-active" data-nav="library">
       <svg viewBox="0 0 24 24" fill="none"><path d="M4 5.2h5v13.6H4zM10.4 5.2h4.2v13.6h-4.2zM16 6.3l4-.9 2.9 13.1-4 .9z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg><span data-i18n="nav.library">书架</span>
     </button>
@@ -687,15 +698,15 @@
 
   <!-- 详情抽屉 -->
   <div class="scrim" id="scrim" hidden></div>
-  <aside class="sheet" id="sheet" aria-label="漫画详情" hidden>
-    <button class="sheet-close" id="sheet-close" aria-label="关闭">
+  <aside class="sheet" id="sheet" aria-label="漫画详情" data-i18n-aria="a11y.detail" hidden>
+    <button class="sheet-close" id="sheet-close" aria-label="关闭" data-i18n-aria="a11y.close">
       <svg viewBox="0 0 24 24" fill="none"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
     </button>
     <div class="sheet-body" id="sheet-body"></div>
   </aside>
 
   <!-- 阅读器 -->
-  <section class="reader" id="reader" hidden aria-label="阅读器">
+  <section class="reader" id="reader" hidden aria-label="阅读器" data-i18n-aria="a11y.reader">
     <div class="rd-progress"><i id="rd-progress-bar"></i></div>
 
     <header class="rd-bar rd-top" id="rd-top">
@@ -775,7 +786,7 @@
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.6" y="4.4" width="16.8" height="15.2" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M8.4 8.6h7.2M8.4 12h7.2M8.4 15.4h4.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
           <span class="rd-tool-lbl" data-i18n="reader.edit">编辑</span>
         </button>
-        <button class="rd-tool accent" id="rd-trans" title="翻译本页">
+        <button class="rd-tool accent" id="rd-trans" title="翻译本页" data-i18n-title="a11y.translatePage">
           <svg viewBox="0 0 24 24" fill="none"><path d="M4 6h9M8.5 6c0 4.6-1.6 8.2-4.5 10.5M11 6c-.6 5-3.7 9.5-7 11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="m13 19 3.4-8.4L19.8 19M14.1 16.4h4.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span data-i18n="trans.badge">译</span>
         </button>
@@ -840,7 +851,6 @@
               <svg viewBox="0 0 10 10"><path d="M1.4 1.4l7.2 7.2M8.6 1.4L1.4 8.6" stroke="currentColor" stroke-width="1"/></svg>
             </button>
           </div>
-          <button class="rd-chip accent" id="rd-edit-close" type="button" data-i18n="edit2.done">完成</button>
         </div>
       </header>
       <div class="rd-edit-toolbar">
@@ -866,6 +876,7 @@
               <button type="button" data-clean="wm" data-scope="all" data-i18n="edit2.cleanWmAll">复原去水印（全部）</button>
             </div>
           </div>
+          <button class="rd-chip accent" id="rd-edit-close" type="button" data-i18n="edit2.done">完成</button>
         </div>
       </div>
       <p class="rd-edit-tip" data-i18n="edit2.hint2">点卡片选中页面；拖动或用卡片右下角箭头调整顺序。压缩会把 PNG 转成 JPEG，GIF 会跳过。</p>
@@ -936,6 +947,51 @@
       <div class="confirm-actions">
         <button class="btn" id="confirm-cancel" type="button">取消</button>
         <button class="btn danger" id="confirm-ok" type="button">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="dlg-scrim" id="mbox-scrim" hidden></div>
+  <div class="confirm" id="mbox" role="dialog" aria-modal="true" aria-labelledby="mbox-title" hidden>
+    <div class="confirm-card mbox-card">
+      <span class="confirm-kicker" id="mbox-kicker">.MANBOX</span>
+      <h3 id="mbox-title">导出书库</h3>
+      <p id="mbox-sub"></p>
+      <div class="mbox-opts" id="mbox-opts">
+        <label class="mbox-opt is-fixed"><span><b data-i18n="manbox.optBooks">漫画与元数据</b><i data-i18n="manbox.optBooksHint">书名、作者、标签、分卷、封面与所有原图（必选）</i></span><input type="checkbox" checked disabled /></label>
+        <label class="mbox-opt"><span><b data-i18n="manbox.optProgress">阅读进度</b><i data-i18n="manbox.optProgressHint">每本书读到第几页、阅读时间</i></span><input type="checkbox" id="mbox-opt-progress" checked /></label>
+        <label class="mbox-opt"><span><b data-i18n="manbox.optSettings">设置与偏好</b><i data-i18n="manbox.optSettingsHint">主题、语言、排序、筛选、翻译与上色设置</i></span><input type="checkbox" id="mbox-opt-settings" checked /></label>
+        <label class="mbox-opt"><span><b data-i18n="manbox.optTitles">书名翻译缓存</b><i data-i18n="manbox.optTitlesHint">已经翻好的书名，换设备不用再翻一次</i></span><input type="checkbox" id="mbox-opt-titles" checked /></label>
+        <label class="mbox-opt"><span><b data-i18n="manbox.optCaches">译文与彩漫缓存</b><i data-i18n="manbox.optCachesHint">轻量译文、本地译图与 AI 上色结果，体积较大</i></span><input type="checkbox" id="mbox-opt-caches" /></label>
+        <label class="mbox-opt"><span><b data-i18n="manbox.optModel">上色模型</b><i data-i18n="manbox.optModelHint">约 31 MB，导入后不用重新下载</i></span><input type="checkbox" id="mbox-opt-model" /></label>
+      </div>
+      <div class="mbox-pass" id="mbox-pass-fields">
+        <div class="field">
+          <label for="mbox-pass" data-i18n="manbox.password">密码</label>
+          <input id="mbox-pass" type="password" autocomplete="new-password" placeholder="••••••" />
+        </div>
+        <div class="field" id="mbox-pass2-field">
+          <label for="mbox-pass2" data-i18n="manbox.password2">再输一次</label>
+          <input id="mbox-pass2" type="password" autocomplete="new-password" placeholder="••••••" />
+        </div>
+      </div>
+      <p class="hint" id="mbox-hint"></p>
+      <div class="confirm-actions">
+        <button class="btn" id="mbox-cancel" type="button" data-i18n="manbox.cancel">取消</button>
+        <button class="btn accent" id="mbox-ok" type="button" data-i18n="manbox.export">导出</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="dlg-scrim" id="update-scrim" hidden></div>
+  <div class="confirm" id="update-dlg" role="dialog" aria-modal="true" aria-labelledby="update-title" hidden>
+    <div class="confirm-card mbox-card">
+      <span class="confirm-kicker">UPDATE</span>
+      <h3 id="update-title"></h3>
+      <div class="update-notes" id="update-notes"></div>
+      <div class="confirm-actions">
+        <button class="btn" id="update-later" type="button" data-i18n="update.later">稍后</button>
+        <button class="btn accent" id="update-go" type="button" data-i18n="update.go">去更新</button>
       </div>
     </div>
   </div>

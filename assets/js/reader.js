@@ -8,6 +8,7 @@ import { colorizeBlob, looksColored } from './colorize.js';
 import { openWatermark, closeWatermark, isWatermarkOpen, setWatermarkPagePicker, restoreWatermark } from './watermark.js';
 import { rebuildCover } from './cover.js';
 import { t, tf } from './i18n.js';
+import { displayTitle } from './titles.js';
 
 const S = {
   comic: null,
@@ -1427,7 +1428,7 @@ function updateHud() {
 function paintHeader(seg) {
   const s = seg || segAt(S.index).seg;
   const c = s.comic || S.comic;
-  if (el.name) el.name.textContent = c.title || t('common.untitled');
+  if (el.name) el.name.textContent = displayTitle(c.title, t('common.untitled'));
   if (el.sub) {
     el.sub.textContent = [c.author || t('common.anonymous'), c.serial ? tf('common.volume', { n: c.serial }) : tf('common.pages', { n: s.count })].join(' · ');
   }
@@ -2970,6 +2971,10 @@ function bind() {
 
   window.addEventListener('manbox:comic-deleted', (e) => {
     if (S.active && S.comic && e.detail.id === S.comic.id) closeReader();
+  });
+
+  window.addEventListener('manbox:titles-changed', () => {
+    if (S.active) paintHeader();
   });
 
   // 切换语言时更新阅读器里的动态文案

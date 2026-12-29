@@ -474,3 +474,90 @@ export function paintOverlay(pageEl, tr) {
     layer.appendChild(box);
   });
 }
+
+/* ---------- 标题翻译（书架 / 详情 / 阅读器抬头） ---------- */
+const TITLE_LANG_NAME = { zh: '简体中文', en: 'English', ja: '日本語' };
+
+function titleTarget(lang) {
+  return lang === 'en' ? 'en' : lang === 'ja' ? 'ja' : 'zh-CN';
+}
+
+async function googleTitlesTo(texts, lang) {
+  const tl = titleTarget(lang);
+  const out = [];
+  for (let i = 0; i < texts.length; i += 3) {
+    const batch = texts.slice(i, i + 3);
+    const got = await Promise.all(batch.map(async (text) => {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${tl}&dt=t&q=${encodeURIComponent(text)}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(tf('tr.fail', { n: res.status }));
+      const data = await res.json();
+      if (!Array.isArray(data) || !Array.isArray(data[0])) throw new Error(t('tr.badResponse'));
+      return data[0].map((seg) => (seg && seg[0]) || '').join('').trim();
+    }));
+    out.push(...got);
+  }
+  return out;
+}
+
+async function myMemoryTitlesTo(texts, lang) {
+  const pair = `auto|${titleTarget(lang)}`;
+  const out = [];
+  for (const text of texts) {
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${encodeURIComponent(pair)}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(tf('tr.fail', { n: res.status }));
+    const data = await res.json();
+    const dst = data && data.responseData && data.responseData.translatedText;
+    if (!dst) throw new Error(t('tr.emptyResponse'));
+    out.push(String(dst).trim());
+  }
+  return out;
+}
+
+async function aiTitlesTo(texts, lang) {
+  const p = prefs();
+  if (!p.aiBase || !p.aiKey) throw new Error(t('tr.needAi'));
+  const base = p.aiBase.replace(/\/+$/, '');
+  const name = TITLE_LANG_NAME[lang] || TITLE_LANG_NAME.zh;
+  const res = await fetch(`${base}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p.aiKey}` },
+    body: JSON.stringify({
+      model: p.aiModel || 'deepseek-chat',
+      temperature: 0.2,
+      messages: [
+        {
+          role: 'system',
+          content: `你是资深漫画标题译者。输入是 JSON 字符串数组，每项是一个漫画标题。请逐条译成自然的${name}，保持数组长度与顺序不变，只输出 JSON 数组本身，不要任何解释或代码块。`,
+        },
+        { role: 'user', content: JSON.stringify(texts) },
+      ],
+    }),
+  });
+  if (!res.ok) throw new Error(tf('tr.aiStatus', { n: res.status }));
+  const data = await res.json();
+  const content = data?.choices?.[0]?.message?.content || '';
+  const start = content.indexOf('[');
+  const end = content.lastIndexOf(']');
+  if (start < 0 || end < 0) throw new Error(t('tr.aiParse'));
+  const arr = JSON.parse(content.slice(start, end + 1));
+  if (!Array.isArray(arr)) throw new Error(t('tr.aiNotArray'));
+  return texts.map((_, i) => String(arr[i] || '').trim());
+}
+
+/* 把一批标题翻成目标语言；失败会抛错，由调用方决定是否下次再试 */
+export async function translateTitlesTo(texts, lang) {
+  const list = (texts || []).filter(Boolean);
+  if (!list.length) return [];
+  const provider = prefs().mtProvider || 'auto';
+  if (provider === 'offline') throw new Error(t('tr.offlineMiss'));
+  if (provider === 'ai') return aiTitlesTo(list, lang);
+  const errors = [];
+  try { return await googleTitlesTo(list, lang); } catch (e) { errors.push(e.message); }
+  try { return await myMemoryTitlesTo(list, lang); } catch (e) { errors.push(e.message); }
+  if (prefs().aiBase && prefs().aiKey) {
+    try { return await aiTitlesTo(list, lang); } catch (e) { errors.push(e.message); }
+  }
+  throw new Error(errors[0] || t('tr.offlineMiss'));
+}

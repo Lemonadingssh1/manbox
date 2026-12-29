@@ -1,5 +1,9 @@
 /* 轻量多语言：静态文案走 data-i18n，动态文案走 t() */
 
+/* jshint ignore:start */
+import ja from './i18n.ja.js';
+/* jshint ignore:end */
+
 const DICT = {
   zh: {
     'nav.library': '书架',
@@ -154,6 +158,8 @@ const DICT = {
     'zip.zip64': '暂不支持 ZIP64 格式，请重新压缩为普通 ZIP',
     'zip.noImages': '压缩包里没有找到图片',
     'zip.unsupportedImages': '压缩包里的图片格式暂不支持',
+    'zip.badHead': '压缩包内部结构损坏，请重新压缩后再试',
+    'zip.noDeflate': '当前环境不支持 deflate 解压',
     'import.unzip': '正在解包',
     'import.unzipNote': '共 {n} 页，正在放入书架…',
     'import.write': '写入第 {i} / {n} 页',
@@ -188,6 +194,8 @@ const DICT = {
     'settings.themeSystem': '跟随系统',
     'settings.lang': '语言',
     'settings.langHint': '界面语言，改完立即生效。',
+    'settings.translateTitles': '翻译书名',
+    'settings.translateTitlesHint': '把与界面语言不同的书名翻成当前语言，译文缓存在本机，下次不用再翻。',
     'settings.reading': '阅读',
     'settings.readingHint': '翻页方向与画面适配，打开新书时默认生效。',
     'settings.mode': '默认翻页方式',
@@ -276,8 +284,51 @@ const DICT = {
     'settings.dataSize': '本地占用',
     'settings.dataBooks': '藏书',
     'settings.dataPages': '页数',
-    'settings.export': '导出备份',
+    'settings.export': '导出 .manbox',
+    'settings.import': '导入 .manbox',
     'settings.clear': '清空本机数据',
+    'settings.updateCheck': '检查更新',
+    'settings.updateCheckHint': '启动时看看 GitHub 上有没有新版本，有就弹出更新公告。',
+    'manbox.exportTitle': '导出 .manbox',
+    'manbox.exportSub': '一个加密的 .manbox 文件装下整套书库；换设备导入就能接着读。图片按原字节打包，不重新压缩，画质不会掉。',
+    'manbox.importTitle': '导入 .manbox',
+    'manbox.importSub': '输入导出时设置的密码。导入会合并进当前书库，已有的同 id 漫画会跳过。',
+    'manbox.export': '导出',
+    'manbox.import': '导入',
+    'manbox.cancel': '取消',
+    'manbox.password': '密码（至少 4 位）',
+    'manbox.password2': '再输一次',
+    'manbox.passShort': '密码至少 4 位',
+    'manbox.passDiff': '两次输入的密码不一致',
+    'manbox.passEmpty': '请输入导出时设置的密码',
+    'manbox.optBooks': '漫画与元数据',
+    'manbox.optBooksHint': '书名、作者、标签、分卷、封面与所有原图（必选）',
+    'manbox.optProgress': '阅读进度',
+    'manbox.optProgressHint': '每本书读到第几页、阅读时间',
+    'manbox.optSettings': '设置与偏好',
+    'manbox.optSettingsHint': '主题、语言、排序、筛选、翻译与上色设置',
+    'manbox.optTitles': '书名翻译缓存',
+    'manbox.optTitlesHint': '已经翻好的书名，换设备不用再翻一次',
+    'manbox.optCaches': '译文与彩漫缓存',
+    'manbox.optCachesHint': '轻量译文、本地译图与 AI 上色结果，体积较大',
+    'manbox.optModel': '上色模型',
+    'manbox.optModelHint': '约 31 MB，导入后不用重新下载',
+    'manbox.exporting': '正在打包 .manbox',
+    'manbox.exportWait': '图片按原样打包，不会重新压缩',
+    'manbox.exportProgress': '{done} / {total}',
+    'manbox.exportDone': '已导出 {n} 本 · {size}',
+    'manbox.exportFail': '导出失败：{msg}',
+    'manbox.importing': '正在恢复 .manbox',
+    'manbox.importWait': '解密后逐本写回本机书库',
+    'manbox.importProgress': '{done} / {total}',
+    'manbox.importDone': '已导入 {n} 本，跳过 {s} 本',
+    'manbox.importFail': '导入失败：{msg}',
+    'manbox.badFile': '不是有效的 .manbox 文件',
+    'manbox.badPass': '密码不对，或者文件已经损坏',
+    'update.title': '发现新版本 {v}',
+    'update.later': '稍后',
+    'update.go': '去更新',
+    'update.noNotes': '这次更新没有附带说明，去发布页看看具体改了什么。',
     'settings.about': '关于漫匣',
     'about.desc': '一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。',
     'about.version': '版本',
@@ -359,6 +410,18 @@ const DICT = {
     'reader.info': '漫画信息',
     'reader.close': '关闭',
     'reader.portrait': '竖屏',
+    'a11y.mainNav': '主导航',
+    'a11y.libraryView': '书架视图',
+    'a11y.sortDir': '切换升序或降序',
+    'a11y.syncMode': '同步方式',
+    'a11y.deviceName': '设备名字',
+    'a11y.bookView': '选书视图',
+    'a11y.storagePath': '漫画存储目录路径',
+    'a11y.mobileNav': '移动导航',
+    'a11y.detail': '漫画详情',
+    'a11y.close': '关闭',
+    'a11y.reader': '阅读器',
+    'a11y.translatePage': '翻译本页',
     'reader.landscape': '横屏',
     'reader.minimize': '最小化',
     'reader.maximize': '最大化 / 窗口化',
@@ -829,6 +892,8 @@ const DICT = {
     'zip.zip64': 'ZIP64 is not supported — re-zip as a standard ZIP',
     'zip.noImages': 'No images found in the archive',
     'zip.unsupportedImages': 'Unsupported image format in the archive',
+    'zip.badHead': 'The ZIP structure is damaged — re-compress it and try again',
+    'zip.noDeflate': 'This environment cannot decompress deflate',
     'import.unzip': 'Unpacking',
     'import.unzipNote': '{n} pages — adding to the shelf…',
     'import.write': 'Writing page {i} / {n}',
@@ -863,6 +928,8 @@ const DICT = {
     'settings.themeSystem': 'System',
     'settings.lang': 'Language',
     'settings.langHint': 'Interface language, applied immediately.',
+    'settings.translateTitles': 'Translate titles',
+    'settings.translateTitlesHint': 'Translate titles that are not in the current language. Results are cached on this device.',
     'settings.reading': 'Reading',
     'settings.readingHint': 'Page direction and fit, used when a book opens.',
     'settings.mode': 'Default page flow',
@@ -951,8 +1018,51 @@ const DICT = {
     'settings.dataSize': 'Storage',
     'settings.dataBooks': 'Books',
     'settings.dataPages': 'Pages',
-    'settings.export': 'Export index',
+    'settings.export': 'Export .manbox',
+    'settings.import': 'Import .manbox',
     'settings.clear': 'Clear local data',
+    'settings.updateCheck': 'Check for updates',
+    'settings.updateCheckHint': 'Look for a newer release on GitHub at startup and show its notes.',
+    'manbox.exportTitle': 'Export .manbox',
+    'manbox.exportSub': 'One encrypted .manbox file holds the whole library. Import it on a new device and keep reading. Images are stored as-is, never re-compressed.',
+    'manbox.importTitle': 'Import .manbox',
+    'manbox.importSub': 'Enter the password used when exporting. Import merges into the current library and skips comics that already exist.',
+    'manbox.export': 'Export',
+    'manbox.import': 'Import',
+    'manbox.cancel': 'Cancel',
+    'manbox.password': 'Password (at least 4 characters)',
+    'manbox.password2': 'Repeat password',
+    'manbox.passShort': 'Use at least 4 characters',
+    'manbox.passDiff': 'The two passwords do not match',
+    'manbox.passEmpty': 'Enter the password used when exporting',
+    'manbox.optBooks': 'Comics & metadata',
+    'manbox.optBooksHint': 'Titles, authors, tags, volumes, covers and every original page (required)',
+    'manbox.optProgress': 'Reading progress',
+    'manbox.optProgressHint': 'Last page and reading time for each book',
+    'manbox.optSettings': 'Settings & preferences',
+    'manbox.optSettingsHint': 'Theme, language, sorting, filters, translation and colorization',
+    'manbox.optTitles': 'Translated titles',
+    'manbox.optTitlesHint': 'Already translated titles, so a new device does not translate again',
+    'manbox.optCaches': 'Translation & color caches',
+    'manbox.optCachesHint': 'Lightweight translations, local translated pages and colorized pages — large',
+    'manbox.optModel': 'Colorization model',
+    'manbox.optModelHint': 'About 31 MB, no re-download after import',
+    'manbox.exporting': 'Packing .manbox',
+    'manbox.exportWait': 'Images are packed as-is, without re-compression',
+    'manbox.exportProgress': '{done} / {total}',
+    'manbox.exportDone': 'Exported {n} books · {size}',
+    'manbox.exportFail': 'Export failed: {msg}',
+    'manbox.importing': 'Restoring .manbox',
+    'manbox.importWait': 'Decrypting and writing books back to this device',
+    'manbox.importProgress': '{done} / {total}',
+    'manbox.importDone': 'Imported {n} books, skipped {s}',
+    'manbox.importFail': 'Import failed: {msg}',
+    'manbox.badFile': 'Not a valid .manbox file',
+    'manbox.badPass': 'Wrong password, or the file is damaged',
+    'update.title': 'Version {v} is available',
+    'update.later': 'Later',
+    'update.go': 'Get update',
+    'update.noNotes': 'This release has no notes — open the release page to see what changed.',
     'settings.about': 'About Manbox',
     'about.desc': 'A quiet private comic room: no account, no recommendation feed. Bring your books in; it only remembers which page you reached.',
     'about.version': 'Version',
@@ -1034,6 +1144,18 @@ const DICT = {
     'reader.info': 'Book info',
     'reader.close': 'Close',
     'reader.portrait': 'Portrait',
+    'a11y.mainNav': 'Main navigation',
+    'a11y.libraryView': 'Library view',
+    'a11y.sortDir': 'Toggle ascending or descending',
+    'a11y.syncMode': 'Sync mode',
+    'a11y.deviceName': 'Device name',
+    'a11y.bookView': 'Book view',
+    'a11y.storagePath': 'Comic storage folder path',
+    'a11y.mobileNav': 'Mobile navigation',
+    'a11y.detail': 'Comic details',
+    'a11y.close': 'Close',
+    'a11y.reader': 'Reader',
+    'a11y.translatePage': 'Translate this page',
     'reader.landscape': 'Landscape',
     'reader.minimize': 'Minimize',
     'reader.maximize': 'Maximize / restore',
@@ -1353,6 +1475,8 @@ const DICT = {
   },
 };
 
+DICT.ja = ja;
+
 let current = 'zh';
 
 export function currentLang() {
@@ -1361,13 +1485,17 @@ export function currentLang() {
 
 export function setLang(lang) {
   current = DICT[lang] ? lang : 'zh';
-  document.documentElement.lang = current === 'en' ? 'en' : 'zh-CN';
+  document.documentElement.lang = current === 'en' ? 'en' : current === 'ja' ? 'ja' : 'zh-CN';
   applyI18n();
 }
 
 export function t(key, fallback = '') {
   const table = DICT[current] || DICT.zh;
-  return table[key] || DICT.zh[key] || fallback || key;
+  const own = table[key];
+  if (own) return own;
+  // 日文里个别没翻到的条目先用英文兜底，别把中文漏出来
+  if (current === 'ja' && DICT.en[key]) return DICT.en[key];
+  return DICT.zh[key] || fallback || key;
 }
 
 /** 用 {name} 占位替换 */

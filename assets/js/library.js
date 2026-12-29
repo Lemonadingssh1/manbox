@@ -15,6 +15,7 @@ import { prefs, savePrefs } from './prefs.js';
 import { parseAlbumFile } from './album.js';
 import { makeCover } from './cover.js';
 import { t, tf } from './i18n.js';
+import { displayTitle, ensureTitles, loadTitleCache } from './titles.js';
 
 let comics = [];
 let filtered = [];
@@ -36,6 +37,9 @@ function resetDragState() {
 }
 let editTags = [];
 
+/* 封面 data URL 还没转好时先放一张透明像素，避免 <img> 没有 src 而闪一下破图 */
+export const BLANK_IMG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 const continueLimit = 8;
 const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
 
@@ -44,17 +48,26 @@ function isWebPage(file) {
 }
 
 /* ---------- 工具 ---------- */
-/* 站点编号：标题里的 (C-97) / （C-97） / [C-97]，以及标签里的 C-97，都直接过滤掉 */
+/* 站点编号：标题里的 (C-97) / （C-97） / [C-97]，标题或标签里单独出现的 C-97，都直接过滤掉 */
 const SITE_ID_IN_TITLE = /[（(\[【]\s*[cC]\s*[-_ ]?\s*\d+\s*[）)\]】]/g;
 const SITE_ID_TAIL = /\s*[cC]\s*-\s*\d+\s*$/;
 const SITE_ID_TAG = /^[cC]\s*[-_ ]?\s*\d+$/;
+const SITE_ID_STANDALONE = /(^|[\s()[\]（）【】,，/|·_+])[cC]\s*-\s*\d+(?=$|[\s()[\]（）【】,，/|·_+])/g;
+/* 书名括号里带「汉化 / 翻译 / 机翻」的整段去掉，例如（某某汉化）、【机翻】 */
+const VOLUNTEER_BRACKET = /[（(【[][^）)】\]]{0,60}?(?:汉化|翻译|机翻)[^）)】\]]{0,60}?[）)】\]]/g;
 
 function stripSiteId(text) {
   return String(text || '')
     .replace(SITE_ID_IN_TITLE, ' ')
     .replace(SITE_ID_TAIL, '')
+    .replace(SITE_ID_STANDALONE, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+/* 书名清洗：先去掉汉化 / 机翻括号，再处理站点编号 */
+function stripTitleNoise(text) {
+  return stripSiteId(String(text || '').replace(VOLUNTEER_BRACKET, ' '));
 }
 
 function isSiteIdTag(tag) {
@@ -71,11 +84,11 @@ function cleanTags(list) {
   return out;
 }
 
-/* 旧数据里可能带着站点编号，读到就顺手清掉并写回 */
+/* 旧数据里可能带着站点编号或汉化组括号，读到就顺手清掉并写回 */
 function sanitizeComic(c) {
   if (!c) return false;
   let changed = false;
-  const title = stripSiteId(c.title || '');
+  const title = stripTitleNoise(c.title || '');
   if (title && title !== c.title) { c.title = title; changed = true; }
   const tags = cleanTags(c.tags);
   if (tags.length !== (c.tags || []).length || tags.some((tag, i) => tag !== c.tags[i])) {
@@ -94,7 +107,7 @@ function cleanTitle(name) {
     .trim();
   // 文件名里的 [汉化组] / [作者] 自动去掉，【】保持不变
   const stripped = raw.replace(/\[[^\]]*\]/g, ' ').replace(/\s{2,}/g, ' ').trim();
-  return stripSiteId(stripped || raw) || stripped || raw;
+  return stripTitleNoise(stripped || raw) || stripped || raw;
 }
 
 /* 书架上显示的名字：隐私模式可以换成序列号 */
@@ -103,7 +116,7 @@ function bookTitle(c, index = 0) {
     const s = String(c.serial || '').trim();
     return s || String(index + 1).padStart(2, '0');
   }
-  return c.title || t('common.untitled');
+  return displayTitle(c.title, t('common.untitled'));
 }
 
 /* ---------- 多卷漫画 ---------- */
@@ -112,7 +125,7 @@ function volumeNoOf(c) {
 }
 
 function seriesTitleOf(rep) {
-  return rep.seriesTitle || rep.title || t('common.untitled');
+  return displayTitle(rep.seriesTitle || rep.title, t('common.untitled'));
 }
 
 /* 书架上按系列分组：同一 seriesId 只出现一张卡 */
@@ -245,6 +258,7 @@ export async function refresh() {
   // 旧数据里的站点编号（C-xxx）读到就清掉，避免继续出现在书架与筛选里
   const dirty = comics.filter((c) => sanitizeComic(c));
   if (dirty.length) dirty.forEach((c) => { putComic(c).catch(() => {}); });
+  ensureTitles(titleTexts());
   applyFilter();
   renderNavCount();
   renderSettingsData();
@@ -312,8 +326,35 @@ async function patchSeriesCard(repId) {
       ? ` · ${tf('series.count', { n: count })} · ${tf('common.pages', { n: pages })}`
       : (g.rep.pageCount ? ` · ${tf('common.pages', { n: g.rep.pageCount })}` : '')}`;
   }
-  const badge = card.querySelector('.vol');
-  if (badge) badge.textContent = count > 1 ? tf('series.badge', { n: count }) : (g.rep.serial ? `VOL ${g.rep.serial}` : '');
+  // 刚用网页文件补的资料也要立刻出现在卡片上：序列号角标可能原本不存在，标签也要跟着换
+  const coverBox = card.querySelector('.book-cover');
+  const badgeText = count > 1 ? tf('series.badge', { n: count }) : (g.rep.serial ? `VOL ${g.rep.serial}` : '');
+  let badge = card.querySelector('.vol');
+  if (badgeText && coverBox) {
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'vol';
+      coverBox.insertBefore(badge, coverBox.querySelector('.book-progress') || coverBox.querySelector('.book-read'));
+    }
+    badge.textContent = badgeText;
+  } else if (badge) {
+    badge.remove();
+  }
+  const meta = card.querySelector('.book-meta');
+  let tagBox = meta ? meta.querySelector('.tags') : null;
+  const cardTags = [...new Set(g.volumes.flatMap((v) => v.tags || []))].slice(0, 2);
+  if (cardTags.length && meta) {
+    if (!tagBox) {
+      tagBox = document.createElement('div');
+      tagBox.className = 'tags';
+      meta.appendChild(tagBox);
+    }
+    tagBox.innerHTML = cardTags.map((tag, idx) => `<span class="tag ${idx ? 'neutral' : ''}">${esc(tag)}</span>`).join('');
+  } else if (tagBox) {
+    tagBox.remove();
+  }
+  const spine = document.querySelector(`.spine[data-id="${g.rep.id}"] .spine-title`);
+  if (spine) spine.textContent = shown;
   const img = card.querySelector('img[data-cover-key]');
   if (img) {
     const key = coverKey(g.rep);
@@ -378,7 +419,7 @@ function renderNavCount() {
   if (note) note.textContent = tf('common.books', { n: groups.length });
 }
 
-function applyFilter() {
+function applyFilter({ soft = false } = {}) {
   const q = ($('#search')?.value || '').trim().toLowerCase();
   // 隐私模式隐藏标签时，筛选也一并停用，避免书架莫名其妙变空
   const picked = prefs().privacyTags ? [] : (prefs().tagFilter || []).filter(Boolean);
@@ -396,6 +437,8 @@ function applyFilter() {
   filtered = orderComics(base);
   groups = groupComics(filtered);
   groups.sort((a, b) => compareComics(a.rep, b.rep));
+  // 勾选 / 取消筛选只是把不匹配的卡片藏起来，不重画整排封面，点起来才跟手
+  if (soft && applySoftFilter()) return;
   liveCovers = new Set();
   renderBooks();
   renderContinue();
@@ -404,6 +447,57 @@ function applyFilter() {
   renderTagPicker();
   renderAuthorPicker();
   updateSortUi();
+}
+
+/* 书架已经画好时，筛选只切换卡片的显示状态 */
+let renderedIds = new Set();
+
+function applySoftFilter() {
+  const cards = Array.from(document.querySelectorAll('#grid .book'));
+  if (groups.length && !cards.length) return false;
+  if (cards.length !== renderedIds.size) return false;
+  const byId = new Set(cards.map((c) => c.dataset.id));
+  if (![...renderedIds].every((id) => byId.has(id))) return false;
+  const ids = new Set(groups.map((g) => g.rep.id));
+  cards.forEach((card) => { card.hidden = !ids.has(card.dataset.id); });
+  document.querySelectorAll('#shelf .spine').forEach((sp) => { sp.hidden = !ids.has(sp.dataset.id); });
+  const add = document.querySelector('#grid .book-add');
+  if (add) add.hidden = !!($('#search')?.value || '').trim() || !groups.length;
+  renderEmpty();
+  renderContinue();
+  paintFilterSelection();
+  updateSortUi();
+  return true;
+}
+
+/* 只更新筛选弹层里的勾选状态与计数，不重建选项 */
+function paintFilterSelection() {
+  const tagSel = new Set(prefs().tagFilter || []);
+  $$('#tag-list .tag-opt').forEach((opt) => {
+    const on = tagSel.has(opt.dataset.tag);
+    opt.classList.toggle('is-on', on);
+    opt.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const tagCount = $('#tag-count');
+  if (tagCount) { tagCount.hidden = !tagSel.size; tagCount.textContent = String(tagSel.size); }
+  const tagTrigger = $('#tag-trigger');
+  if (tagTrigger) {
+    tagTrigger.classList.toggle('is-on', tagSel.size > 0);
+    tagTrigger.setAttribute('aria-label', tagSel.size ? tf('filter.selected', { n: tagSel.size }) : t('filter.tags'));
+  }
+  const authorSel = new Set(prefs().authorFilter || []);
+  $$('#author-list .tag-opt').forEach((opt) => {
+    const on = authorSel.has(opt.dataset.author);
+    opt.classList.toggle('is-on', on);
+    opt.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const authorCount = $('#author-count');
+  if (authorCount) { authorCount.hidden = !authorSel.size; authorCount.textContent = String(authorSel.size); }
+  const authorTrigger = $('#author-trigger');
+  if (authorTrigger) {
+    authorTrigger.classList.toggle('is-on', authorSel.size > 0);
+    authorTrigger.setAttribute('aria-label', authorSel.size ? tf('filter.selected', { n: authorSel.size }) : t('filter.author'));
+  }
 }
 
 /* 标签下拉：列出书库里所有标签，多选；选中的按使用次数排前面 */
@@ -537,7 +631,7 @@ function toggleAuthor(name) {
   const cur = [...(prefs().authorFilter || [])];
   const next = cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name];
   savePrefs({ authorFilter: next });
-  applyFilter();
+  applyFilter({ soft: true });
 }
 
 /* 手机端排序下拉：自绘按钮 + 菜单，不再用系统 select */
@@ -611,7 +705,7 @@ function toggleTag(name) {
   const cur = [...(prefs().tagFilter || [])];
   const next = cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name];
   savePrefs({ tagFilter: next });
-  applyFilter();
+  applyFilter({ soft: true });
 }
 
 function updateSortUi() {
@@ -667,7 +761,7 @@ function renderBooks() {
     return `
       <article class="book ${progress > 0.001 ? 'has-progress' : ''}" data-id="${g.rep.id}" tabindex="0" style="--d:${Math.min(i, 12) * 26}ms">
         <div class="book-cover">
-          ${g.rep.cover ? `<img data-cover-key="${coverKeyNow}"${coverSrc ? ` src="${coverSrc}"` : ''} alt="${esc(shown)}" loading="lazy" />` : ''}
+          ${g.rep.cover ? `<img data-cover-key="${coverKeyNow}"${coverSrc ? ` src="${coverSrc}"` : ` src="${BLANK_IMG}"`} alt="${esc(shown)}" loading="lazy" />` : ''}
           ${badge ? `<span class="vol">${esc(badge)}</span>` : ''}
           ${progress > 0.001 ? `<span class="book-progress"><i style="width:${Math.min(100, progress * 100)}%"></i></span>` : ''}
           <button class="book-read" data-read="${reading.id}" type="button">
@@ -708,6 +802,7 @@ function renderBooks() {
         <span class="spine-prog" style="height:${progress}%"></span>
       </button>`;
   }).join('');
+  renderedIds = new Set(groups.map((g) => g.rep.id));
 }
 
 function renderContinue() {
@@ -729,7 +824,7 @@ function renderContinue() {
     const contSrc = coverURL(c);
     return `
       <button class="cont-card" data-open="${c.id}" type="button">
-        ${c.cover ? `<img data-cover-key="${contKey}"${contSrc ? ` src="${contSrc}"` : ''} alt="" />` : ''}
+        ${c.cover ? `<img data-cover-key="${contKey}"${contSrc ? ` src="${contSrc}"` : ` src="${BLANK_IMG}"`} alt="" />` : ''}
         <span class="cont-txt">
           <b>${esc(volumeLabel(c))}</b>
           <i>${esc(tf('library.continueMeta', { p: (c.lastPage || 0) + 1, r: pct }))}</i>
@@ -785,7 +880,7 @@ export async function importFiles(fileList) {
 }
 
 export async function importZipBlob(blob, meta = {}) {
-  const title = stripSiteId(meta.title || cleanTitle(meta.name || t('import.untitled')));
+  const title = stripTitleNoise(meta.title || cleanTitle(meta.name || t('import.untitled')));
   busyStart(t('import.unzip'), title);
   const { images } = await readZipImages(blob, (done, total, name) => {
     busyProgress((done / Math.max(total, 1)) * 55, `${done} / ${total} · ${name}`);
@@ -1468,7 +1563,7 @@ function renderTagPills() {
 }
 
 function applyAlbumMeta(meta) {
-  if (meta.title && $('#ed-title')) $('#ed-title').value = stripSiteId(meta.title);
+  if (meta.title && $('#ed-title')) $('#ed-title').value = stripTitleNoise(meta.title);
   if (meta.serial && $('#ed-serial')) $('#ed-serial').value = meta.serial;
   if (meta.author && $('#ed-author')) $('#ed-author').value = meta.author;
   if (meta.publishedAt && $('#ed-pub')) $('#ed-pub').value = meta.publishedAt;
@@ -1508,7 +1603,7 @@ async function fillAlbumFile(file) {
 async function saveDetail(id) {
   const c = await getComic(id);
   if (!c) return;
-  const title = stripSiteId($('#ed-title')?.value.trim() || c.title);
+  const title = stripTitleNoise($('#ed-title')?.value.trim() || c.title);
   const author = $('#ed-author')?.value.trim() || '';
   const serial = $('#ed-serial')?.value.trim() || '';
   const publishedAt = $('#ed-pub')?.value.trim() || '';
@@ -1646,7 +1741,7 @@ function bindSheet() {
         await savePrefs({ tagFilter: [tag], authorFilter: [] });
         toast(tf('filter.appliedTag', { name: tag }), 2400);
       }
-      applyFilter();
+      applyFilter({ soft: true });
       return;
     }
     const btn = e.target.closest('[data-act]');
@@ -1738,7 +1833,7 @@ function bindToolbar() {
     e.target.value = '';
   });
 
-  $('#search').addEventListener('input', debounce(() => applyFilter(), 140));
+  $('#search').addEventListener('input', debounce(() => applyFilter({ soft: true }), 140));
 
   $('#lib-sort-btn')?.addEventListener('click', () => {
     const pop = $('#lib-sort-pop');
@@ -1775,7 +1870,7 @@ function bindToolbar() {
   });
   $('#tag-clear')?.addEventListener('click', () => {
     savePrefs({ tagFilter: [] });
-    applyFilter();
+    applyFilter({ soft: true });
   });
   $('#author-trigger')?.addEventListener('click', () => {
     const pop = $('#author-pop');
@@ -1797,7 +1892,7 @@ function bindToolbar() {
   });
   $('#author-clear')?.addEventListener('click', () => {
     savePrefs({ authorFilter: [] });
-    applyFilter();
+    applyFilter({ soft: true });
   });
   $('#sort-veil')?.addEventListener('click', () => closeSortPop());
   document.addEventListener('pointerdown', (e) => {
@@ -1901,6 +1996,50 @@ function bindToolbar() {
   });
 }
 
+/* 把书库里所有书名交给翻译队列（只在设置里开了「翻译书名」时生效） */
+function titleTexts() {
+  const out = [];
+  comics.forEach((c) => {
+    if (c.title) out.push(c.title);
+    if (c.seriesTitle) out.push(c.seriesTitle);
+  });
+  return out;
+}
+
+/* 译文陆续回来时，只改书名文字，不重画封面 */
+function paintTranslatedTitles() {
+  const byId = new Map(groups.map((g) => [g.rep.id, g]));
+  document.querySelectorAll('#grid .book').forEach((card) => {
+    const g = byId.get(card.dataset.id);
+    if (!g) return;
+    const shown = groupTitle(g);
+    const h3 = card.querySelector('.book-meta h3');
+    if (h3 && h3.textContent !== shown) { h3.textContent = shown; h3.title = shown; }
+    const img = card.querySelector('.book-cover img');
+    if (img) img.alt = shown;
+  });
+  document.querySelectorAll('#shelf .spine').forEach((sp) => {
+    const g = byId.get(sp.dataset.id);
+    if (!g) return;
+    const shown = groupTitle(g);
+    const label = sp.querySelector('.spine-title');
+    if (label) label.textContent = shown;
+    sp.title = shown;
+  });
+  renderContinue();
+  if (currentDetailId && !$('#ed-title')) {
+    getComic(currentDetailId).then(async (c) => {
+      if (c && currentDetailId && !$('#ed-title')) renderDetail(c, await volumesOf(c), { keepScroll: true });
+    }).catch(() => {});
+  }
+  window.dispatchEvent(new CustomEvent('manbox:titles-changed'));
+}
+
+export function refreshTitles() {
+  ensureTitles(titleTexts());
+  paintTranslatedTitles();
+}
+
 export async function initLibrary() {
   try { view = localStorage.getItem('manbox:view') || 'grid'; } catch (e) { view = 'grid'; }
   setSelector($('#view-seg'), view);
@@ -1910,6 +2049,7 @@ export async function initLibrary() {
   bindToolbar();
   bindBooks();
   bindSheet();
+  await loadTitleCache();
   await refresh();
   if (!comics.length) {
     $('#empty').hidden = false;
@@ -1920,8 +2060,12 @@ export async function initLibrary() {
     applyFilter();
     renderNavCount();
     renderSettingsData();
+    await loadTitleCache();
+    ensureTitles(titleTexts());
     if (!currentDetailId || $('#ed-title')) return;
     const c = await getComic(currentDetailId).catch(() => null);
     if (c && currentDetailId) renderDetail(c, await volumesOf(c));
   });
+
+  window.addEventListener('manbox:titles', paintTranslatedTitles);
 }
