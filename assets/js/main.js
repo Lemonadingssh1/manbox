@@ -1,5 +1,5 @@
 /* 应用入口：导航、主题、设置、PWA、原生窗口桥 */
-import { $, $$, toast, setSelector, blobToDataURL, download, fmtDate, confirmDialog } from './ui.js';
+import { $, $$, toast, setSelector, blobToDataURL, download, fmtDate, confirmDialog, enhanceSelects } from './ui.js';
 import { loadPrefs, prefs, savePrefs } from './prefs.js';
 import { initLibrary, refresh, isDetailOpen, closeDetail, applyReadingProgress } from './library.js';
 import { initReader, isReaderOpen, closeReader } from './reader.js';
@@ -10,7 +10,7 @@ import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
-const APP_VERSION = '1.4.3';
+const APP_VERSION = '1.4.4';
 let currentView = 'library';
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
@@ -225,6 +225,9 @@ function bindSettings() {
   // 本地核心（Koharu 流水线）只有桌面版有，其它端连这张设置卡都不该出现
   const coreCard = $('#core-card');
   if (coreCard && !coreAvailable()) coreCard.hidden = true;
+
+  // 设置页里的原生 select 全部换成自绘下拉，手机上不再弹出系统白色列表
+  enhanceSelects();
 }
 
 /* 漫画存储目录：只在桌面版出现 */
@@ -455,6 +458,10 @@ function bindElectron() {
     if (rdPortrait) {
       rdPortrait.title = state.portrait ? t('reader.landscape') : t('reader.portrait');
     }
+    const editPortrait = $('#rd-edit-portrait');
+    if (editPortrait) {
+      editPortrait.title = state.portrait ? t('reader.landscape') : t('reader.portrait');
+    }
   };
   const refreshState = () => {
     if (typeof bridge.windowState === 'function') {
@@ -483,6 +490,12 @@ function bindElectron() {
   $('#rd-win-min')?.addEventListener('click', () => bridge.window('minimize'));
   $('#rd-win-max')?.addEventListener('click', () => bridge.window('maximize').catch(() => {}).finally(refreshState));
   $('#rd-win-close')?.addEventListener('click', () => bridge.window('close'));
+
+  // 页面工作台里的同一组窗口按钮
+  $('#rd-edit-portrait')?.addEventListener('click', togglePortrait);
+  $('#rd-edit-min')?.addEventListener('click', () => bridge.window('minimize'));
+  $('#rd-edit-max')?.addEventListener('click', () => bridge.window('maximize').catch(() => {}).finally(refreshState));
+  $('#rd-edit-winclose')?.addEventListener('click', () => bridge.window('close'));
 
   if (typeof bridge.onWindowState === 'function') bridge.onWindowState(applyState);
   if (typeof bridge.onMaximizeChange === 'function') {

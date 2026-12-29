@@ -1085,6 +1085,57 @@ input:focus, select:focus, textarea:focus {
   padding-bottom: 0;
 }
 textarea:focus { padding-bottom: 7px; }
+
+/* 自绘下拉：原生 select 隐藏，外观与手机端底部弹层完全一致 */
+select.csel-native { display: none !important; }
+.csel { position: relative; }
+.csel-btn {
+  width: 100%;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 11px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--stroke);
+  border-bottom-color: var(--stroke-strong);
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--text);
+  text-align: left;
+  transition: border-color .12s, background-color .12s;
+}
+.csel-btn:hover { background: var(--surface-hover); }
+.csel-btn[aria-expanded="true"] {
+  background: var(--surface-solid);
+  border-color: var(--stroke-strong);
+  border-bottom: 2px solid var(--accent);
+  padding-bottom: 0;
+}
+.csel-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csel-caret {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  color: var(--text-3);
+  transition: transform .18s var(--ease), color .12s;
+}
+.csel-btn[aria-expanded="true"] .csel-caret { transform: rotate(180deg); color: var(--accent); }
+.csel-pop {
+  width: auto;
+  min-width: 220px;
+  max-width: min(92vw, 440px);
+  max-height: 60vh;
+  overflow-y: auto;
+}
+/* 手机上的底部弹层要铺满整行，不能被桌面端的宽度限制住 */
+.csel-pop.is-sheet {
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  max-height: 72vh;
+}
 .field-row { display: flex; gap: 8px; align-items: center; }
 .field-row.gap { gap: 12px; align-items: flex-start; }
 .field-row > input { flex: 1; }
@@ -1291,6 +1342,22 @@ textarea:focus { padding-bottom: 7px; }
 }
 .dt-title { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 600; font-family: var(--font-display); word-break: break-word; }
 .dt-author { margin: 5px 0 0; font-size: 12.5px; color: var(--text-2); }
+/* 详情里的作者 / 标签点一下就按它筛选 */
+.dt-author.is-filter,
+.dt-tags .tag.is-filter {
+  cursor: pointer;
+  border-radius: 999px;
+  transition: background-color .12s linear, color .12s linear;
+}
+.dt-author.is-filter {
+  display: inline-block;
+  margin-left: -6px;
+  padding: 1px 8px;
+}
+.dt-author.is-filter:hover { background: var(--accent-soft); color: var(--accent); }
+.dt-tags .tag.is-filter:hover { background: var(--accent-soft-2); }
+.dt-author.is-filter:active,
+.dt-tags .tag.is-filter:active { transform: scale(.98); }
 .dt-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 
 /* 多卷：详情里一行一卷 */
@@ -1530,12 +1597,19 @@ body.is-electron .rd-top .rd-win { -webkit-app-region: no-drag; }
 
 .rd-scroll { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; touch-action: pan-y; overscroll-behavior: contain; overflow-anchor: none; }
 .reader.is-zoomed .rd-scroll { overflow: hidden; touch-action: none; }
-/* 未加载的页由脚本按已知图片比例占位，高度不再随加载跳动 */
-.rd-scroll .rd-page { width: 100%; height: auto; max-width: min(880px, 100%); margin: 0 auto; min-height: 0; }
+/* 未加载的页由脚本按已知图片比例占位，高度不再随加载跳动。
+   占位高度用两个 CSS 变量存着，切换整页 / 适宽时只换容器上的一个 class，
+   不再逐页改 min-height（几千页时会卡死） */
+.rd-scroll .rd-page {
+  width: 100%; height: auto; max-width: min(880px, 100%); margin: 0 auto;
+  min-height: var(--phc, 0);
+}
+.rd-scroll.is-fit-width .rd-page { min-height: var(--phw, 0); }
 .rd-scroll .rd-page.is-ready { min-height: 0; }
 .rd-scroll .rd-zoom { width: 100%; max-height: none; }
 /* 滚动模式：整页 = 每页缩进一屏；适宽 = 铺满栏宽（条漫） */
 .rd-scroll .rd-page img { width: auto; max-width: 100%; height: auto; max-height: 100vh; margin: 0 auto; }
+.rd-scroll.is-fit-width .rd-page img,
 .rd-scroll .rd-page.fit-width img { width: 100%; max-height: none; }
 
 .rd-missing {
@@ -2016,8 +2090,8 @@ body.wm-open .rd-bar { opacity: .18; pointer-events: none; }
   overscroll-behavior: contain;
   padding: 0 14px calc(env(safe-area-inset-bottom) + 16px);
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 12px;
   align-content: start;
 }
 .rd-card {
@@ -2196,7 +2270,7 @@ body.wm-open .rd-bar { opacity: .18; pointer-events: none; }
   #rd-edit-clearsel { display: none; }
   .rd-edit-acts .rd-chip { height: 26px; padding: 0 8px; font-size: 10.5px; }
   .rd-edit-tip { display: none; }
-  .rd-edit-body, .rd-pick-body { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+  .rd-edit-body, .rd-pick-body { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 9px; }
 }
 
 /* 上色进度提示 */
@@ -2566,6 +2640,7 @@ body.is-electron .rd-window { display: flex; }
 body.is-maximized .rd-win .ic-max { display: none; }
 body.is-maximized .rd-win .ic-restore { display: block; }
 body.is-portrait #rd-win-portrait { background: rgba(96, 205, 255, .22); color: #9fdcff; }
+body.is-portrait #rd-edit-portrait { background: rgba(96, 205, 255, .22); color: #9fdcff; }
 
 /* 阅读器 / 详情里拖入分卷 */
 .vol-strip.is-drop {
@@ -3176,6 +3251,10 @@ input.lan-name:focus {
   background: var(--surface-2);
   cursor: pointer;
   transition: border-color .14s, background-color .14s;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: pan-y;
 }
 .lan-book:hover { border-color: var(--stroke-strong); }
 .lan-book.is-on {
@@ -3198,6 +3277,16 @@ input.lan-name:focus {
 .lan-book-badge.is-dup { color: var(--text-3); background: var(--surface-sunken); }
 .lan-book-badge.is-upd { color: var(--accent); border-color: var(--accent-soft-2); background: var(--accent-soft); }
 
+/* 长按拖动多选：拖动期间禁止选中文字，光标改成十字，扫过的行依次点亮 */
+body.is-dragsel {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: crosshair;
+}
+body.is-dragsel .lan-book,
+body.is-dragsel .lan-bookcard { cursor: crosshair; }
+.lan-books.is-dragsel { overscroll-behavior: contain; }
+
 /* 封面选书：网格铺开，点封面勾选 */
 .lan-books.is-cover {
   display: grid;
@@ -3213,6 +3302,10 @@ input.lan-name:focus {
   padding: 6px 6px 7px;
   cursor: pointer;
   transition: border-color .14s, background-color .14s;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: pan-y;
 }
 .lan-bookcard:hover { border-color: var(--stroke-strong); }
 .lan-bookcard.is-on {

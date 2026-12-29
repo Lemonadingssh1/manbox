@@ -141,6 +141,141 @@ export function download(name, blob) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+/* ---------- 自绘下拉：原生 select 只当状态存储，界面上不再出现系统白色列表 ---------- */
+const cselWraps = new WeakMap();
+let cselOpen = null;
+
+function cselSheetMode() {
+  return window.matchMedia('(max-width: 760px)').matches;
+}
+
+function cselOptionText(opt) {
+  if (!opt) return '';
+  const key = opt.dataset.i18n;
+  return key ? t(key) : opt.textContent.trim();
+}
+
+function paintCsel(sel) {
+  const wrap = cselWraps.get(sel);
+  if (!wrap) return;
+  const label = wrap.querySelector('.csel-label');
+  if (label) label.textContent = cselOptionText(sel.options[sel.selectedIndex]);
+}
+
+function cselPop(sel) {
+  if (sel._cselPop) return sel._cselPop;
+  const pop = document.createElement('div');
+  pop.className = 'sortsel-pop csel-pop';
+  pop.hidden = true;
+  pop.setAttribute('role', 'listbox');
+  document.body.appendChild(pop);
+  sel._cselPop = pop;
+  pop.addEventListener('click', (e) => {
+    const opt = e.target.closest('[data-idx]');
+    if (!opt) return;
+    sel.selectedIndex = Number(opt.dataset.idx);
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    paintCsel(sel);
+    closeCsel();
+  });
+  return pop;
+}
+
+export function closeCsel() {
+  if (!cselOpen) return;
+  const { wrap, pop } = cselOpen;
+  pop.hidden = true;
+  pop.classList.remove('is-sheet');
+  const btn = wrap && wrap.querySelector('.csel-btn');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+  const veil = $('#csel-veil');
+  if (veil) veil.hidden = true;
+  cselOpen = null;
+}
+
+function openCsel(sel) {
+  const wrap = cselWraps.get(sel);
+  if (!wrap) return;
+  if (cselOpen && cselOpen.sel === sel) { closeCsel(); return; }
+  closeCsel();
+  const pop = cselPop(sel);
+  const btn = wrap.querySelector('.csel-btn');
+  const titleEl = sel.id ? document.querySelector(`label[for="${sel.id}"]`) : null;
+  const title = titleEl ? titleEl.textContent.trim() : '';
+  pop.innerHTML = `<div class="sortsel-head">${esc(title)}</div>`
+    + Array.from(sel.options).map((opt, i) => `
+      <button class="sortsel-opt${i === sel.selectedIndex ? ' is-on' : ''}" type="button" role="option" aria-selected="${i === sel.selectedIndex}" data-idx="${i}">
+        <span>${esc(cselOptionText(opt))}</span>
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.4 8.3 2.8 2.8 6.4-6.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>`).join('');
+  const sheet = cselSheetMode();
+  pop.classList.toggle('is-sheet', sheet);
+  const veil = $('#csel-veil');
+  if (veil) veil.hidden = !sheet;
+  pop.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  if (sheet) {
+    pop.style.left = '';
+    pop.style.top = '';
+  } else {
+    const r = btn.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const w = pop.offsetWidth || 220;
+    pop.style.left = `${clamp(r.left, 8, Math.max(8, vw - w - 8))}px`;
+    const h = pop.offsetHeight || 0;
+    const below = r.bottom + 6;
+    const above = r.top - h - 6;
+    pop.style.top = `${below + h > window.innerHeight - 8 && above > 8 ? above : below}px`;
+  }
+  cselOpen = { sel, wrap, pop };
+}
+
+/* 把所有原生 select 换成自绘按钮，原来的 select 隐藏但继续保存值 */
+export function enhanceSelects() {
+  if (!$('#csel-veil')) {
+    const veil = document.createElement('div');
+    veil.id = 'csel-veil';
+    veil.className = 'sort-veil';
+    veil.hidden = true;
+    document.body.appendChild(veil);
+    veil.addEventListener('click', closeCsel);
+  }
+  $$('select').forEach((sel) => {
+    if (cselWraps.has(sel)) return;
+    sel.classList.add('csel-native');
+    const wrap = document.createElement('div');
+    wrap.className = 'csel';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'csel-btn';
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.innerHTML = `<span class="csel-label"></span><svg class="csel-caret" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    wrap.appendChild(btn);
+    sel.parentNode.insertBefore(wrap, sel.nextSibling);
+    cselWraps.set(sel, wrap);
+    paintCsel(sel);
+    btn.addEventListener('click', () => openCsel(sel));
+    sel.addEventListener('change', () => paintCsel(sel));
+  });
+  if (!enhanceSelects.bound) {
+    enhanceSelects.bound = true;
+    document.addEventListener('pointerdown', (e) => {
+      if (!cselOpen) return;
+      if (e.target.closest('.csel-pop') || e.target.closest('.csel')) return;
+      closeCsel();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeCsel();
+    });
+    window.addEventListener('resize', closeCsel);
+    window.addEventListener('manbox:lang', () => {
+      closeCsel();
+      $$('select').forEach(paintCsel);
+    });
+  }
+}
+
 /* ---------- 自定义确认弹窗：替代系统 confirm ---------- */
 let activeConfirm = null;
 

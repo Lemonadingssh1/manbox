@@ -44,6 +44,47 @@ function isWebPage(file) {
 }
 
 /* ---------- 工具 ---------- */
+/* 站点编号：标题里的 (C-97) / （C-97） / [C-97]，以及标签里的 C-97，都直接过滤掉 */
+const SITE_ID_IN_TITLE = /[（(\[【]\s*[cC]\s*[-_ ]?\s*\d+\s*[）)\]】]/g;
+const SITE_ID_TAIL = /\s*[cC]\s*-\s*\d+\s*$/;
+const SITE_ID_TAG = /^[cC]\s*[-_ ]?\s*\d+$/;
+
+function stripSiteId(text) {
+  return String(text || '')
+    .replace(SITE_ID_IN_TITLE, ' ')
+    .replace(SITE_ID_TAIL, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function isSiteIdTag(tag) {
+  return SITE_ID_TAG.test(String(tag || '').trim());
+}
+
+function cleanTags(list) {
+  const out = [];
+  (list || []).forEach((raw) => {
+    const tag = stripSiteId(String(raw || '')).trim();
+    if (!tag || isSiteIdTag(tag) || out.includes(tag)) return;
+    out.push(tag);
+  });
+  return out;
+}
+
+/* 旧数据里可能带着站点编号，读到就顺手清掉并写回 */
+function sanitizeComic(c) {
+  if (!c) return false;
+  let changed = false;
+  const title = stripSiteId(c.title || '');
+  if (title && title !== c.title) { c.title = title; changed = true; }
+  const tags = cleanTags(c.tags);
+  if (tags.length !== (c.tags || []).length || tags.some((tag, i) => tag !== c.tags[i])) {
+    c.tags = tags;
+    changed = true;
+  }
+  return changed;
+}
+
 function cleanTitle(name) {
   const raw = String(name)
     .replace(/\.(zip|cbz)$/i, '')
@@ -53,7 +94,7 @@ function cleanTitle(name) {
     .trim();
   // 文件名里的 [汉化组] / [作者] 自动去掉，【】保持不变
   const stripped = raw.replace(/\[[^\]]*\]/g, ' ').replace(/\s{2,}/g, ' ').trim();
-  return stripped || raw;
+  return stripSiteId(stripped || raw) || stripped || raw;
 }
 
 /* 书架上显示的名字：隐私模式可以换成序列号 */
@@ -201,6 +242,9 @@ function pruneCovers(used) {
 /* ---------- 渲染 ---------- */
 export async function refresh() {
   comics = await listComics();
+  // 旧数据里的站点编号（C-xxx）读到就清掉，避免继续出现在书架与筛选里
+  const dirty = comics.filter((c) => sanitizeComic(c));
+  if (dirty.length) dirty.forEach((c) => { putComic(c).catch(() => {}); });
   applyFilter();
   renderNavCount();
   renderSettingsData();
@@ -244,6 +288,7 @@ export function applyReadingProgress(id, lastPage, progress) {
 /* 改分卷后只补这一张书架卡片，避免整排藏书重绘 */
 async function syncLibraryData() {
   comics = await listComics();
+  comics.forEach((c) => { if (sanitizeComic(c)) putComic(c).catch(() => {}); });
   filtered = comics;
   groups = groupComics(comics);
   groups.sort((a, b) => compareComics(a.rep, b.rep));
@@ -740,7 +785,7 @@ export async function importFiles(fileList) {
 }
 
 export async function importZipBlob(blob, meta = {}) {
-  const title = meta.title || cleanTitle(meta.name || t('import.untitled'));
+  const title = stripSiteId(meta.title || cleanTitle(meta.name || t('import.untitled')));
   busyStart(t('import.unzip'), title);
   const { images } = await readZipImages(blob, (done, total, name) => {
     busyProgress((done / Math.max(total, 1)) * 55, `${done} / ${total} · ${name}`);
@@ -764,7 +809,7 @@ export async function importZipBlob(blob, meta = {}) {
     id,
     title,
     author: meta.author || '',
-    tags: meta.tags || [],
+    tags: cleanTags(meta.tags),
     serial: meta.serial || '',
     desc: meta.desc || '',
     publishedAt: meta.publishedAt || '',
@@ -839,7 +884,7 @@ async function volumesOf(c) {
     .sort((a, b) => volumeNoOf(a) - volumeNoOf(b));
 }
 
-export async function openDetail(id) {
+export async function openDetail(id, { keepScroll = false } = {}) {
   const c = await getComic(id);
   if (!c) return;
   clearTimeout(closeTimer);
@@ -851,7 +896,7 @@ export async function openDetail(id) {
   const scrim = $('#scrim');
   scrim.hidden = false;
   sheet.hidden = false;
-  renderDetail(c, await volumesOf(c));
+  renderDetail(c, await volumesOf(c), { keepScroll });
   requestAnimationFrame(() => sheet.classList.add('is-open'));
 }
 
@@ -872,9 +917,12 @@ export function closeDetail() {
   currentDetailId = null;
 }
 
-function renderDetail(c, volumes = []) {
+function renderDetail(c, volumes = [], { keepScroll = false } = {}) {
+  // 详情面板自己就是滚动容器（.sheet），不是里面的 .sheet-body
+  const scroller = $('#sheet');
+  const prevTop = keepScroll && scroller ? scroller.scrollTop : 0;
   const pct = Math.round((c.progress || 0) * 100);
-  const tags = (c.tags || []).map((tag) => `<span class="tag">${esc(tag)}</span>`).join('');
+  const tags = (c.tags || []).map((tag) => `<span class="tag is-filter" data-tag="${esc(tag)}" role="button" tabindex="0" title="${esc(t('filter.title'))}">${esc(tag)}</span>`).join('');
   const shown = bookTitle(c);
   const inSeries = !!c.seriesId;
   const kicker = inSeries
@@ -912,7 +960,7 @@ function renderDetail(c, volumes = []) {
     ${detailCoverURL ? `<img class="dt-cover" src="${detailCoverURL}" alt="${esc(shown)}" />` : ''}
     <p class="dt-kicker">${kicker}</p>
     <h2 class="dt-title">${esc(shown)}</h2>
-    <p class="dt-author">${esc(c.author || t('common.anonymous'))}</p>
+    <p class="dt-author${c.author ? ' is-filter' : ''}"${c.author ? ` data-author="${esc(c.author)}" role="button" tabindex="0" title="${esc(t('filter.byAuthor'))}"` : ''}>${esc(c.author || t('common.anonymous'))}</p>
     ${tags ? `<div class="dt-tags">${tags}</div>` : ''}
     ${volStrip}
     <div class="dt-stats">
@@ -937,6 +985,13 @@ function renderDetail(c, volumes = []) {
     <div class="dt-sub">${esc(t('detail.danger'))}</div>
     <button class="btn danger" data-act="delete">${esc(t('detail.delete'))}</button>
   `;
+  // 新建空白卷 / 给空白卷导入 ZIP 后只重画详情，滚动位置保持原样
+  if (keepScroll && prevTop) {
+    requestAnimationFrame(() => {
+      const s = $('#sheet');
+      if (s) s.scrollTop = prevTop;
+    });
+  }
 
   const volInput = $('#ed-volume-file');
   if (volInput) {
@@ -1159,8 +1214,8 @@ async function makeSeries(c) {
   c.multiVolume = true;
   c.updatedAt = Date.now();
   await putComic(c);
-  await refresh();
-  await openDetail(c.id);
+  await patchSeriesCard(c.id);
+  await openDetail(c.id, { keepScroll: true });
   toast(t('series.marked'));
 }
 
@@ -1190,7 +1245,7 @@ async function addVolumes(files) {
         multiVolume: true,
         serial: cleanTitle(file.name),
         author: c.author || '',
-        tags: c.tags || [],
+        tags: cleanTags(c.tags),
         desc: c.desc || '',
         publishedAt: c.publishedAt || '',
         mode: c.mode,
@@ -1201,7 +1256,7 @@ async function addVolumes(files) {
     }
     await patchSeriesCard(c.id);
     const fresh = await getComic(currentDetailId);
-    if (fresh) renderDetail(fresh, await volumesOf(fresh));
+    if (fresh) renderDetail(fresh, await volumesOf(fresh), { keepScroll: true });
     toast(tf('series.added', { n: list.length }));
   } catch (e) {
     toast(e.message || t('import.fail'), 4200);
@@ -1225,7 +1280,7 @@ async function addBlankVolume() {
     id: (crypto.randomUUID && crypto.randomUUID()) || `c_${now}_${Math.random().toString(36).slice(2)}`,
     title: `${seriesTitleOf(c)} · ${tf('series.volumeNo', { n: next })}`,
     author: c.author || '',
-    tags: [...(c.tags || [])],
+    tags: cleanTags(c.tags),
     desc: c.desc || '',
     publishedAt: c.publishedAt || '',
     serial: '',
@@ -1247,10 +1302,8 @@ async function addBlankVolume() {
   };
   await putComic(vol);
   await patchSeriesCard(vol.id);
-  // 详情仍然停在这一卷：新建空白卷只往列表里加一行，不会把封面换掉
-  await openDetail(keepId);
-  const body = $('#sheet-body');
-  if (body) body.scrollTop = 0;
+  // 详情仍然停在这一卷：新建空白卷只往列表里加一行，滚动位置保持不动
+  await openDetail(keepId, { keepScroll: true });
   toast(t('series.addedBlank'));
 }
 
@@ -1278,12 +1331,14 @@ async function importZipInto(volId, file) {
     vol.bytes = bytes;
     vol.cover = cover;
     vol.coverFit = 2;
-    vol.serial = cleanTitle(file.name);
+    vol.serial = stripSiteId(cleanTitle(file.name));
     vol.updatedAt = Date.now();
     await putComic(vol);
     busyProgress(100, t('import.done'));
-    await refresh();
-    await openDetail(volId);
+    // 只补这张书架卡片和详情，不重画整排书架，也不把分卷列表拉回顶部
+    await patchSeriesCard(volId);
+    const fresh = await getComic(volId);
+    if (fresh) renderDetail(fresh, await volumesOf(fresh), { keepScroll: true });
     toast(tf('import.added', { t: vol.serial, n: images.length }));
   } catch (e) {
     toast(e.message || t('import.fail'), 4200);
@@ -1347,8 +1402,8 @@ function renderEdit(c) {
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ',' || e.key === '，') {
       e.preventDefault();
-      const val = input.value.trim().replace(/^#/, '');
-      if (val && !editTags.includes(val) && editTags.length < 12) {
+      const val = stripSiteId(input.value.trim().replace(/^#/, ''));
+      if (val && !isSiteIdTag(val) && !editTags.includes(val) && editTags.length < 12) {
         editTags.push(val);
         input.value = '';
         renderTagPills();
@@ -1413,13 +1468,13 @@ function renderTagPills() {
 }
 
 function applyAlbumMeta(meta) {
-  if (meta.title && $('#ed-title')) $('#ed-title').value = meta.title;
+  if (meta.title && $('#ed-title')) $('#ed-title').value = stripSiteId(meta.title);
   if (meta.serial && $('#ed-serial')) $('#ed-serial').value = meta.serial;
   if (meta.author && $('#ed-author')) $('#ed-author').value = meta.author;
   if (meta.publishedAt && $('#ed-pub')) $('#ed-pub').value = meta.publishedAt;
   if (meta.tags && meta.tags.length) {
-    meta.tags.forEach((tag) => {
-      if (tag && !editTags.includes(tag) && editTags.length < 12) editTags.push(tag);
+    cleanTags(meta.tags).forEach((tag) => {
+      if (!editTags.includes(tag) && editTags.length < 12) editTags.push(tag);
     });
     renderTagPills();
   }
@@ -1453,7 +1508,7 @@ async function fillAlbumFile(file) {
 async function saveDetail(id) {
   const c = await getComic(id);
   if (!c) return;
-  const title = $('#ed-title')?.value.trim() || c.title;
+  const title = stripSiteId($('#ed-title')?.value.trim() || c.title);
   const author = $('#ed-author')?.value.trim() || '';
   const serial = $('#ed-serial')?.value.trim() || '';
   const publishedAt = $('#ed-pub')?.value.trim() || '';
@@ -1469,7 +1524,7 @@ async function saveDetail(id) {
       return;
     }
   }
-  Object.assign(c, { title, author, serial, publishedAt, desc, tags: [...editTags], updatedAt: Date.now() });
+  Object.assign(c, { title, author, serial, publishedAt, desc, tags: cleanTags(editTags), updatedAt: Date.now() });
   // 多卷系列的书架只显示系列名：改书名时把同系列的 seriesTitle 一起更新，
   // 否则书架会继续显示改名前的旧名字。
   // 注意：必须逐本从数据库重新读，不能拿内存里的 comics 数组直接写回，
@@ -1492,10 +1547,19 @@ async function saveDetail(id) {
   } else {
     await putComic(c);
   }
-  await refresh();
+  // 只补这一张书架卡片：别的书不用跟着重绘，详情也保持原来的滚动位置
+  const filteredNow = ($('#search')?.value || '').trim()
+    || (prefs().tagFilter || []).length
+    || (prefs().authorFilter || []).length;
+  if (filteredNow) {
+    await syncLibraryData();
+    applyFilter();
+  } else {
+    await patchSeriesCard(c.id);
+  }
   toast(t('edit.saved'));
   const fresh = await getComic(id);
-  if (fresh) renderDetail(fresh, await volumesOf(fresh));
+  if (fresh) renderDetail(fresh, await volumesOf(fresh), { keepScroll: true });
 }
 
 /* 多卷系列退回单卷：系列里已有的每一卷都拆成独立单本 */
@@ -1566,6 +1630,25 @@ function bindSheet() {
   $('#scrim').addEventListener('click', closeDetail);
 
   sheet.addEventListener('click', async (e) => {
+    // 点详情里的作者 / 标签：直接把对应筛选条件选中，回到书架看同类作品
+    const authorBtn = e.target.closest('.dt-author.is-filter');
+    const tagBtn = e.target.closest('.tag.is-filter');
+    if (authorBtn || tagBtn) {
+      const author = authorBtn ? authorBtn.dataset.author : '';
+      const tag = tagBtn ? tagBtn.dataset.tag : '';
+      closeDetail();
+      const search = $('#search');
+      if (search) search.value = '';
+      if (author) {
+        await savePrefs({ authorFilter: [author], tagFilter: [] });
+        toast(tf('filter.appliedAuthor', { name: author }), 2400);
+      } else if (tag) {
+        await savePrefs({ tagFilter: [tag], authorFilter: [] });
+        toast(tf('filter.appliedTag', { name: tag }), 2400);
+      }
+      applyFilter();
+      return;
+    }
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
     const act = btn.dataset.act;

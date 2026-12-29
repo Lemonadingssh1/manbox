@@ -867,13 +867,15 @@ function pruneCache() {
   }
 }
 
-function placeholderH(idx) {
+/* 占位高度同时算出整页 / 适宽两种，挂成 CSS 变量；
+   切换时只改容器 class，浏览器一次重排，不再逐页写样式 */
+function applyPlaceholder(page, idx) {
   const ratio = clamp(Number(S.aspects[idx]) || 1.42, 0.35, 4);
   const baseW = Math.min(880, (el.scroll && el.scroll.clientWidth) || stageW());
-  const full = baseW * ratio;
-  if (S.fit === 'width') return Math.round(full);
+  const full = Math.round(baseW * ratio);
   const cap = (el.stage && el.stage.clientHeight) || window.innerHeight || full;
-  return Math.round(Math.min(full, cap));
+  page.style.setProperty('--phw', `${full}px`);
+  page.style.setProperty('--phc', `${Math.round(Math.min(full, cap))}px`);
 }
 
 function makePage(idx, { lazy = false } = {}) {
@@ -898,10 +900,11 @@ function makePage(idx, { lazy = false } = {}) {
   const page = document.createElement('div');
   page.className = 'rd-page';
   page.dataset.idx = String(idx);
-  if (S.fit === 'width') page.classList.add('fit-width');
+  // 适宽只作用在翻页模式；滚动模式交给容器上的 class
+  if (S.fit === 'width' && S.mode !== 'vertical') page.classList.add('fit-width');
   if (S.mode === 'vertical') {
     // 已知比例就先占好高度，图片加载完页面不会跳
-    page.style.minHeight = `${placeholderH(idx)}px`;
+    applyPlaceholder(page, idx);
   }
   const zoom = document.createElement('div');
   zoom.className = 'rd-zoom';
@@ -1277,8 +1280,9 @@ const pruneVertical = debounce(() => {
     if (node.dataset.loaded !== '1') return;
     const img = node.querySelector('img');
     if (!img || !img.getAttribute('src')) return;
-    const h = node.offsetHeight;
-    if (h > 0) node.style.minHeight = `${h}px`;
+    // 用比例占位（整页 / 适宽两套高度都已存好），切适配方式时也不会跳
+    node.style.minHeight = '';
+    applyPlaceholder(node, i);
     node.dataset.loaded = '0';
     node.classList.remove('is-ready');
     img.classList.remove('is-ready');
@@ -1302,6 +1306,7 @@ function renderVertical(restore = true) {
   el.flip.innerHTML = '';
   el.scroll.hidden = false;
   el.scroll.innerHTML = '';
+  el.scroll.classList.toggle('is-fit-width', S.fit === 'width');
   verticalNodes = [];
   if (S.io) { S.io.disconnect(); S.io = null; }
 
@@ -2155,7 +2160,7 @@ function endScrub() {
 }
 
 /* ---------- 页面工作台：排序 / 删除 / 压缩 / 清理缓存 ---------- */
-const E = { open: false, io: null, urls: [], busy: false, sel: new Set(), dragIdx: null, bound: false, id: '', count: 0 };
+const E = { open: false, io: null, urls: [], busy: false, sel: new Set(), dragIdx: null, bound: false, id: '', count: 0, lastIdx: null };
 const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none"><path d="m3.4 8.3 2.8 2.8 6.4-6.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 function revokeEditorURLs() {
@@ -2170,6 +2175,7 @@ function closePageEditor() {
   if (E.io) { E.io.disconnect(); E.io = null; }
   revokeEditorURLs();
   E.sel.clear();
+  E.lastIdx = null;
   closeEditMenu();
 }
 
@@ -2187,6 +2193,7 @@ async function openPageEditor() {
   E.id = seg.comic.id;
   E.count = seg.count;
   E.sel.clear();
+  E.lastIdx = null;
   E.open = true;
   el.edit.hidden = false;
   showChrome();
@@ -2248,6 +2255,7 @@ async function renderEditor() {
   const colorSet = new Set(colorPages);
   const wmSet = new Set(wmPages);
   E.sel = new Set([...E.sel].filter((i) => i < total));
+  E.lastIdx = null;
   if (el.editSub) el.editSub.textContent = tf('edit2.pages', { n: total });
   E.cards = [];
   for (let i = 0; i < total; i++) {
@@ -2353,8 +2361,18 @@ function bindEditorReorder(root) {
     const card = e.target.closest('.rd-card');
     if (!card) return;
     const i = Number(card.dataset.pidx);
-    if (E.sel.has(i)) E.sel.delete(i);
+    if (e.shiftKey && E.lastIdx != null) {
+      // Shift + 左键：把两次点击之间的页整段选上（再按一次就整段取消）
+      const on = !E.sel.has(i);
+      const a = Math.min(E.lastIdx, i);
+      const b = Math.max(E.lastIdx, i);
+      for (let k = a; k <= b; k++) {
+        if (on) E.sel.add(k);
+        else E.sel.delete(k);
+      }
+    } else if (E.sel.has(i)) E.sel.delete(i);
     else E.sel.add(i);
+    E.lastIdx = i;
     paintEditorSelection();
   });
   root.addEventListener('dragstart', (e) => {
@@ -2795,17 +2813,15 @@ function bind() {
     const want = S.fit === 'width';
     if (S.mode === 'vertical') {
       const cur = el.scroll.querySelector(`.rd-page[data-idx="${S.index}"]`);
-      $$('.rd-page', el.scroll).forEach((p) => {
-        p.classList.toggle('fit-width', want);
-        if (!p.classList.contains('is-ready')) {
-          p.style.minHeight = `${placeholderH(Number(p.dataset.idx))}px`;
-        }
+      // 只量一次当前页位置；整条页流的高度交给容器 class 切换，
+      // 不再对几千个页节点逐个改 class / min-height
+      const before = cur ? cur.getBoundingClientRect().top : 0;
+      el.scroll.classList.toggle('is-fit-width', want);
+      requestAnimationFrame(() => {
+        if (!cur || !cur.isConnected) return;
+        el.scroll.scrollTop += cur.getBoundingClientRect().top - before;
+        captureAnchor();
       });
-      // 换了适配方式高度会变，保持当前页还停在原位
-      if (cur) {
-        el.scroll.scrollTop = Math.max(0, cur.offsetTop);
-        anchor = { el: cur, top: cur.offsetTop };
-      }
     } else {
       $$('.rd-page', el.flip).forEach((p) => p.classList.toggle('fit-width', want));
     }

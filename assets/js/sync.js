@@ -41,6 +41,7 @@ const S = {
   scanState: 'idle',
   scanSeq: 0,
   bookView: 'list',
+  longPressAt: 0,
   coverSrc: new Map(),
   optBackup: {},
   libAt: 0,
@@ -1494,9 +1495,12 @@ function renderTasks() {
   if (!box) return;
   box.innerHTML = '';
   rows.forEach((task) => {
-    const pct = task.total
-      ? Math.min(100, Math.round((task.done / task.total) * 100))
+    const raw = task.total
+      ? Math.min(100, (task.done / task.total) * 100)
       : (task.state === 'wait' ? 18 : task.state === 'done' ? 100 : 30);
+    // 百分比精确到小数点后一位，和电脑端 / iOS 保持一致
+    const pct = task.total ? Math.round(raw * 10) / 10 : Math.round(raw);
+    const pctText = task.total ? (pct >= 100 ? '100%' : `${pct.toFixed(1)}%`) : '';
     const row = document.createElement('div');
     row.className = 'lan-task';
     row.dataset.state = task.state;
@@ -1511,7 +1515,7 @@ function renderTasks() {
         ? '✕'
         : task.state === 'wait'
           ? '…'
-          : (task.total ? `${pct}%` : '');
+          : pctText;
     row.querySelector('.lan-bar span').style.width = `${pct}%`;
     row.querySelector('.lan-task-note').textContent = task.note
       || (task.total ? `${task.done} / ${task.total} · ${fmtBytes(task.bytes || 0)}` : '');
@@ -1620,6 +1624,7 @@ async function loadBooks() {
   S.peerHave = new Set();
   S.peerUpd = new Map();
   S.scanState = 'idle';
+  endDragSel();
   renderBooks();
   renderDupNote();
   paintDedupBtn();
@@ -1643,6 +1648,112 @@ function toggleBook(id, on) {
   if (on) S.pickedBooks.add(id);
   else S.pickedBooks.delete(id);
   updateBooksNote();
+}
+
+/* ---------- 长按拖动多选：按住一本不放，拖过哪些书就连续选中哪些 ---------- */
+const dragSel = { active: false, add: true };
+
+function paintBookNode(node, on) {
+  if (!node) return;
+  node.classList.toggle('is-on', on);
+  if (node.classList.contains('lan-bookcard')) {
+    node.setAttribute('aria-pressed', on ? 'true' : 'false');
+    return;
+  }
+  const box = node.querySelector('input');
+  if (box) box.checked = on;
+}
+
+function applyDragTo(node) {
+  const id = node ? (node.dataset.bookId || '') : '';
+  if (!id) return;
+  if (S.pickedBooks.has(id) === dragSel.add) return;
+  if (dragSel.add) S.pickedBooks.add(id);
+  else S.pickedBooks.delete(id);
+  paintBookNode(node, dragSel.add);
+  updateBooksNote();
+}
+
+function bookUnderPointer(x, y) {
+  const hit = document.elementFromPoint(x, y);
+  return hit ? hit.closest('#lan-books .lan-book, #lan-books .lan-bookcard') : null;
+}
+
+/* 拖到列表或页面上沿 / 下沿时帮一把，别让手停在边缘选不到后面的书 */
+function scrollForDrag(y) {
+  const step = 16;
+  const list = $('#lan-books');
+  const content = $('.content');
+  [list, content].forEach((box) => {
+    if (!box || box.scrollHeight <= box.clientHeight + 1) return;
+    const r = box.getBoundingClientRect();
+    if (y < r.top + 44) box.scrollTop -= step;
+    else if (y > r.bottom - 44) box.scrollTop += step;
+  });
+}
+
+function endDragSel() {
+  if (!dragSel.active) return;
+  dragSel.active = false;
+  document.body.classList.remove('is-dragsel');
+  $('#lan-books')?.classList.remove('is-dragsel');
+}
+
+/* 长按 480ms 后拖动：起手那本决定这一趟是加选还是取消，拖过谁就套用到谁 */
+function bindBookPress(node, comic) {
+  let timer = 0;
+  let sx = 0;
+  let sy = 0;
+  let pid = null;
+
+  const clear = () => {
+    if (timer) { clearTimeout(timer); timer = 0; }
+  };
+
+  node.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    pid = e.pointerId;
+    sx = e.clientX;
+    sy = e.clientY;
+    clear();
+    timer = setTimeout(() => {
+      timer = 0;
+      S.longPressAt = Date.now();
+      dragSel.active = true;
+      dragSel.add = !S.pickedBooks.has(comic.id);
+      document.body.classList.add('is-dragsel');
+      $('#lan-books')?.classList.add('is-dragsel');
+      try { node.setPointerCapture(pid); } catch (err) { /* 忽略 */ }
+      applyDragTo(node);
+      if (navigator.vibrate) {
+        try { navigator.vibrate(10); } catch (err) { /* 不支持震动就算了 */ }
+      }
+    }, 480);
+  });
+
+  node.addEventListener('pointermove', (e) => {
+    if (dragSel.active) {
+      e.preventDefault();
+      scrollForDrag(e.clientY);
+      applyDragTo(bookUnderPointer(e.clientX, e.clientY));
+      return;
+    }
+    if (timer && (Math.abs(e.clientX - sx) > 8 || Math.abs(e.clientY - sy) > 8)) clear();
+  });
+
+  const done = () => {
+    clear();
+    endDragSel();
+  };
+  node.addEventListener('pointerup', done);
+  node.addEventListener('pointercancel', done);
+  node.addEventListener('click', (e) => {
+    if (Date.now() - S.longPressAt < 700) {
+      e.preventDefault();
+      e.stopPropagation();
+      S.longPressAt = 0;
+    }
+  }, true);
 }
 
 function paintBookView() {
@@ -1669,6 +1780,7 @@ const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none"><path d="m3.4 8.3 2.8 2.
 function renderBooks() {
   const list = $('#lan-books');
   if (!list) return;
+  const keepTop = list.scrollTop;
   list.innerHTML = '';
   list.classList.toggle('is-cover', S.bookView === 'cover');
   if (!S.books.length) {
@@ -1684,6 +1796,7 @@ function renderBooks() {
       const card = document.createElement('button');
       card.type = 'button';
       card.className = `lan-bookcard${on ? ' is-on' : ''}`;
+      card.dataset.bookId = comic.id;
       card.setAttribute('aria-pressed', on ? 'true' : 'false');
       card.innerHTML = `
         <span class="lan-bookcard-cover"><span class="lan-card-check">${CHECK_SVG}</span>${bookBadge(comic)}</span>
@@ -1698,14 +1811,15 @@ function renderBooks() {
       card.addEventListener('click', () => {
         const next = !S.pickedBooks.has(comic.id);
         toggleBook(comic.id, next);
-        card.classList.toggle('is-on', next);
-        card.setAttribute('aria-pressed', next ? 'true' : 'false');
+        paintBookNode(card, next);
       });
+      bindBookPress(card, comic);
       list.appendChild(card);
       return;
     }
     const row = document.createElement('label');
     row.className = `lan-book${on ? ' is-on' : ''}`;
+    row.dataset.bookId = comic.id;
     row.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''} /><span class="lan-book-txt"><b></b><i></i></span>${bookBadge(comic)}`;
     row.querySelector('b').textContent = comic.title || t('common.untitled');
     row.querySelector('i').textContent = meta;
@@ -1714,6 +1828,7 @@ function renderBooks() {
       toggleBook(comic.id, box.checked);
       row.classList.toggle('is-on', box.checked);
     });
+    bindBookPress(row, comic);
     list.appendChild(row);
   });
   const all = $('#lan-all-books');
@@ -1723,6 +1838,7 @@ function renderBooks() {
   }
   paintBookView();
   updateBooksNote();
+  list.scrollTop = keepTop;
 }
 
 function updateBooksNote() {
@@ -1732,6 +1848,9 @@ function updateBooksNote() {
       .replace('{n}', String(S.pickedBooks.size))
       .replace('{m}', String(S.books.length));
   }
+  // 长按勾选时不一定重画整个列表，顶部「全选」状态在这里同步
+  const all = $('#lan-all-books');
+  if (all) all.checked = S.books.length > 0 && S.pickedBooks.size === S.books.length;
   updateTaskPanel();
 }
 
@@ -1945,6 +2064,11 @@ function bind() {
     if (!selectedDevices().length) { toast(t('sync.scanNeedDevice'), 2800); return; }
     scanPeerDup().catch(() => {});
   });
+
+  // 长按拖动多选时锁住页面滚动，让手指可以一路扫过中间的书
+  document.addEventListener('touchmove', (e) => {
+    if (dragSel.active) e.preventDefault();
+  }, { passive: false });
 
   const viewSeg = $('#lan-book-view');
   if (viewSeg) {
