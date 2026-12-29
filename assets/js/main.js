@@ -11,9 +11,11 @@ import { detectCore, coreAvailable } from './core.js';
 import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
-const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), settings: t('page.settings') });
+const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings') });
 const APP_VERSION = '1.4.5';
 let currentView = 'library';
+let settingsOrder = null;
+let settingsResizeTimer = 0;
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
 function applyPrivacy() {
@@ -42,6 +44,32 @@ function applyMotion(on) {
   document.body.dataset.motion = on ? 'on' : 'off';
 }
 
+/* 设置卡片按实际高度分两栏，右栏不会在底部空出一大块 */
+function layoutSettingsCards() {
+  const wrap = $('#settings-cards');
+  if (!wrap) return;
+  if (!settingsOrder) settingsOrder = [...wrap.querySelectorAll(':scope > .card')];
+  const cards = settingsOrder.filter((card) => wrap.contains(card) || !card.isConnected);
+  if (window.innerWidth <= 820) {
+    if (!wrap.classList.contains('is-split')) return;
+    cards.forEach((card) => wrap.appendChild(card));
+    wrap.querySelectorAll(':scope > .cards-col').forEach((col) => col.remove());
+    wrap.classList.remove('is-split');
+    return;
+  }
+  wrap.querySelectorAll(':scope > .cards-col').forEach((col) => col.remove());
+  const cols = [document.createElement('div'), document.createElement('div')];
+  cols.forEach((col) => {
+    col.className = 'cards-col';
+    wrap.appendChild(col);
+  });
+  cards.forEach((card) => {
+    const target = cols[0].offsetHeight <= cols[1].offsetHeight ? cols[0] : cols[1];
+    target.appendChild(card);
+  });
+  wrap.classList.add('is-split');
+}
+
 function nav(view) {
   currentView = view;
   $$('.view').forEach((v) => v.classList.toggle('is-active', v.id === `view-${view}`));
@@ -49,6 +77,7 @@ function nav(view) {
   $('#tb-page').textContent = PAGE_NAMES()[view] || '';
   const content = $('.content');
   if (content) content.scrollTop = 0;
+  if (view === 'settings') layoutSettingsCards();
 }
 
 function bindNav() {
@@ -56,6 +85,15 @@ function bindNav() {
     btn.addEventListener('click', () => nav(btn.dataset.nav));
   });
   window.addEventListener('manbox:nav', (e) => nav(e.detail.view));
+  window.addEventListener('resize', () => {
+    clearTimeout(settingsResizeTimer);
+    settingsResizeTimer = setTimeout(() => {
+      if (currentView === 'settings') layoutSettingsCards();
+    }, 140);
+  });
+  window.addEventListener('manbox:lang', () => {
+    if (currentView === 'settings') requestAnimationFrame(layoutSettingsCards);
+  });
 }
 
 function bindTheme() {
@@ -512,9 +550,37 @@ function bindData() {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!file) return;
+    if (!/\.manbox$/i.test(file.name || '')) { toast(t('manbox.badFile')); return; }
     mboxImportFile = file;
     openMboxDialog('import');
   });
+
+  const backupExport = $('#backup-export');
+  if (backupExport) backupExport.addEventListener('click', () => openMboxDialog('export'));
+  const backupImport = $('#backup-import');
+  if (backupImport) {
+    backupImport.addEventListener('click', () => $('#manbox-file').click());
+    ['dragenter', 'dragover'].forEach((name) => {
+      backupImport.addEventListener(name, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        backupImport.classList.add('is-over');
+      });
+    });
+    ['dragleave', 'dragend'].forEach((name) => {
+      backupImport.addEventListener(name, () => backupImport.classList.remove('is-over'));
+    });
+    backupImport.addEventListener('drop', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      backupImport.classList.remove('is-over');
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!file) return;
+      if (!/\.manbox$/i.test(file.name || '')) { toast(t('manbox.badFile')); return; }
+      mboxImportFile = file;
+      openMboxDialog('import');
+    });
+  }
   $('#mbox-cancel').addEventListener('click', closeMboxDialog);
   $('#mbox-scrim').addEventListener('click', closeMboxDialog);
   $('#mbox-pass2').addEventListener('keydown', (e) => {
