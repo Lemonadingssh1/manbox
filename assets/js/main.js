@@ -57,13 +57,54 @@ function layoutSettingsCards() {
     wrap.classList.remove('is-split');
     return;
   }
+  // 先量高度再拆栏目：卡片离开 DOM 后 offsetHeight 会变成 0
+  const visible = cards.filter((card) => !card.hidden);
+  const hidden = cards.filter((card) => card.hidden);
+  const heights = visible.map((card) => card.offsetHeight);
+  const total = heights.reduce((sum, h) => sum + h, 0);
   wrap.querySelectorAll(':scope > .cards-col').forEach((col) => col.remove());
   const cols = [document.createElement('div'), document.createElement('div')];
   cols.forEach((col) => {
     col.className = 'cards-col';
     wrap.appendChild(col);
   });
-  cards.forEach((card) => {
+  const gap = 16;
+  let bestMask = -1;
+  let bestDiff = Infinity;
+  const n = visible.length;
+  if (n && n <= 16) {
+    const full = (1 << n) - 1;
+    for (let mask = 1; mask < full; mask++) {
+      // 第一张留在左栏，第二张留在右栏，顶上两栏的起始卡片保持自然
+      if (!(mask & 1)) continue;
+      if (n > 1 && (mask & 2)) continue;
+      let sum = 0;
+      let count = 0;
+      for (let i = 0; i < n; i++) {
+        if (mask & (1 << i)) { sum += heights[i]; count++; }
+      }
+      const leftH = sum + gap * Math.max(0, count - 1);
+      const rightH = total - sum + gap * Math.max(0, n - count - 1);
+      const diff = Math.abs(leftH - rightH);
+      if (diff < bestDiff) { bestDiff = diff; bestMask = mask; }
+    }
+  }
+  if (bestMask < 0) {
+    visible.forEach((card) => {
+      const target = cols[0].offsetHeight <= cols[1].offsetHeight ? cols[0] : cols[1];
+      target.appendChild(card);
+    });
+  } else {
+    const left = [];
+    const right = [];
+    visible.forEach((card, i) => { ((bestMask >> i) & 1 ? left : right).push(card); });
+    const rank = (card) => settingsOrder.indexOf(card);
+    left.sort((a, b) => rank(a) - rank(b));
+    right.sort((a, b) => rank(a) - rank(b));
+    left.forEach((card) => cols[0].appendChild(card));
+    right.forEach((card) => cols[1].appendChild(card));
+  }
+  hidden.forEach((card) => {
     const target = cols[0].offsetHeight <= cols[1].offsetHeight ? cols[0] : cols[1];
     target.appendChild(card);
   });
