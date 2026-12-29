@@ -12,7 +12,7 @@ import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings') });
-const APP_VERSION = '1.4.6';
+const APP_VERSION = '1.4.7';
 let currentView = 'library';
 let settingsOrder = null;
 let settingsResizeTimer = 0;

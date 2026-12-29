@@ -9,7 +9,7 @@
 - **HarmonyOS NEXT**：`harmony/` 里的 ArkTS WebView 工程（停在 1.3.4，不再构建）
 - 各端共用同一套 IndexedDB 数据格式，配合自带的 Node 同步服务换设备接着读
 
-当前版本 **1.4.6**：页面工作台新增「例图操作」——选中一页作为样本，扫描全库字节级相同的页面，批量上色、翻译、去水印或删除；去水印会复用最近一次涂抹区域。桌面版更新改成程序内下载：进度条走完自动拉起安装器，不再跳转 GitHub，设置里也多了「检查更新」按钮。一键填写现在能识别 pixiv 作品页，并把「敘述：」后面的正文写进简介。官网与下载页上线，Windows / Android / iOS 安装包都从 Release 直接下载。此前 1.4.6 的书名翻译修复、备份页重排、在线设备删除与主题叠化全部保留。HarmonyOS 与 Linux 停在 1.3.4，源码与历史版本留在仓库。
+当前版本 **1.4.7**：这一版独立发布，不和 1.4.6 合并。页面工作台新增「例图操作」——选中一页作为样本，扫描全库字节级相同的页面，批量上色、翻译、去水印或删除；去水印会复用最近一次涂抹区域。桌面版更新改成程序内下载：进度条走完自动拉起安装器，不再跳转 GitHub，设置里也多了「检查更新」按钮。一键填写现在能识别 pixiv 作品页，并把「敘述：」后面的正文写进简介。官网与下载页上线，Windows / Android / iOS 安装包都从 Release 直接下载。1.4.6 的书名翻译修复、备份页重排、在线设备删除与主题叠化全部保留。HarmonyOS 与 Linux 停在 1.3.4，源码与历史版本留在仓库。
 
 ---
 
@@ -81,9 +81,9 @@
 
 | 平台 | 产物 | 位置 |
 | --- | --- | --- |
-| Windows x64 | `Manbox-Setup-1.4.6.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
-| Android / HarmonyOS 4 | `Manbox-1.4.6.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
-| iOS / iPadOS | `Manbox-1.4.6.ipa`（未签名，需自签安装） | `dist/` |
+| Windows x64 | `Manbox-Setup-1.4.7.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
+| Android / HarmonyOS 4 | `Manbox-1.4.7.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
+| iOS / iPadOS | `Manbox-1.4.7.ipa`（未签名，需自签安装） | `dist/` |
 
 Linux 与 HarmonyOS NEXT 停在 **1.3.4**：需要时从 `v1.3.4` 的 Release 下载历史产物，或直接用仓库里的 `harmony/` 工程自行编译；从 1.4.0 起不再为这两个平台构建。
 
@@ -91,7 +91,7 @@ Windows 首次运行若被 SmartScreen 拦下：更多信息 → 仍要运行（
 
 Windows 安装包现在按「所有用户」安装：双击后会直接弹 UAC 请求管理员权限，默认装到 `C:\Program Files\漫匣`。如果之前装过按用户安装的旧版，先在「设置 → 应用」里卸载旧版再装，免得出现两份。
 
-每个版本都会在 GitHub 的 **Tags / Releases** 里留档：`v1.4.6` 这类 tag 对应源码快照，Release 里附安装包，方便回看每次改了什么、直接下载对应版本。
+每个版本都会在 GitHub 的 **Tags / Releases** 里留档：`v1.4.7` 这类 tag 对应源码快照，Release 里附安装包，方便回看每次改了什么、直接下载对应版本。
 
 > **HarmonyOS 与 Linux 停止更新**：1.3.4 是这两个端口的最后一个构建版本。之后不再随新版本构建，也不再适配新系统；仓库里的 `harmony/` 工程、Linux 构建脚本与历史 Release 会原样保留，需要时可以自己从源码编译。Windows / Android / iOS 继续更新。
 
@@ -99,7 +99,7 @@ Windows 安装包现在按「所有用户」安装：双击后会直接弹 UAC �
 
 官网地址：<https://lemonadingssh1.github.io/manbox/>
 
-页面源码在 `site/`，纯静态 HTML / CSS / JS，不含外部字体和追踪脚本。推送 `site/` 后由 `.github/workflows/pages.yml` 自动部署到 GitHub Pages。下载按钮直接指向当前版本 Release 里的 `Manbox-Setup-1.4.6.exe`、`Manbox-1.4.6.apk` 与 `Manbox-1.4.6.ipa`，不经过第三方网盘。
+页面源码在 `site/`，纯静态 HTML / CSS / JS，不含外部字体和追踪脚本。推送 `site/` 后由 `.github/workflows/pages.yml` 自动部署到 GitHub Pages。下载按钮直接指向当前版本 Release 里的 `Manbox-Setup-1.4.7.exe`、`Manbox-1.4.7.apk` 与 `Manbox-1.4.7.ipa`，不经过第三方网盘。
 
 ---
 
