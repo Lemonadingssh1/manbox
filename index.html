@@ -724,6 +724,10 @@
               <span class="row-txt"><b data-i18n="settings.updateCheck">检查更新</b><i data-i18n="settings.updateCheckHint">启动时看看 GitHub 上有没有新版本，有就弹出更新公告。</i></span>
               <input type="checkbox" id="pref-update-check" class="switch" checked />
             </div>
+            <div class="btn-row about-update">
+              <button class="btn" id="pref-update-now" type="button" data-i18n="settings.updateNow">检查更新</button>
+              <span class="hint" id="pref-update-state">当前版本</span>
+            </div>
           </section>
         </div>
       </section>
@@ -917,6 +921,10 @@
           <span class="rd-edit-count" id="rd-edit-count">未选择</span>
         </div>
         <div class="rd-edit-tools">
+          <button class="rd-chip" type="button" id="rd-edit-sample" data-i18n-title="sample.title">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="5" width="11" height="14" rx="1.4" stroke="currentColor" stroke-width="1.5"/><rect x="9.5" y="3" width="11" height="14" rx="1.4" stroke="currentColor" stroke-width="1.5"/></svg>
+            <span data-i18n="sample.button">例图操作</span>
+          </button>
           <button class="rd-chip" type="button" data-edit-act="compress" data-i18n="edit2.compress">压缩</button>
           <button class="rd-chip danger" type="button" data-edit-act="delete" data-i18n="edit2.delete">删除</button>
           <div class="rd-edit-clean">
@@ -1040,15 +1048,72 @@
     </div>
   </div>
 
+  <div class="dlg-scrim sample-scrim" id="rd-sample-scrim" hidden></div>
+  <div class="confirm sample-confirm" id="rd-sample-dlg" role="dialog" aria-modal="true" aria-labelledby="rd-sample-title" hidden>
+    <div class="confirm-card sample-card">
+      <span class="confirm-kicker">SAMPLE MATCH</span>
+      <h3 id="rd-sample-title" data-i18n="sample.title">例图操作</h3>
+      <p id="rd-sample-sub"></p>
+      <div class="sample-progress" id="rd-sample-progress">
+        <div class="sample-progress-top">
+          <span id="rd-sample-scan-text"></span>
+          <b id="rd-sample-pct">0%</b>
+        </div>
+        <div class="sample-bar"><i id="rd-sample-bar"></i></div>
+      </div>
+      <div class="sample-summary" id="rd-sample-summary" hidden>
+        <b id="rd-sample-count">0</b>
+        <span id="rd-sample-comics"></span>
+        <div class="sample-list" id="rd-sample-list"></div>
+      </div>
+      <div class="sample-ops" id="rd-sample-ops" hidden>
+        <button type="button" data-sample-act="replace">
+          <span class="sample-op-glyph">换</span>
+          <span><b data-i18n="sample.replace">用例图替换</b><i data-i18n="sample.replaceHint">把命中的页统一换成这一页的原图</i></span>
+        </button>
+        <button type="button" data-sample-act="color">
+          <span class="sample-op-glyph">彩</span>
+          <span><b data-i18n="sample.color">批量上色</b><i data-i18n="sample.colorHint">对命中的页逐页跑本机 AI 上色</i></span>
+        </button>
+        <button type="button" data-sample-act="translate">
+          <span class="sample-op-glyph">译</span>
+          <span><b data-i18n="sample.translate">批量翻译</b><i data-i18n="sample.translateHint">对命中的页逐页 OCR 并写入译文</i></span>
+        </button>
+        <button type="button" data-sample-act="watermark">
+          <span class="sample-op-glyph">净</span>
+          <span><b data-i18n="sample.watermark">批量去水印</b><i data-i18n="sample.watermarkHint">复用最近一次涂抹区域，适合同一角标的重复页</i></span>
+        </button>
+        <button type="button" class="is-danger" data-sample-act="delete">
+          <span class="sample-op-glyph">删</span>
+          <span><b data-i18n="sample.delete">删除这些页</b><i data-i18n="sample.deleteHint">每本漫画至少保留一张页面</i></span>
+        </button>
+      </div>
+      <p class="sample-hint" id="rd-sample-hint"></p>
+      <div class="confirm-actions">
+        <button class="btn" id="rd-sample-cancel" type="button" data-i18n="sample.cancel">关闭</button>
+        <button class="btn accent" id="rd-sample-rescan" type="button" data-i18n="sample.rescan">重新扫描</button>
+      </div>
+    </div>
+  </div>
+
   <div class="dlg-scrim" id="update-scrim" hidden></div>
   <div class="confirm" id="update-dlg" role="dialog" aria-modal="true" aria-labelledby="update-title" hidden>
     <div class="confirm-card mbox-card">
       <span class="confirm-kicker">UPDATE</span>
       <h3 id="update-title"></h3>
       <div class="update-notes" id="update-notes"></div>
+      <div class="update-prog" id="update-prog" hidden>
+        <div class="update-prog-top">
+          <span id="update-prog-text"></span>
+          <b id="update-prog-pct"></b>
+        </div>
+        <div class="update-bar"><i id="update-bar"></i></div>
+      </div>
+      <p class="update-hint" id="update-hint" hidden></p>
       <div class="confirm-actions">
         <button class="btn" id="update-later" type="button" data-i18n="update.later">稍后</button>
-        <button class="btn accent" id="update-go" type="button" data-i18n="update.go">去更新</button>
+        <button class="btn" id="update-manual" type="button" data-i18n="update.manual" hidden>手动下载</button>
+        <button class="btn accent" id="update-go" type="button" data-i18n="update.go">下载并安装</button>
       </div>
     </div>
   </div>

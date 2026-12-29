@@ -1490,7 +1490,7 @@ function renderEdit(c) {
       </div>
       <div class="field">
         <label for="ed-desc">${esc(t('edit.desc'))}</label>
-        <textarea id="ed-desc" maxlength="500" placeholder="${esc(t('edit.descPh'))}">${esc(c.desc || '')}</textarea>
+        <textarea id="ed-desc" maxlength="4000" placeholder="${esc(t('edit.descPh'))}">${esc(c.desc || '')}</textarea>
       </div>
     </div>
     <div class="dt-actions">
@@ -1573,6 +1573,7 @@ function applyAlbumMeta(meta) {
   if (meta.serial && $('#ed-serial')) $('#ed-serial').value = meta.serial;
   if (meta.author && $('#ed-author')) $('#ed-author').value = meta.author;
   if (meta.publishedAt && $('#ed-pub')) $('#ed-pub').value = meta.publishedAt;
+  if (meta.desc && $('#ed-desc')) $('#ed-desc').value = meta.desc;
   if (meta.tags && meta.tags.length) {
     cleanTags(meta.tags).forEach((tag) => {
       if (!editTags.includes(tag) && editTags.length < 12) editTags.push(tag);

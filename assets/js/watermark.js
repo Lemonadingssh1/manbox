@@ -27,6 +27,20 @@ const W = {
   body: null,
 };
 
+/* 最近一次真正应用过的涂抹区域：例图操作复用它，给全库重复页去水印 */
+const LAST_STROKES_KEY = 'manbox-last-watermark';
+let lastStrokes = null;
+try {
+  const saved = JSON.parse(localStorage.getItem(LAST_STROKES_KEY) || 'null');
+  if (Array.isArray(saved)) {
+    const clean = saved.filter((s) => s && Array.isArray(s.pts) && s.pts.length);
+    if (clean.length) lastStrokes = clean;
+  }
+} catch (e) { /* 隐私模式或旧数据损坏时忽略 */ }
+export function getLastWatermarkStrokes() {
+  return lastStrokes ? lastStrokes.map((s) => ({ r: s.r, pts: s.pts.map((p) => [p[0], p[1]]) })) : null;
+}
+
 /* ---------- 遮罩与修补 ---------- */
 function paintMask(strokes, W0, H0) {
   const canvas = document.createElement('canvas');
@@ -214,6 +228,10 @@ export async function inpaintBlob(blob, strokes) {
 export async function applyWatermark(comicId, idx, strokes, { all = false, pages = null, onProgress } = {}) {
   const comic = await getComic(comicId);
   if (!comic) return 0;
+  if (Array.isArray(strokes) && strokes.length) {
+    lastStrokes = strokes.map((s) => ({ r: s.r, pts: (s.pts || []).map((p) => [p[0], p[1]]) }));
+    try { localStorage.setItem(LAST_STROKES_KEY, JSON.stringify(lastStrokes)); } catch (e) { /* 存不下就只保留本次会话 */ }
+  }
   const totalPages = comic.pageCount || 0;
   const list = Array.isArray(pages) && pages.length
     ? pages.map((n) => Number(n)).filter((n) => n >= 0 && n < totalPages)

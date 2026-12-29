@@ -206,6 +206,12 @@ export async function getAllPages(comicId) {
   const rows = await wrap(store.getAll(pageRange(comicId)));
   return rows.sort((a, b) => a.idx - b.idx).map((row) => rowWithBlob(row));
 }
+/* 只取页号，逐页读取时不会把整本书的图都拉进内存（例图全库扫描用） */
+export async function listPageKeys(comicId) {
+  const store = await tx('pages');
+  const keys = await wrap(store.getAllKeys(pageRange(comicId)));
+  return keys.map((k) => Number(k[1])).sort((a, b) => a - b);
+}
 
 /* ---------- translations ---------- */
 export async function getTr(comicId, idx) {

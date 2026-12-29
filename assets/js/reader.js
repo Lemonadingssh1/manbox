@@ -1,11 +1,11 @@
 /* 阅读器：左滑 / 右滑 / 上下滚动，双指缩放，整页译制 */
 import { $, $$, clamp, toast, debounce, setSelector, confirmDialog } from './ui.js';
-import { getComic, getPage, putPage, putComic, getTr, putTr, deleteTr, getTrPage, getColorPage, putColorPage, listTrPages, listTr, listColorPages, listWmBackups, deleteColorPage, deleteTrPage, listComics, deletePage, clearComicCaches } from './db.js';
+import { getComic, getPage, putPage, putComic, getTr, putTr, deleteTr, getTrPage, getColorPage, putColorPage, listTrPages, listTr, listColorPages, listWmBackups, deleteColorPage, deleteTrPage, deleteWmBackup, listComics, deletePage, clearComicCaches, clearTrFor, listPageKeys } from './db.js';
 import { prefs, savePrefs } from './prefs.js';
 import { paintOverlay, clearOverlay, translatePage } from './translate.js';
 import { translatePageLocal, coreAvailable } from './core.js';
 import { colorizeBlob, looksColored } from './colorize.js';
-import { openWatermark, closeWatermark, isWatermarkOpen, setWatermarkPagePicker, restoreWatermark } from './watermark.js';
+import { openWatermark, closeWatermark, isWatermarkOpen, setWatermarkPagePicker, restoreWatermark, getLastWatermarkStrokes } from './watermark.js';
 import { rebuildCover } from './cover.js';
 import { t, tf } from './i18n.js';
 import { displayTitle, isTitlePending } from './titles.js';
@@ -2175,6 +2175,18 @@ function endScrub() {
 
 /* ---------- 页面工作台：排序 / 删除 / 压缩 / 清理缓存 ---------- */
 const E = { open: false, io: null, urls: [], busy: false, sel: new Set(), dragIdx: null, bound: false, id: '', count: 0, lastIdx: null };
+
+/* 例图操作：以工作台里选中的一页为样本，扫描全库字节级重复的页面 */
+const SMP = {
+  open: false,
+  token: 0,
+  scanning: false,
+  finished: false,
+  matches: [],
+  sample: null,
+  sourceTitle: '',
+  sampleBuf: null,
+};
 const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none"><path d="m3.4 8.3 2.8 2.8 6.4-6.4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 function revokeEditorURLs() {
@@ -2251,6 +2263,418 @@ function bindEditorUI() {
     });
   });
   bindEditorReorder(el.editBody);
+  bindSampleTools();
+}
+
+/* ---------- 例图操作：全库查找相同页面 ---------- */
+function sampleNode(id) {
+  return document.getElementById(id);
+}
+
+function bindSampleTools() {
+  if (SMP.bound) return;
+  SMP.bound = true;
+  sampleNode('rd-edit-sample')?.addEventListener('click', openSampleTools);
+  sampleNode('rd-sample-cancel')?.addEventListener('click', closeSampleTools);
+  sampleNode('rd-sample-scrim')?.addEventListener('click', closeSampleTools);
+  sampleNode('rd-sample-rescan')?.addEventListener('click', () => {
+    if (SMP.sample) scanSampleDuplicates(SMP.sample);
+  });
+  sampleNode('rd-sample-ops')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-sample-act]');
+    if (btn) runSampleOperation(btn.dataset.sampleAct);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !SMP.open || E.busy) return;
+    if (document.getElementById('confirm') && !document.getElementById('confirm').hidden) return;
+    closeSampleTools();
+  });
+}
+
+function closeSampleTools() {
+  if (!SMP.open) return;
+  SMP.open = false;
+  SMP.token += 1;
+  SMP.scanning = false;
+  const dlg = sampleNode('rd-sample-dlg');
+  const scrim = sampleNode('rd-sample-scrim');
+  dlg?.classList.remove('is-open');
+  scrim?.classList.remove('is-open');
+  if (dlg) dlg.hidden = true;
+  if (scrim) scrim.hidden = true;
+  document.body.classList.remove('is-dialog');
+}
+
+function showSampleDialog() {
+  const dlg = sampleNode('rd-sample-dlg');
+  const scrim = sampleNode('rd-sample-scrim');
+  if (!dlg || !scrim) return;
+  SMP.open = true;
+  scrim.hidden = false;
+  dlg.hidden = false;
+  document.body.classList.add('is-dialog');
+  void dlg.offsetWidth;
+  scrim.classList.add('is-open');
+  dlg.classList.add('is-open');
+}
+
+function sampleProgress(done, total) {
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  const bar = sampleNode('rd-sample-bar');
+  const label = sampleNode('rd-sample-scan-text');
+  const number = sampleNode('rd-sample-pct');
+  if (bar) bar.style.width = `${pct}%`;
+  if (number) number.textContent = `${pct}%`;
+  if (label) label.textContent = tf('sample.scanning', { i: Math.min(done, total || done), n: total || done });
+}
+
+function paintSampleResult() {
+  const summary = sampleNode('rd-sample-summary');
+  const ops = sampleNode('rd-sample-ops');
+  const hint = sampleNode('rd-sample-hint');
+  const count = sampleNode('rd-sample-count');
+  const comics = sampleNode('rd-sample-comics');
+  const list = sampleNode('rd-sample-list');
+  const total = SMP.matches.length;
+  if (summary) summary.hidden = false;
+  if (ops) ops.hidden = !total;
+  if (count) count.textContent = String(total);
+  const books = new Set(SMP.matches.map((m) => m.comicId)).size;
+  if (comics) comics.textContent = tf('sample.comics', { n: books });
+  if (list) {
+    const preview = SMP.matches.slice(0, 6);
+    list.innerHTML = preview.map((m) => `<span>${escapeHtml(m.comicTitle || t('common.untitled'))} · P.${m.idx + 1}</span>`).join('')
+      + (total > preview.length ? `<span>${escapeHtml(tf('sample.listMore', { n: total - preview.length }))}</span>` : '');
+  }
+  if (hint) hint.textContent = total ? t('sample.ready') : t('sample.none');
+}
+
+async function sameBytes(buf, blob) {
+  if (!blob || buf.byteLength !== (blob.size || 0)) return false;
+  const other = new Uint8Array(await blob.arrayBuffer());
+  if (other.length !== buf.length) return false;
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i] !== other[i]) return false;
+  }
+  return true;
+}
+
+async function openSampleTools() {
+  if (!S.active || !E.open || E.busy) return;
+  const picked = [...E.sel];
+  if (picked.length !== 1) {
+    toast(t('sample.pickOne'), 3000);
+    return;
+  }
+  const idx = picked[0];
+  const comic = await getComic(E.id).catch(() => null);
+  const blob = await getPage(E.id, idx).catch(() => null);
+  if (!comic || !blob) {
+    toast(t('edit2.pickEmpty'), 2400);
+    return;
+  }
+  SMP.sample = { comicId: E.id, idx, blob, title: comic.title || t('common.untitled'), page: idx + 1 };
+  SMP.sourceTitle = comic.title || t('common.untitled');
+  SMP.matches = [];
+  SMP.sampleBuf = new Uint8Array(await blob.arrayBuffer());
+  SMP.finished = false;
+  const title = sampleNode('rd-sample-title');
+  const sub = sampleNode('rd-sample-sub');
+  if (title) title.textContent = t('sample.title');
+  if (sub) sub.textContent = tf('sample.sub', { book: SMP.sourceTitle, page: idx + 1 });
+  const summary = sampleNode('rd-sample-summary');
+  if (summary) summary.hidden = true;
+  const ops = sampleNode('rd-sample-ops');
+  if (ops) ops.hidden = true;
+  const hint = sampleNode('rd-sample-hint');
+  if (hint) hint.textContent = t('sample.scanHint');
+  const prog = sampleNode('rd-sample-progress');
+  if (prog) prog.hidden = false;
+  sampleProgress(0, 0);
+  showSampleDialog();
+  scanSampleDuplicates(SMP.sample);
+}
+
+async function scanSampleDuplicates(sample) {
+  const token = ++SMP.token;
+  SMP.scanning = true;
+  SMP.finished = false;
+  SMP.matches = [];
+  const summary = sampleNode('rd-sample-summary');
+  if (summary) summary.hidden = true;
+  const ops = sampleNode('rd-sample-ops');
+  if (ops) ops.hidden = true;
+  const hint = sampleNode('rd-sample-hint');
+  if (hint) hint.textContent = t('sample.scanHint');
+  const prog = sampleNode('rd-sample-progress');
+  if (prog) prog.hidden = false;
+  const rescan = sampleNode('rd-sample-rescan');
+  if (rescan) rescan.disabled = true;
+  sampleProgress(0, 0);
+  let processed = 0;
+  let total = 0;
+  try {
+    const comics = await listComics();
+    if (token !== SMP.token) return;
+    total = comics.reduce((sum, c) => sum + Math.max(0, c.pageCount || 0), 0);
+    for (const comic of comics) {
+      if (token !== SMP.token) return;
+      const keys = await listPageKeys(comic.id).catch(() => []);
+      for (const idx of keys) {
+        if (token !== SMP.token) return;
+        if (comic.id === sample.comicId && idx === sample.idx) {
+          processed += 1;
+          if (processed % 3 === 0) sampleProgress(processed, Math.max(total, processed));
+          continue;
+        }
+        const page = await getPage(comic.id, idx).catch(() => null);
+        processed += 1;
+        if (page && page.size === sample.blob.size && await sameBytes(SMP.sampleBuf, page)) {
+          SMP.matches.push({
+            comicId: comic.id,
+            comicTitle: comic.title || t('common.untitled'),
+            idx,
+          });
+        }
+        if (processed % 3 === 0 || SMP.matches.length) sampleProgress(processed, Math.max(total, processed));
+        // 每几页让出一帧，扫描时关闭按钮、进度条都还能响应
+        if (processed % 8 === 0) await sleep(0);
+      }
+    }
+    if (token !== SMP.token) return;
+    SMP.matches.sort((a, b) => String(a.comicTitle).localeCompare(String(b.comicTitle)) || a.idx - b.idx);
+    sampleProgress(Math.max(total, processed), Math.max(total, processed));
+    const doneLabel = sampleNode('rd-sample-scan-text');
+    if (doneLabel) doneLabel.textContent = tf('sample.scanDone', { n: processed });
+    SMP.finished = true;
+    const sub = sampleNode('rd-sample-sub');
+    if (sub) sub.textContent = tf('sample.subDone', { book: SMP.sourceTitle, page: sample.page, n: comics.length });
+    paintSampleResult();
+  } catch (err) {
+    if (token === SMP.token && hint) hint.textContent = tf('sample.scanFail', { msg: err.message || String(err) });
+  } finally {
+    if (token === SMP.token) {
+      SMP.scanning = false;
+      if (rescan) rescan.disabled = false;
+    }
+  }
+}
+
+function sampleLabel(kind) {
+  return t(`sample.${kind}`);
+}
+
+async function runSampleOperation(kind) {
+  if (!SMP.open || SMP.scanning || E.busy || !SMP.matches.length) return;
+  const matches = SMP.matches.slice();
+  const sample = SMP.sample;
+  if (!sample) return;
+  let strokes = null;
+  if (kind === 'watermark') {
+    strokes = getLastWatermarkStrokes();
+    if (!strokes) {
+      toast(t('sample.wmMissing'), 4800);
+      return;
+    }
+  }
+  const label = sampleLabel(kind);
+  const books = new Set(matches.map((m) => m.comicId)).size;
+  const extra = kind === 'watermark' ? ` ${t('sample.wmConfirm')}` : '';
+  const ok = await confirmDialog({
+    title: tf('sample.applyTitle', { op: label }),
+    message: tf(kind === 'delete' ? 'sample.deleteMsg' : 'sample.applyMsg', { n: matches.length, books }) + extra,
+    confirmText: label,
+    danger: kind === 'delete',
+  });
+  if (!ok) return;
+  closeSampleTools();
+  E.busy = true;
+  const paint = (i, extraText = '') => editBusy(true, tf('sample.work', { op: label, i: Math.min(i, matches.length), n: matches.length }) + extraText);
+  paint(0);
+  try {
+    let result;
+    if (kind === 'replace') result = { ok: await sampleReplace(matches, sample) };
+    else if (kind === 'color') result = await sampleColor(matches, paint);
+    else if (kind === 'translate') result = await sampleTranslate(matches, paint);
+    else if (kind === 'watermark') result = await sampleWatermark(matches, strokes, paint);
+    else if (kind === 'delete') result = await sampleDelete(matches, paint);
+    if (!result) return;
+    await refreshAfterSample(matches);
+    if (kind === 'delete') {
+      let msg = tf('sample.deleteDone', { n: result.deleted });
+      if (result.kept) msg += ' ' + tf('sample.keepOne', { n: result.kept });
+      toast(msg, 4200);
+    } else if (result.fail) {
+      toast(tf('sample.resultFail', { op: label, ok: result.ok, fail: result.fail }), 4600);
+    } else {
+      toast(tf('sample.resultOne', { op: label, n: result.ok }), 3200);
+    }
+  } catch (err) {
+    toast(tf('sample.fail', { msg: err.message || String(err) }), 4600);
+  } finally {
+    E.busy = false;
+    editBusy(false);
+  }
+}
+
+async function sampleReplace(matches, sample) {
+  let done = 0;
+  const covers = new Set();
+  for (const m of matches) {
+    const old = await getPage(m.comicId, m.idx).catch(() => null);
+    const comic = await getComic(m.comicId).catch(() => null);
+    if (!old || !comic) continue;
+    await putPage(m.comicId, m.idx, sample.blob);
+    await deleteTr(m.comicId, m.idx).catch(() => {});
+    await deleteTrPage(m.comicId, m.idx).catch(() => {});
+    await deleteColorPage(m.comicId, m.idx).catch(() => {});
+    await deleteWmBackup(m.comicId, m.idx).catch(() => {});
+    comic.bytes = Math.max(0, (comic.bytes || 0) - (old.size || 0) + (sample.blob.size || 0));
+    comic.updatedAt = Date.now();
+    await putComic(comic);
+    if (m.idx === 0) covers.add(m.comicId);
+    done += 1;
+    editBusy(true, tf('sample.work', { op: sampleLabel('replace'), i: done, n: matches.length }));
+    await sleep(0);
+  }
+  for (const id of covers) await rebuildCover(id).catch(() => {});
+  return done;
+}
+
+async function sampleColor(matches, paint) {
+  let ok = 0;
+  let fail = 0;
+  const wanted = Number(prefs().colorLongSide);
+  const longSide = [256, 384, 576].includes(wanted) ? wanted : 384;
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i];
+    paint(i + 1);
+    const blob = await getPage(m.comicId, m.idx).catch(() => null);
+    if (!blob) { fail += 1; continue; }
+    try {
+      const out = await colorizeBlob(blob, { longSide });
+      await putColorPage(m.comicId, m.idx, out, { longSide, engine: 'manga-colorizer-int8' });
+      ok += 1;
+    } catch (e) {
+      fail += 1;
+    }
+    await sleep(0);
+  }
+  return { ok, fail };
+}
+
+async function sampleTranslate(matches, paint) {
+  let ok = 0;
+  let fail = 0;
+  const base = tf('sample.work', { op: sampleLabel('translate'), i: 0, n: matches.length });
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i];
+    paint(i + 1);
+    const blob = await getPage(m.comicId, m.idx).catch(() => null);
+    if (!blob) { fail += 1; continue; }
+    try {
+      const tr = await translatePage(m.comicId, m.idx, blob, {
+        onStatus: (s) => {
+          if (s && s.msg) editBusy(true, `${base} · ${s.msg}`);
+        },
+      });
+      await putTr(m.comicId, m.idx, tr);
+      ok += 1;
+    } catch (e) {
+      fail += 1;
+    }
+    await sleep(0);
+  }
+  return { ok, fail };
+}
+
+async function sampleWatermark(matches, strokes, paint) {
+  let ok = 0;
+  let fail = 0;
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i];
+    paint(i + 1);
+    try {
+      const n = await applyWatermark(m.comicId, m.idx, strokes, { pages: [m.idx] });
+      if (n) ok += 1;
+      else fail += 1;
+    } catch (e) {
+      fail += 1;
+    }
+    await sleep(0);
+  }
+  return { ok, fail };
+}
+
+function sampleGroups(matches) {
+  const groups = new Map();
+  for (const m of matches) {
+    if (!groups.has(m.comicId)) groups.set(m.comicId, []);
+    groups.get(m.comicId).push(m.idx);
+  }
+  return groups;
+}
+
+async function sampleDelete(matches, paint) {
+  let deleted = 0;
+  let kept = 0;
+  let done = 0;
+  for (const [comicId, raw] of sampleGroups(matches)) {
+    const comic = await getComic(comicId).catch(() => null);
+    if (!comic) continue;
+    const total = comic.pageCount || 0;
+    const list = [...new Set(raw)].filter((i) => i >= 0 && i < total).sort((a, b) => a - b);
+    if (!list.length) continue;
+    let targets = list;
+    // 一本漫画的每一页都命中时，保留第一张，避免把整本删空
+    if (targets.length >= total) {
+      targets = targets.slice(1);
+      kept += 1;
+    }
+    if (!targets.length) continue;
+    let bytes = 0;
+    for (const idx of targets) {
+      const blob = await getPage(comicId, idx).catch(() => null);
+      bytes += blob ? blob.size || 0 : 0;
+    }
+    let count = total;
+    for (const idx of [...targets].sort((a, b) => b - a)) {
+      for (let k = idx; k < count - 1; k++) {
+        const next = await getPage(comicId, k + 1).catch(() => null);
+        if (next) await putPage(comicId, k, next);
+      }
+      await deletePage(comicId, count - 1);
+      count -= 1;
+    }
+    const fresh = await getComic(comicId);
+    if (!fresh) continue;
+    fresh.pageCount = count;
+    fresh.bytes = Math.max(0, (fresh.bytes || 0) - bytes);
+    fresh.aspects = {};
+    fresh.updatedAt = Date.now();
+    await putComic(fresh);
+    await clearComicCaches(comicId).catch(() => {});
+    await clearTrFor(comicId).catch(() => {});
+    if (targets.includes(0)) await rebuildCover(comicId).catch(() => {});
+    deleted += targets.length;
+    done += targets.length;
+    paint(done);
+    window.dispatchEvent(new CustomEvent('manbox:library-changed', { detail: { soft: true, id: comicId } }));
+    await sleep(0);
+  }
+  return { deleted, kept };
+}
+
+async function refreshAfterSample(matches) {
+  const ids = new Set(matches.map((m) => m.comicId));
+  window.dispatchEvent(new CustomEvent('manbox:library-changed', { detail: { soft: true, ids: [...ids] } }));
+  if (!E.open) return;
+  if (ids.has(E.id)) {
+    const local = segAt(S.index).local;
+    await reloadAfterEdit(local);
+  } else {
+    await renderEditor();
+  }
 }
 
 async function renderEditor() {

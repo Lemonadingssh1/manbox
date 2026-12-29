@@ -847,7 +847,7 @@ async function boot() {
   installBackHandler();
 
   // 更新检查：等书架、同步都就绪后再问一次 GitHub，别抢首屏
-  initUpdateDialog();
+  initUpdateDialog(APP_VERSION);
   if (prefs().updateCheck !== false) {
     setTimeout(() => { checkUpdate(APP_VERSION); }, 2800);
   }

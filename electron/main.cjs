@@ -1,5 +1,5 @@
 /* Electron 主进程：无边框 Fluent 窗口 + 自绘标题栏 + 内置译制核心 */
-const { app, BrowserWindow, ipcMain, Menu, shell, screen, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, screen, dialog, net } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -518,6 +518,114 @@ ipcMain.handle('storage:migrate', (_e, target) => {
 });
 
 ipcMain.handle('storage:open', () => shell.openPath(app.getPath('userData')));
+
+/* ---------- 程序内更新：下载安装包 + 启动 NSIS 安装器 ---------- */
+function updateDir() {
+  return path.join(app.getPath('temp'), 'manbox-update');
+}
+
+function safeFileName(raw) {
+  const name = String(raw || '').trim().replace(/[^\w.\- ]+/g, '_').slice(0, 160);
+  const base = name.replace(/\.exe$/i, '').trim() || `Manbox-Setup-${Date.now()}`;
+  return `${base}.exe`;
+}
+
+function downloadInstaller(url, dest, onProgress) {
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try { parsed = new URL(String(url || '')); } catch (e) { reject(new Error('更新地址无效')); return; }
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== 'https:' || !(host === 'github.com' || host.endsWith('.githubusercontent.com') || host === 'objects.githubusercontent.com')) {
+      reject(new Error('更新地址不在允许的下载域名内'));
+      return;
+    }
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      try { fs.unlinkSync(dest); } catch (e) { /* 没有临时文件 */ }
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve({ path: dest, size: fs.statSync(dest).size });
+    };
+    const request = net.request({ url: parsed.toString(), redirect: 'follow' });
+    request.setHeader('User-Agent', 'Manbox-Updater');
+    request.on('error', fail);
+    request.on('response', (response) => {
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        fail(new Error(`下载失败：HTTP ${response.statusCode}`));
+        return;
+      }
+      const total = Number(response.headers['content-length']) || 0;
+      let received = 0;
+      let lastAt = 0;
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      const file = fs.createWriteStream(dest);
+      file.on('error', fail);
+      file.on('finish', done);
+      response.on('error', fail);
+      response.on('aborted', () => fail(new Error('下载被中断')));
+      response.on('data', (chunk) => {
+        received += chunk.length;
+        if (!file.write(chunk)) {
+          response.pause();
+          file.once('drain', () => response.resume());
+        }
+        const now = Date.now();
+        if (now - lastAt > 120 || (total && received >= total)) {
+          lastAt = now;
+          onProgress(received, total);
+        }
+      });
+      response.on('end', () => {
+        file.end();
+        onProgress(received, total || received);
+      });
+    });
+    request.end();
+  });
+}
+
+ipcMain.handle('update:download', async (event, payload = {}) => {
+  if (process.platform !== 'win32') return { ok: false, error: '当前平台不支持程序内自动安装' };
+  try {
+    const name = safeFileName(payload.name || `Manbox-Setup-${payload.version || 'latest'}.exe`);
+    const dir = updateDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const dest = path.join(dir, name);
+    try { fs.unlinkSync(dest); } catch (e) { /* 没有旧文件 */ }
+    const sender = event.sender;
+    const result = await downloadInstaller(payload.url, dest, (received, total) => {
+      if (sender && !sender.isDestroyed()) {
+        sender.send('update:progress', { received, total, pct: total ? (received / total) * 100 : null });
+      }
+    });
+    return { ok: true, path: result.path, size: result.size };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
+ipcMain.handle('update:install', async (_event, rawPath) => {
+  try {
+    if (process.platform !== 'win32') return { ok: false, error: '当前平台不支持自动安装' };
+    const target = path.resolve(String(rawPath || ''));
+    const dir = path.resolve(updateDir());
+    if (!target.startsWith(dir + path.sep) || !/\.exe$/i.test(target)) {
+      return { ok: false, error: '安装包路径无效' };
+    }
+    if (!fs.existsSync(target)) return { ok: false, error: '安装包已不存在，请重新下载' };
+    const child = spawn(target, [], { detached: true, stdio: 'ignore' });
+    child.unref();
+    setTimeout(() => app.quit(), 900);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
 
 /* 找本机正在跑的同步服务：枚举局域网 IPv4，逐个探 /api/health */
 ipcMain.handle('sync:info', () => {

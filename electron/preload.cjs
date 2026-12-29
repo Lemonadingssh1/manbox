@@ -39,4 +39,12 @@ contextBridge.exposeInMainWorld('manbox', {
       ipcRenderer.on('core:progress', (_e, value) => cb(value));
     },
   },
+  /* 桌面版自动更新：程序内下载进度 + 拉起安装器 */
+  updater: {
+    download: (payload) => ipcRenderer.invoke('update:download', payload),
+    install: (filePath) => ipcRenderer.invoke('update:install', filePath),
+    onProgress: (cb) => {
+      ipcRenderer.on('update:progress', (_e, value) => cb(value));
+    },
+  },
 });
