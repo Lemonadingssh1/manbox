@@ -15,7 +15,7 @@ import { prefs, savePrefs } from './prefs.js';
 import { parseAlbumFile } from './album.js';
 import { makeCover } from './cover.js';
 import { t, tf } from './i18n.js';
-import { displayTitle, ensureTitles, loadTitleCache } from './titles.js';
+import { displayTitle, ensureTitles, loadTitleCache, isTitlePending } from './titles.js';
 
 let comics = [];
 let filtered = [];
@@ -752,6 +752,7 @@ function renderBooks() {
     const pages = g.volumes.reduce((sum, v) => sum + (v.pageCount || 0), 0);
     const tags = [...new Set(g.volumes.flatMap((v) => v.tags || []))].slice(0, 2);
     const shown = groupTitle(g);
+    const rawTitle = prefs().serialAsTitle ? '' : (g.rep.seriesTitle || g.rep.title || '');
     liveCovers.add(coverKey(g.rep));
     const coverKeyNow = coverKey(g.rep);
     const coverSrc = coverURL(g.rep);
@@ -770,7 +771,7 @@ function renderBooks() {
           </button>
         </div>
         <div class="book-meta">
-          <h3 title="${esc(shown)}">${esc(shown)}</h3>
+          <h3 title="${esc(shown)}" data-tr-title="${esc(rawTitle)}">${esc(shown)}</h3>
           <p class="author">${esc(g.rep.author || t('common.anonymous'))}${count > 1
             ? ` · ${esc(tf('series.count', { n: count }))} · ${esc(tf('common.pages', { n: pages }))}`
             : (g.rep.pageCount ? ` · ${tf('common.pages', { n: g.rep.pageCount })}` : '')}</p>
@@ -790,6 +791,7 @@ function renderBooks() {
     const w = 48 + ((g.rep.pageCount || 0) % 4) * 6;
     const progress = clamp((groupReading(g).progress || 0) * 100, 0, 100);
     const shown = groupTitle(g);
+    const rawTitle = prefs().serialAsTitle ? '' : (g.rep.seriesTitle || g.rep.title || '');
     const spineKey = coverKey(g.rep);
     const spineSrc = coverURL(g.rep);
     return `
@@ -797,12 +799,13 @@ function renderBooks() {
         style="--h:${h}px;--w:${w}px;animation-delay:${Math.min(i, 12) * 22}ms">
         ${g.rep.cover ? `<span class="spine-img" data-cover-key="${spineKey}"${spineSrc ? ` style="background-image:url(&quot;${spineSrc}&quot;)"` : ''}></span>` : ''}
         <span class="spine-shade"></span>
-        <span class="spine-title">${esc(shown)}</span>
+        <span class="spine-title" data-tr-title="${esc(rawTitle)}">${esc(shown)}</span>
         <span class="spine-vol">${esc(count > 1 ? tf('series.shortCount', { n: count }) : (g.rep.serial || String(i + 1).padStart(2, '0')))}</span>
         <span class="spine-prog" style="height:${progress}%"></span>
       </button>`;
   }).join('');
   renderedIds = new Set(groups.map((g) => g.rep.id));
+  markTitleLoading();
 }
 
 function renderContinue() {
@@ -822,11 +825,12 @@ function renderContinue() {
     liveCovers.add(coverKey(c));
     const contKey = coverKey(c);
     const contSrc = coverURL(c);
+    const rawTitle = c.seriesTitle || c.title || '';
     return `
       <button class="cont-card" data-open="${c.id}" type="button">
         ${c.cover ? `<img data-cover-key="${contKey}"${contSrc ? ` src="${contSrc}"` : ` src="${BLANK_IMG}"`} alt="" />` : ''}
         <span class="cont-txt">
-          <b>${esc(volumeLabel(c))}</b>
+          <b data-tr-title="${esc(rawTitle)}">${esc(volumeLabel(c))}</b>
           <i>${esc(tf('library.continueMeta', { p: (c.lastPage || 0) + 1, r: pct }))}</i>
           <span class="cont-bar"><span class="cont-fill" style="width:${pct}%"></span></span>
         </span>
@@ -835,6 +839,7 @@ function renderContinue() {
         </span>
       </button>`;
   }).join('');
+  markTitleLoading();
 }
 
 async function renderSettingsData() {
@@ -1054,7 +1059,7 @@ function renderDetail(c, volumes = [], { keepScroll = false } = {}) {
   $('#sheet-body').innerHTML = `
     ${detailCoverURL ? `<img class="dt-cover" src="${detailCoverURL}" alt="${esc(shown)}" />` : ''}
     <p class="dt-kicker">${kicker}</p>
-    <h2 class="dt-title">${esc(shown)}</h2>
+    <h2 class="dt-title" data-tr-title="${esc(c.title || '')}">${esc(shown)}</h2>
     <p class="dt-author${c.author ? ' is-filter' : ''}"${c.author ? ` data-author="${esc(c.author)}" role="button" tabindex="0" title="${esc(t('filter.byAuthor'))}"` : ''}>${esc(c.author || t('common.anonymous'))}</p>
     ${tags ? `<div class="dt-tags">${tags}</div>` : ''}
     ${volStrip}
@@ -1080,6 +1085,7 @@ function renderDetail(c, volumes = [], { keepScroll = false } = {}) {
     <div class="dt-sub">${esc(t('detail.danger'))}</div>
     <button class="btn danger" data-act="delete">${esc(t('detail.delete'))}</button>
   `;
+  markTitleLoading();
   // 新建空白卷 / 给空白卷导入 ZIP 后只重画详情，滚动位置保持原样
   if (keepScroll && prevTop) {
     requestAnimationFrame(() => {
@@ -2006,6 +2012,46 @@ function titleTexts() {
   return out;
 }
 
+/* 书名等待翻译时盖一层灰色进度条，译文回来后再渐变替换 */
+const titleSwapTimers = new WeakMap();
+
+function markTitleLoading() {
+  document.querySelectorAll('[data-tr-title]').forEach((el) => {
+    if (el.dataset.trNext || el.classList.contains('is-tr-done')) return;
+    el.classList.toggle('is-tr-loading', isTitlePending(el.dataset.trTitle));
+  });
+}
+
+function applyTitleText(el, text) {
+  if (!el) return;
+  const shown = String(text || '');
+  if (el.textContent === shown) {
+    el.classList.remove('is-tr-loading');
+    return;
+  }
+  if (el.dataset.trNext === shown) return;
+  el.dataset.trNext = shown;
+  const finish = () => {
+    delete el.dataset.trNext;
+    el.textContent = shown;
+    if (el.tagName === 'H3' || el.classList.contains('dt-title')) el.title = shown;
+    el.classList.remove('is-tr-loading', 'is-tr-done');
+    el.classList.add('is-tr-swap');
+    clearTimeout(titleSwapTimers.get(el));
+    titleSwapTimers.set(el, setTimeout(() => {
+      el.classList.remove('is-tr-swap');
+    }, 460));
+  };
+  if (el.classList.contains('is-tr-loading')) {
+    // 灰色条先推到底，再换文字
+    el.classList.add('is-tr-done');
+    clearTimeout(titleSwapTimers.get(el));
+    titleSwapTimers.set(el, setTimeout(finish, 190));
+  } else {
+    finish();
+  }
+}
+
 /* 译文陆续回来时，只改书名文字，不重画封面 */
 function paintTranslatedTitles() {
   const byId = new Map(groups.map((g) => [g.rep.id, g]));
@@ -2014,7 +2060,7 @@ function paintTranslatedTitles() {
     if (!g) return;
     const shown = groupTitle(g);
     const h3 = card.querySelector('.book-meta h3');
-    if (h3 && h3.textContent !== shown) { h3.textContent = shown; h3.title = shown; }
+    if (h3) applyTitleText(h3, shown);
     const img = card.querySelector('.book-cover img');
     if (img) img.alt = shown;
   });
@@ -2023,7 +2069,7 @@ function paintTranslatedTitles() {
     if (!g) return;
     const shown = groupTitle(g);
     const label = sp.querySelector('.spine-title');
-    if (label) label.textContent = shown;
+    if (label) applyTitleText(label, shown);
     sp.title = shown;
   });
   renderContinue();
@@ -2032,6 +2078,7 @@ function paintTranslatedTitles() {
       if (c && currentDetailId && !$('#ed-title')) renderDetail(c, await volumesOf(c), { keepScroll: true });
     }).catch(() => {});
   }
+  markTitleLoading();
   window.dispatchEvent(new CustomEvent('manbox:titles-changed'));
 }
 
@@ -2068,4 +2115,5 @@ export async function initLibrary() {
   });
 
   window.addEventListener('manbox:titles', paintTranslatedTitles);
+  window.addEventListener('manbox:titles-status', markTitleLoading);
 }

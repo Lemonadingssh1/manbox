@@ -18,6 +18,19 @@ function ck(text, lang) {
   return `${lang}\u0001${text}`;
 }
 
+/* 某个书名是否还在等翻译（书架据此显示灰色进度条） */
+export function isTitlePending(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return false;
+  return queued.has(ck(raw, currentLang()));
+}
+
+function emitStatus() {
+  window.dispatchEvent(new CustomEvent('manbox:titles-status', {
+    detail: { pending: queued.size, failed: failed.size },
+  }));
+}
+
 export async function loadTitleCache() {
   if (loaded) return;
   if (loading) return loading;
@@ -75,6 +88,7 @@ export function ensureTitles(texts) {
     queued.add(key);
     queue.push({ text, lang });
   });
+  emitStatus();
   run();
 }
 
@@ -104,6 +118,7 @@ async function run() {
           failed.add(key);
         });
       }
+      emitStatus();
       await new Promise((r) => setTimeout(r, 260));
     }
   } finally {

@@ -23,6 +23,7 @@ const S = {
   hostLan: [],
   hubName: '',
   devices: [],
+  hiddenPeers: new Set(),
   picked: new Set(),
   books: [],
   pickedBooks: new Set(),
@@ -278,7 +279,7 @@ function saveKnownDevices() {
   try {
     const meId = myDeviceId();
     const list = S.devices
-      .filter((d) => d.id !== meId && d.id !== S.hostId)
+      .filter((d) => d.id !== meId && d.id !== S.hostId && !S.hiddenPeers.has(d.id))
       .map((d) => ({ id: d.id, name: d.name, kind: d.kind, ip: d.ip || '' }));
     localStorage.setItem(KNOWN_KEY, JSON.stringify(list.slice(0, 20)));
   } catch (e) { /* 忽略 */ }
@@ -293,7 +294,7 @@ function selectedDevices() {
 }
 
 function mergePeer(peer) {
-  if (!peer || peer.id === S.me?.id) return;
+  if (!peer || peer.id === S.me?.id || S.hiddenPeers.has(peer.id)) return;
   const old = deviceById(peer.id);
   if (old) {
     old.name = peer.name || old.name;
@@ -315,6 +316,7 @@ function mergePeer(peer) {
 
 function mergeFound(found) {
   found.forEach((item) => {
+    if (S.hiddenPeers.has(item.id)) return;
     const old = deviceById(item.id);
     if (old) {
       Object.assign(old, item, { online: true });
@@ -384,21 +386,19 @@ function renderDevices(force = false) {
       box.checked = !box.checked;
       box.dispatchEvent(new Event('change'));
     });
-    // 以前连过、现在不在线的设备可以删掉，不再占着列表
-    if (offline || dev.source === 'known') {
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'lan-device-del';
-      del.title = t('sync.forgetDevice');
-      del.setAttribute('aria-label', t('sync.forgetDevice'));
-      del.innerHTML = '<svg viewBox="0 0 24 24" fill="none"><path d="M6.4 6.4l11.2 11.2M17.6 6.4 6.4 17.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
-      del.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        forgetDevice(dev.id);
-      });
-      row.appendChild(del);
-    }
+    // 在线设备也能从列表里删掉，删完这次搜索期间不再自动冒出来
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'lan-device-del';
+    del.title = t('sync.forgetDevice');
+    del.setAttribute('aria-label', t('sync.forgetDevice'));
+    del.innerHTML = '<svg viewBox="0 0 24 24" fill="none"><path d="M6.4 6.4l11.2 11.2M17.6 6.4 6.4 17.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+    del.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      forgetDevice(dev.id);
+    });
+    row.appendChild(del);
     list.appendChild(row);
   });
   updateTaskPanel();
@@ -406,6 +406,7 @@ function renderDevices(force = false) {
 
 /* 从「联系过的设备」里删掉一条；在线设备下次搜索还会回来 */
 function forgetDevice(id) {
+  S.hiddenPeers.add(id);
   S.devices = S.devices.filter((d) => d.id !== id);
   S.picked.delete(id);
   S.peerLibs.delete(id);
@@ -759,6 +760,7 @@ async function scan() {
   await savePrefs({ lanSubnet: subnet });
 
   S.scanning = true;
+  S.hiddenPeers.clear();
   const btn = $('#lan-scan');
   if (btn) btn.disabled = true;
   clearBlips();

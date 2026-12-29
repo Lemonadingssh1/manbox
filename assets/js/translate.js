@@ -1,6 +1,7 @@
 /* 整页译制：Tesseract OCR（本地）+ 多引擎翻译 → 悬浮中文气泡 */
 import { prefs } from './prefs.js';
 import { t, tf } from './i18n.js';
+import { t2s } from './t2s.js';
 
 /* ---------- OCR ---------- */
 const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
@@ -482,6 +483,15 @@ function titleTarget(lang) {
   return lang === 'en' ? 'en' : lang === 'ja' ? 'ja' : 'zh-CN';
 }
 
+/* MyMemory 不认 auto，得先按字面判断原文语言 */
+function titleSource(text) {
+  if (/[\u3040-\u30ff]/.test(text)) return 'ja';
+  if (/[\u4e00-\u9fff]/.test(text)) return 'zh-CN';
+  return 'en';
+}
+
+let googleDownUntil = 0;
+
 async function googleTitlesTo(texts, lang) {
   const tl = titleTarget(lang);
   const out = [];
@@ -501,16 +511,17 @@ async function googleTitlesTo(texts, lang) {
 }
 
 async function myMemoryTitlesTo(texts, lang) {
-  const pair = `auto|${titleTarget(lang)}`;
   const out = [];
   for (const text of texts) {
+    const pair = `${titleSource(text)}|${titleTarget(lang)}`;
     const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${encodeURIComponent(pair)}`;
     const res = await fetch(url);
     if (!res.ok) throw new Error(tf('tr.fail', { n: res.status }));
     const data = await res.json();
     const dst = data && data.responseData && data.responseData.translatedText;
-    if (!dst) throw new Error(t('tr.emptyResponse'));
-    out.push(String(dst).trim());
+    if (!dst || /MYMEMORY WARNING/i.test(String(dst))) throw new Error(t('tr.emptyResponse'));
+    const value = String(dst).trim();
+    out.push(lang === 'zh' ? t2s(value) : value);
   }
   return out;
 }
@@ -551,10 +562,18 @@ export async function translateTitlesTo(texts, lang) {
   const list = (texts || []).filter(Boolean);
   if (!list.length) return [];
   const provider = prefs().mtProvider || 'auto';
-  if (provider === 'offline') throw new Error(t('tr.offlineMiss'));
-  if (provider === 'ai') return aiTitlesTo(list, lang);
   const errors = [];
-  try { return await googleTitlesTo(list, lang); } catch (e) { errors.push(e.message); }
+  // 页面翻译选 AI 且配置齐全时优先走 AI，其余情况都保证书名有一条在线通道
+  if (provider === 'ai' && prefs().aiBase && prefs().aiKey) {
+    try { return await aiTitlesTo(list, lang); } catch (e) { errors.push(e.message); }
+  }
+  // Google 429 后短时间内别反复撞，直接让 MyMemory 接手
+  if (Date.now() > googleDownUntil) {
+    try { return await googleTitlesTo(list, lang); } catch (e) {
+      errors.push(e.message);
+      if (/429|Too Many/i.test(e.message)) googleDownUntil = Date.now() + 5 * 60 * 1000;
+    }
+  }
   try { return await myMemoryTitlesTo(list, lang); } catch (e) { errors.push(e.message); }
   if (prefs().aiBase && prefs().aiKey) {
     try { return await aiTitlesTo(list, lang); } catch (e) { errors.push(e.message); }

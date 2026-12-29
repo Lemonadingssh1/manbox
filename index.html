@@ -201,7 +201,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.4.5 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.4.6 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -410,8 +410,8 @@
           </div>
         </header>
 
-        <div class="cards">
-          <section class="card">
+        <div class="backup-grid">
+          <section class="card backup-card">
             <div class="card-head">
               <h2 data-i18n="backup.exportTitle">导出书库</h2>
               <p data-i18n="backup.exportHint">勾选要带走的内容并设置一个密码，导出后可以在新设备导入。</p>
@@ -426,7 +426,7 @@
             </div>
           </section>
 
-          <section class="card">
+          <section class="card backup-card">
             <div class="card-head">
               <h2 data-i18n="backup.importTitle">导入书库</h2>
               <p data-i18n="backup.importHint">选择另一个设备导出的文件，输入同一个密码。已存在的书会跳过，不会覆盖本机进度。</p>
@@ -438,12 +438,15 @@
             </button>
           </section>
 
-          <section class="card">
-            <div class="card-head">
+          <section class="card backup-note">
+            <span class="backup-note-ic" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none"><rect x="5" y="10.2" width="14" height="9.4" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M8.4 10.2V7.8a3.6 3.6 0 0 1 7.2 0v2.4M12 13.6v2.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            </span>
+            <div class="backup-note-txt">
               <h2 data-i18n="backup.noteTitle">密码与画质</h2>
               <p data-i18n="backup.noteHint">密码不会保存在文件里，忘了就打不开；图片不会被重新压缩，导入后仍是原始画质。</p>
+              <p class="hint" data-i18n="backup.noteFoot">建议把导出的文件放在移动硬盘或自己的网盘，定期更新一份。</p>
             </div>
-            <p class="hint" data-i18n="backup.noteFoot">建议把导出的文件放在移动硬盘或自己的网盘，定期更新一份。</p>
           </section>
         </div>
       </section>
@@ -482,7 +485,7 @@
               </div>
             </div>
             <div class="row">
-              <span class="row-txt"><b data-i18n="settings.translateTitles">翻译书名</b><i data-i18n="settings.translateTitlesHint">把与界面语言不同的书名翻成当前语言，译文缓存在本机，下次不用再翻。</i></span>
+              <span class="row-txt"><b data-i18n="settings.translateTitles">翻译书名</b><i data-i18n="settings.translateTitlesHint">把与界面语言不同的书名翻成当前语言，译文缓存在本机，下次不用再翻。</i><em class="row-state" id="title-tr-state" hidden></em></span>
               <input type="checkbox" id="pref-translate-titles" class="switch" />
             </div>
           </section>
@@ -710,7 +713,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.4.5</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.4.6</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>

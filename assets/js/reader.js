@@ -8,7 +8,7 @@ import { colorizeBlob, looksColored } from './colorize.js';
 import { openWatermark, closeWatermark, isWatermarkOpen, setWatermarkPagePicker, restoreWatermark } from './watermark.js';
 import { rebuildCover } from './cover.js';
 import { t, tf } from './i18n.js';
-import { displayTitle } from './titles.js';
+import { displayTitle, isTitlePending } from './titles.js';
 
 const S = {
   comic: null,
@@ -1425,10 +1425,23 @@ function updateHud() {
 }
 
 /* 跨卷时书名、卷号、页数一起换，像翻到下一本书的扉页 */
+let readerNameTimer = 0;
 function paintHeader(seg) {
   const s = seg || segAt(S.index).seg;
   const c = s.comic || S.comic;
-  if (el.name) el.name.textContent = displayTitle(c.title, t('common.untitled'));
+  if (el.name) {
+    const shown = displayTitle(c.title, t('common.untitled'));
+    const raw = c.title || '';
+    el.name.dataset.trTitle = raw;
+    if (el.name.textContent !== shown) {
+      el.name.textContent = shown;
+      el.name.classList.remove('is-tr-loading', 'is-tr-done');
+      el.name.classList.add('is-tr-swap');
+      clearTimeout(readerNameTimer);
+      readerNameTimer = setTimeout(() => el.name.classList.remove('is-tr-swap'), 460);
+    }
+    el.name.classList.toggle('is-tr-loading', isTitlePending(raw));
+  }
   if (el.sub) {
     el.sub.textContent = [c.author || t('common.anonymous'), c.serial ? tf('common.volume', { n: c.serial }) : tf('common.pages', { n: s.count })].join(' · ');
   }

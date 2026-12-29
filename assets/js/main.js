@@ -12,7 +12,7 @@ import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings') });
-const APP_VERSION = '1.4.5';
+const APP_VERSION = '1.4.6';
 let currentView = 'library';
 let settingsOrder = null;
 let settingsResizeTimer = 0;
@@ -38,6 +38,29 @@ function applyTheme(theme) {
   document.body.dataset.theme = theme;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', theme === 'dark' ? '#1b1b1b' : '#f3f3f3');
+}
+
+/* 主题切换用 View Transition 整体叠化，避免几十个元素同时做颜色过渡 */
+let themeTransitionId = 0;
+function commitTheme(next) {
+  if (next === document.documentElement.dataset.theme) return;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!document.startViewTransition || reduce) {
+    applyTheme(next);
+    return;
+  }
+  const root = document.documentElement;
+  const id = ++themeTransitionId;
+  root.classList.add('is-theme-switching');
+  try {
+    const vt = document.startViewTransition(() => applyTheme(next));
+    Promise.resolve(vt.finished).catch(() => {}).finally(() => {
+      if (id === themeTransitionId) root.classList.remove('is-theme-switching');
+    });
+  } catch (e) {
+    root.classList.remove('is-theme-switching');
+    applyTheme(next);
+  }
 }
 
 function applyMotion(on) {
@@ -140,7 +163,7 @@ function bindNav() {
 function bindTheme() {
   $('#theme-toggle').addEventListener('click', async () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    applyTheme(next);
+    commitTheme(next);
     await savePrefs({ theme: next, themeMode: next });
     const sel = $('#pref-theme');
     if (sel) setSelector(sel, next);
@@ -157,7 +180,7 @@ function bindSettings() {
       const mode = btn.dataset.value;
       setSelector(themeSel, mode);
       const theme = resolveTheme(mode);
-      applyTheme(theme);
+      commitTheme(theme);
       await savePrefs({ themeMode: mode, theme });
     });
   }
@@ -181,6 +204,8 @@ function bindSettings() {
     translateTitles.checked = !!prefs().translateTitles;
     translateTitles.addEventListener('change', async () => {
       await savePrefs({ translateTitles: translateTitles.checked });
+      const state = $('#title-tr-state');
+      if (state && !translateTitles.checked) state.hidden = true;
       refreshTitles();
     });
   }
@@ -728,6 +753,24 @@ function registerSW() {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
+function bindTitleStatus() {
+  const state = $('#title-tr-state');
+  let failToast = false;
+  window.addEventListener('manbox:titles-status', (e) => {
+    if (!state) return;
+    const pending = Number(e.detail && e.detail.pending) || 0;
+    const failed = Number(e.detail && e.detail.failed) || 0;
+    const on = !!prefs().translateTitles;
+    state.hidden = !on || (!pending && !failed);
+    state.classList.toggle('is-error', !pending && failed > 0);
+    state.textContent = pending ? tf('titles.translating', { n: pending }) : (failed ? t('titles.fail') : '');
+    if (!pending && failed > 0 && !failToast) {
+      failToast = true;
+      toast(t('titles.fail'), 5200);
+    }
+  });
+}
+
 function bindGlobalKeys() {
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -785,10 +828,11 @@ async function boot() {
   paintFoot();
   window.addEventListener('manbox:lang', paintFoot);
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-    if ((prefs().themeMode || 'system') === 'system') applyTheme(systemTheme());
+    if ((prefs().themeMode || 'system') === 'system') commitTheme(systemTheme());
   });
 
   initReader();
+  bindTitleStatus();
   await initLibrary();
   initSync();
   bindNav();
