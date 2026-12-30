@@ -1223,7 +1223,7 @@ section[id] { scroll-margin-top: 86px; }
   pointer-events: none;
 }
 .update-band::after {
-  content: "1.4.7";
+  content: "1.5.0";
   position: absolute;
   right: 24px;
   bottom: -32px;
@@ -1295,7 +1295,7 @@ section[id] { scroll-margin-top: 86px; }
 /* ---------- 下载 ---------- */
 .download-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
 }
 .dl-card {
@@ -1581,7 +1581,6 @@ section[id] { scroll-margin-top: 86px; }
   .section-head.split .section-lede { max-width: 36em; margin-top: 18px; text-align: left; }
   .update-band { grid-template-columns: 1fr; gap: 40px; }
   .download-grid { grid-template-columns: 1fr 1fr; }
-  .dl-card:last-child { grid-column: span 2; }
   .faq-wrap { grid-template-columns: 1fr; gap: 34px; }
   .faq-wrap .section-head { position: static; }
   .foot-grid { grid-template-columns: 1fr 1fr; }

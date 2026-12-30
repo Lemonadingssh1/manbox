@@ -1,7 +1,7 @@
 /* 应用入口：导航、主题、设置、PWA、原生窗口桥 */
 import { $, $$, toast, setSelector, confirmDialog, enhanceSelects, busyStart, busyProgress, busyEnd, fmtBytes } from './ui.js';
 import { loadPrefs, prefs, savePrefs } from './prefs.js';
-import { initLibrary, refresh, isDetailOpen, closeDetail, applyReadingProgress, refreshTitles } from './library.js';
+import { initLibrary, refresh, isDetailOpen, closeDetail, applyReadingProgress, refreshTitles, setLibrarySpace } from './library.js';
 import { initReader, isReaderOpen, closeReader } from './reader.js';
 import { initSync } from './sync.js';
 import { clearAll, clearColorPages } from './db.js';
@@ -10,10 +10,17 @@ import { checkUpdate, initUpdateDialog } from './update.js';
 import { detectCore, coreAvailable } from './core.js';
 import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
 import { setLang, t, tf } from './i18n.js';
+import {
+  bindPrivacyPass, ensurePrivacyPassword, initPrivacySession, initPrivacyIdle,
+  refreshPrivacyIdle, setSpace as setPrivacySpace, getSpace,
+  changePrivacyPassword, verifyPrivacyPassword,
+} from './privacy.js';
+import { initBoss, refreshBoss, hotkeyFromEvent, hotkeyLabel } from './boss.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings') });
-const APP_VERSION = '1.4.7';
+const APP_VERSION = '1.5.0';
 let currentView = 'library';
+let libraryScroll = 0;
 let settingsOrder = null;
 let settingsResizeTimer = 0;
 
@@ -135,12 +142,14 @@ function layoutSettingsCards() {
 }
 
 function nav(view) {
+  const content = $('.content');
+  // 离开书架时记住位置，回来还停在原处
+  if (currentView === 'library' && view !== 'library' && content) libraryScroll = content.scrollTop;
   currentView = view;
   $$('.view').forEach((v) => v.classList.toggle('is-active', v.id === `view-${view}`));
   $$('[data-nav]').forEach((b) => b.classList.toggle('is-active', b.dataset.nav === view));
   $('#tb-page').textContent = PAGE_NAMES()[view] || '';
-  const content = $('.content');
-  if (content) content.scrollTop = 0;
+  if (content) content.scrollTop = view === 'library' ? libraryScroll : 0;
   if (view === 'settings') layoutSettingsCards();
 }
 
@@ -168,6 +177,138 @@ function bindTheme() {
     const sel = $('#pref-theme');
     if (sel) setSelector(sel, next);
   });
+}
+
+function applyPrivacySpaceUI() {
+  const card = $('#private-settings');
+  if (card) card.hidden = getSpace() !== 'private';
+  if (currentView === 'settings') requestAnimationFrame(layoutSettingsCards);
+}
+
+async function enterPrivacySpace() {
+  if (getSpace() === 'private') return;
+  const ok = await ensurePrivacyPassword(t('private.enterPrompt'));
+  if (!ok) return;
+  if (isReaderOpen()) closeReader();
+  if (isDetailOpen()) closeDetail();
+  setPrivacySpace('private');
+  setLibrarySpace('private');
+  await refresh();
+  nav('library');
+  applyPrivacySpaceUI();
+  refreshPrivacyIdle();
+}
+
+async function exitPrivacySpace(auto = false) {
+  if (getSpace() !== 'private') return;
+  if (isReaderOpen()) closeReader();
+  if (isDetailOpen()) closeDetail();
+  setPrivacySpace('main');
+  setLibrarySpace('main');
+  await refresh();
+  nav('library');
+  applyPrivacySpaceUI();
+  refreshPrivacyIdle();
+  if (auto) toast(t('private.locked'), 4200);
+}
+
+function captureBossHotkey() {
+  const btn = $('#pref-boss-hotkey');
+  if (!btn) return;
+  const old = btn.textContent;
+  btn.textContent = t('private.hotkeyRecording');
+  btn.classList.add('is-recording');
+  document.body.classList.add('is-hotkey-recording');
+  const done = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    document.removeEventListener('keydown', done, true);
+    document.body.classList.remove('is-hotkey-recording');
+    btn.classList.remove('is-recording');
+    if (e.key === 'Escape') {
+      btn.textContent = old;
+      return;
+    }
+    const combo = hotkeyFromEvent(e);
+    if (!combo) {
+      btn.textContent = old;
+      return;
+    }
+    await savePrefs({ bossHotkey: combo });
+    btn.textContent = hotkeyLabel(combo);
+    toast(t('private.hotkeySaved'), 2200);
+  };
+  document.addEventListener('keydown', done, true);
+}
+
+function bindPrivacySettings() {
+  $('#privacy-entry')?.addEventListener('click', enterPrivacySpace);
+  // 备份勾选隐私内容时立刻验证密码，取消就自动收回勾选
+  const backupPrivate = $('#backup-with-private');
+  backupPrivate?.addEventListener('change', async () => {
+    if (!backupPrivate.checked) return;
+    const ok = await verifyPrivacyPassword(t('backup.privateVerify'));
+    if (!ok) backupPrivate.checked = false;
+  });
+  $('#privacy-exit')?.addEventListener('click', () => exitPrivacySpace(false));
+  $('#privacy-change-pass')?.addEventListener('click', changePrivacyPassword);
+
+  const boss = $('#pref-boss');
+  if (boss) {
+    boss.checked = !!prefs().bossEnabled;
+    boss.addEventListener('change', () => savePrefs({ bossEnabled: boss.checked }));
+  }
+  const bossStyle = $('#pref-boss-style');
+  if (bossStyle) {
+    bossStyle.value = prefs().bossStyle || 'notepad';
+    bossStyle.addEventListener('change', async () => {
+      await savePrefs({ bossStyle: bossStyle.value });
+      refreshBoss();
+    });
+  }
+  const bossTaps = $('#pref-boss-taps');
+  if (bossTaps) {
+    bossTaps.value = String(prefs().bossTapCount || 4);
+    bossTaps.addEventListener('change', () => savePrefs({ bossTapCount: Number(bossTaps.value) || 4 }));
+  }
+  const bossVolume = $('#pref-boss-volume');
+  if (bossVolume) {
+    bossVolume.checked = !!prefs().bossVolume;
+    bossVolume.addEventListener('change', () => savePrefs({ bossVolume: bossVolume.checked }));
+  }
+  const hotkey = $('#pref-boss-hotkey');
+  if (hotkey) {
+    hotkey.textContent = hotkeyLabel(prefs().bossHotkey || 'Control+Alt+KeyM');
+    hotkey.addEventListener('click', captureBossHotkey);
+  }
+  const idle = $('#pref-privacy-idle');
+  if (idle) {
+    idle.checked = prefs().privacyIdle !== false;
+    idle.addEventListener('change', async () => {
+      await savePrefs({ privacyIdle: idle.checked });
+      refreshPrivacyIdle();
+    });
+  }
+  const idleSec = $('#pref-privacy-idle-sec');
+  if (idleSec) {
+    idleSec.value = String(prefs().privacyIdleSec || 30);
+    idleSec.addEventListener('change', async () => {
+      await savePrefs({ privacyIdleSec: Number(idleSec.value) || 30 });
+      refreshPrivacyIdle();
+    });
+  }
+  const idleMode = $('#pref-privacy-idle-mode');
+  if (idleMode) {
+    setSelector(idleMode, prefs().privacyIdleMode || 'blur');
+    idleMode.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-idle-mode]');
+      if (!btn) return;
+      setSelector(idleMode, btn.dataset.idleMode);
+      await savePrefs({ privacyIdleMode: btn.dataset.idleMode });
+      refreshPrivacyIdle();
+    });
+  }
+  applyPrivacySpaceUI();
 }
 
 function bindSettings() {
@@ -564,7 +705,12 @@ async function runMboxExport() {
     titles: $('#mbox-opt-titles').checked,
     caches: $('#mbox-opt-caches').checked,
     model: $('#mbox-opt-model').checked,
+    includePrivate: !!$('#backup-with-private')?.checked,
   };
+  if (options.includePrivate) {
+    const ok = await verifyPrivacyPassword(t('backup.privateVerify'));
+    if (!ok) return;
+  }
   closeMboxDialog();
   busyStart(t('manbox.exporting'), t('manbox.exportWait'));
   try {
@@ -575,11 +721,26 @@ async function runMboxExport() {
       onProgress: (done, total) => busyProgress(total ? (done / total) * 100 : 0, tf('manbox.exportProgress', { done, total })),
     });
     const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const name = `Manbox-${APP_VERSION}-${stamp}.manbox`;
+    if (window.manbox?.file?.save) {
+      // 桌面版：交给主进程弹保存框，文件名不会变成 blob: 开头
+      const bytes = await res.blob.arrayBuffer();
+      const saved = await window.manbox.file.save({ name, bytes });
+      if (saved && saved.ok === false && !saved.canceled) throw new Error(saved.error || 'write failed');
+      busyEnd();
+      if (saved && saved.canceled) return;
+      toast(tf('manbox.exportDone', { n: res.comics, size: fmtBytes(res.bytes) }), 4200);
+      return;
+    }
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(res.blob);
-    a.download = `Manbox-${APP_VERSION}-${stamp}.manbox`;
+    const href = URL.createObjectURL(res.blob);
+    a.download = name;
+    a.href = href;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
     a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 6000);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 60000);
     busyEnd();
     toast(tf('manbox.exportDone', { n: res.comics, size: fmtBytes(res.bytes) }), 4200);
   } catch (e) {
@@ -610,9 +771,7 @@ async function runMboxImport() {
 }
 
 function bindData() {
-  $('#btn-export').addEventListener('click', () => openMboxDialog('export'));
-  $('#btn-import').addEventListener('click', () => $('#manbox-file').click());
-  $('#manbox-file').addEventListener('change', (e) => {
+  $('#manbox-file')?.addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!file) return;
@@ -838,9 +997,14 @@ async function boot() {
   bindNav();
   bindTheme();
   bindSettings();
+  bindPrivacySettings();
   bindData();
   bindElectron();
   bindGlobalKeys();
+  bindPrivacyPass();
+  initBoss();
+  initPrivacySession(() => { if (getSpace() === 'private') exitPrivacySpace(true); });
+  initPrivacyIdle();
   registerSW();
 
   nav('library');

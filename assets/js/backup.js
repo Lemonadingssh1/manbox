@@ -2,7 +2,7 @@
    文件不是 ZIP，外层看不到任何文件名或内容；图片按原字节存放，不做二次压缩，画质不损失。
    结构：MAGIC + 头部 JSON（盐 / IV / 长度）+ 加密的清单 + 逐条加密的数据块（每条独立 IV）。 */
 import {
-  listComics, putComic, getAllPages, putPage, getAllTr, putTr,
+  listComics, listAllComics, putComic, getAllPages, putPage, getAllTr, putTr,
   listTrPages, getTrPage, putTrPage, listColorPages, getColorPage, putColorPage,
 } from './db.js';
 import { prefs, savePrefs } from './prefs.js';
@@ -153,7 +153,7 @@ async function blobBytes(blob) {
 }
 
 export async function exportLibrary({ password, options = {}, appVersion = '', onProgress }) {
-  const list = await listComics();
+  const list = options.includePrivate ? await listAllComics() : await listComics();
   const manifest = {
     app: 'manbox',
     kind: 'library',
@@ -291,7 +291,7 @@ export async function exportLibrary({ password, options = {}, appVersion = '', o
 export async function importLibrary(file, password, { onProgress } = {}) {
   const opened = await openManbox(file, password, onProgress);
   const { manifest } = opened;
-  const existing = new Set((await listComics()).map((c) => c.id));
+  const existing = new Set((await listAllComics()).map((c) => c.id));
   const importIds = new Set((manifest.comics || []).map((c) => c.id).filter((id) => id && !existing.has(id)));
   const covers = new Map();
   let imported = 0;

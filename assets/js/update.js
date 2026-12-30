@@ -50,6 +50,8 @@ function pickAsset(rel) {
 }
 
 function canAutoInstall() {
+  // 只有 Windows 安装包能在程序里直接拉起安装器，macOS 下载 dmg 手动安装
+  if (platform() !== 'windows') return false;
   return !!(window.manbox && window.manbox.updater && typeof window.manbox.updater.download === 'function');
 }
 

@@ -1,7 +1,7 @@
 /* 局域网同步：搜索设备 → 发送 / 接收 / 完全同步。不用账号，也没有同步码 */
 import { $, $$, esc, toast, fmtBytes, blobToDataURL } from './ui.js';
 import {
-  listComics, getComic, putComic, getPage, putPage, deletePage, clearComicCaches,
+  listComics, listAllComics, getComic, putComic, getPage, putPage, deletePage, clearComicCaches,
   getTrPage, putTrPage, countTrPages,
   getColorPage, putColorPage, countColorPages,
 } from './db.js';
@@ -9,6 +9,7 @@ import { prefs, savePrefs } from './prefs.js';
 import { t, tf, currentLang } from './i18n.js';
 import { shelfOrder, BLANK_IMG } from './library.js';
 import { displayTitle } from './titles.js';
+import { verifyPrivacyPassword } from './privacy.js';
 
 const PORT = 8123;
 
@@ -35,6 +36,7 @@ const S = {
   withPages: true,
   withTr: true,
   withColor: true,
+  withPrivate: false,
   infoOnly: false,
   peerLibs: new Map(),
   // 发送前查重：对方已有的书、可以在对方那边更新的书
@@ -62,6 +64,31 @@ const S = {
 };
 
 /* ---------- 基础工具 ---------- */
+let wakeLock = null;
+
+async function holdWake() {
+  if (wakeLock || !navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch (e) {
+    wakeLock = null;
+  }
+}
+
+function releaseWake() {
+  if (!wakeLock) return;
+  try { wakeLock.release(); } catch (e) { /* 已经释放 */ }
+  wakeLock = null;
+}
+
+function syncWake() {
+  const running = S.busy || S.importing.size > 0
+    || [...S.tasks.values()].some((task) => task.state === 'run' || task.state === 'wait');
+  if (running) holdWake();
+  else releaseWake();
+}
+
 function timeout(ms) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
@@ -1027,6 +1054,7 @@ async function consumeInbox() {
     S.inbox = S.inbox.filter((p) => p.id !== packet.id);
     renderInbox();
     updateNavDot();
+    syncWake();
   }
 }
 
@@ -1037,7 +1065,8 @@ function bookKey(c) {
 
 async function importPacket(packet, key) {
   const base = packet._base || S.base;
-  const localBooks = await listComics();
+  // 隐私书架也要参与查重，否则同一本私密漫画会被重复收进来
+  const localBooks = await listAllComics();
   const byId = new Map(localBooks.map((c) => [c.id, c]));
   const byKey = new Map(localBooks.map((c) => [bookKey(c), c]));
   const total = packet.comics.reduce(
@@ -1047,7 +1076,7 @@ async function importPacket(packet, key) {
   let done = 0;
   let bytes = 0;
   let skipped = 0;
-  taskSet(key, { name: packet.from.name, action: t('sync.modeRecv'), state: 'run', done, total, bytes });
+  taskSet(key, { name: packet.from.name, action: t('sync.modeRecv'), state: 'run', done, total, bytes, note: '' });
   try {
     for (const comic of packet.comics) {
       const local = byId.get(comic.id) || byKey.get(bookKey(comic)) || null;
@@ -1099,6 +1128,9 @@ async function importPacket(packet, key) {
         seriesTitle: comic.seriesTitle || '',
         volumeNo: comic.volumeNo || 0,
         multiVolume: !!comic.multiVolume,
+        rating: comic.rating || 0,
+        private: !!comic.private,
+        privateAt: comic.privateAt || 0,
       };
 
       // 同一个文件、不同 id：说明两台设备各自导入过，直接跳过整本
@@ -1345,6 +1377,9 @@ async function buildManifest(books) {
       seriesTitle: comic.seriesTitle || '',
       volumeNo: comic.volumeNo || 0,
       multiVolume: !!comic.multiVolume,
+      rating: comic.rating || 0,
+      private: !!comic.private,
+      privateAt: comic.privateAt || 0,
     });
   }
   return out;
@@ -1488,6 +1523,7 @@ function taskSet(key, patch) {
   };
   S.tasks.set(key, { ...old, ...patch });
   renderTasks();
+  syncWake();
 }
 
 function renderTasks() {
@@ -1549,6 +1585,7 @@ function endRun() {
     const failed = [...S.tasks.values()].some((x) => x.state === 'fail');
     setRadar(failed ? 'idle' : 'done', failed ? t('sync.radarIdle') : t('sync.done'));
   }
+  syncWake();
 }
 
 /* ---------- 交互 ---------- */
@@ -1604,7 +1641,7 @@ function shelfBooks(list) {
 }
 
 async function loadBooks() {
-  const list = await listComics();
+  const list = S.withPrivate ? await listAllComics() : await listComics();
   const out = [];
   for (const comic of list) {
     let trPages = 0;
@@ -1638,6 +1675,9 @@ async function loadBooks() {
 }
 
 function bookBadge(comic) {
+  if (comic.private) {
+    return `<em class="lan-book-badge is-private">${esc(t('sync.privateBadge'))}</em>`;
+  }
   if (S.peerHave.has(comic.id)) {
     return `<em class="lan-book-badge is-dup">${esc(t('sync.dupBadge'))}</em>`;
   }
@@ -1944,9 +1984,24 @@ async function renameMe(value) {
   }
 }
 
+async function confirmPrivateSend() {
+  const box = $('#lan-with-private');
+  S.withPrivate = !!box?.checked;
+  if (!S.withPrivate) return true;
+  const ok = await verifyPrivacyPassword(t('sync.privatePrompt'));
+  if (!ok) {
+    if (box) box.checked = false;
+    S.withPrivate = false;
+    await loadBooks();
+    return false;
+  }
+  return true;
+}
+
 async function goSend() {
   const targets = selectedDevices();
   if (!targets.length) { toast(t('sync.noDevice')); return; }
+  if (!(await confirmPrivateSend())) return;
   const books = S.books.filter((c) => S.pickedBooks.has(c.id));
   if (!books.length) { toast(t('sync.noBook')); return; }
   S.withPages = !!($('#lan-with-pages') && $('#lan-with-pages').checked);
@@ -2001,6 +2056,7 @@ async function goSend() {
 async function goBoth() {
   const targets = selectedDevices();
   if (!targets.length) { toast(t('sync.noDevice')); return; }
+  if (!(await confirmPrivateSend())) return;
   S.withPages = !!($('#lan-with-pages') && $('#lan-with-pages').checked);
   S.withTr = !!($('#lan-with-tr') && $('#lan-with-tr').checked);
   S.withColor = !!($('#lan-with-color') && $('#lan-with-color').checked);
@@ -2015,6 +2071,7 @@ async function goBoth() {
   } finally {
     // 请求发出后由轮询接手，这里不结束 busy
     S.busy = false;
+    syncWake();
     refresh(false);
   }
 }
@@ -2035,6 +2092,7 @@ async function goRecv() {
     toast(tf('sync.recvFail', { msg: e.message }), 4600);
   } finally {
     S.busy = false;
+    syncWake();
     refresh(false);
   }
 }
@@ -2086,6 +2144,19 @@ function bind() {
   }
 
   $('#lan-info-only')?.addEventListener('change', (e) => setInfoOnly(e.target.checked));
+  $('#lan-with-private')?.addEventListener('change', async (e) => {
+    if (e.target.checked) {
+      const ok = await verifyPrivacyPassword(t('sync.privatePrompt'));
+      if (!ok) {
+        e.target.checked = false;
+        S.withPrivate = false;
+        await loadBooks();
+        return;
+      }
+    }
+    S.withPrivate = e.target.checked;
+    await loadBooks();
+  });
 
   const name = $('#lan-me-name');
   if (name) {
@@ -2161,8 +2232,15 @@ export function initSync() {
 
   clearInterval(S.timer);
   S.timer = setInterval(() => {
-    if (document.hidden) return;
-    if (!S.base) return;
+    // 接收 / 发送没结束时后台也要继续轮询，否则切出去就停了
+    if (!S.base) {
+      // 手机端别闲着：没连上就再试一次上次的地址
+      if (!isDesktop()) {
+        const saved = (prefs().lanHost || '').trim();
+        if (saved) tryConnect(saved, { quiet: true }).then((ok) => { if (ok) refresh(false); });
+      }
+      return;
+    }
     refresh(true);
     // 等待对方同意的请求，90 秒还没动静就提示一下
     const now = Date.now();
@@ -2172,10 +2250,12 @@ export function initSync() {
         taskSet(task.key, { note: t('sync.noReply') });
       }
     });
-    // 手机端别闲着：没连上就再试一次上次的地址
-    if (!isDesktop() && !S.base) {
-      const saved = (prefs().lanHost || '').trim();
-      if (saved) tryConnect(saved, { quiet: true }).then((ok) => { if (ok) refresh(false); });
-    }
   }, 4000);
+
+  // 回到前台时补一次刷新，并把被系统释放的 Wake Lock 重新拿回来
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    syncWake();
+    if (S.base) refresh(true);
+  });
 }

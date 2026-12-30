@@ -1,6 +1,6 @@
 /* 阅读器：左滑 / 右滑 / 上下滚动，双指缩放，整页译制 */
 import { $, $$, clamp, toast, debounce, setSelector, confirmDialog } from './ui.js';
-import { getComic, getPage, putPage, putComic, getTr, putTr, deleteTr, getTrPage, getColorPage, putColorPage, listTrPages, listTr, listColorPages, listWmBackups, deleteColorPage, deleteTrPage, deleteWmBackup, listComics, deletePage, clearComicCaches, clearTrFor, listPageKeys } from './db.js';
+import { getComic, getPage, putPage, putComic, getTr, putTr, deleteTr, getTrPage, getColorPage, putColorPage, listTrPages, listTr, listColorPages, listWmBackups, deleteColorPage, deleteTrPage, deleteWmBackup, listComics, listPrivateComics, deletePage, clearComicCaches, clearTrFor, listPageKeys } from './db.js';
 import { prefs, savePrefs } from './prefs.js';
 import { paintOverlay, clearOverlay, translatePage } from './translate.js';
 import { translatePageLocal, coreAvailable } from './core.js';
@@ -114,7 +114,7 @@ function segAt(g) {
 async function buildChain(comic, startLocal) {
   let vols = [];
   if (prefs().seamless && comic.seriesId) {
-    const all = await listComics().catch(() => []);
+    const all = await (comic.private ? listPrivateComics() : listComics()).catch(() => []);
     vols = all.filter((x) => x.seriesId === comic.seriesId && (x.pageCount || 0) > 0).sort(volumeOrder);
   }
   if (!vols.length) vols = [comic];
@@ -220,7 +220,7 @@ async function updateVolumeNav() {
     S.vols = [];
     S.volPos = -1;
     if (c && c.seriesId) {
-      const all = await listComics().catch(() => []);
+      const all = await (c.private ? listPrivateComics() : listComics()).catch(() => []);
       S.vols = all
         .filter((x) => x.seriesId === c.seriesId)
         .sort(volumeOrder);

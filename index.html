@@ -127,6 +127,7 @@
             <div class="sortsel-pop" id="lib-sort-pop" role="listbox" hidden></div>
           </div>
           <button class="sort-dir" id="lib-sort-dir" type="button" aria-label="切换升序或降序" title="升序 / 降序" data-i18n-aria="a11y.sortDir" data-i18n-title="a11y.sortDir">↓</button>
+          <button class="lib-select-btn" id="lib-select-btn" type="button" data-i18n="select.enter">选择</button>
           <div class="tag-picker" id="tag-picker" hidden>
             <button class="tag-trigger" id="tag-trigger" type="button" aria-haspopup="true" aria-expanded="false">
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.6 6.2h9.2M4.6 10.6h6.4M4.6 15h11.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M16.8 16.2v4.2M14.7 18.3h4.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -177,6 +178,13 @@
           </div>
           <div class="grid" id="grid"></div>
           <div class="shelf" id="shelf" hidden></div>
+          <div class="selectbar" id="lib-selectbar" hidden>
+            <span class="selectbar-count" id="lib-select-count">已选 0 本</span>
+            <div class="selectbar-actions">
+              <button class="btn" id="lib-select-cancel" type="button" data-i18n="select.cancel">取消</button>
+              <button class="btn accent" id="lib-select-move" type="button" data-i18n="select.toPrivacy">移入隐私空间</button>
+            </div>
+          </div>
 
           <div class="empty" id="empty" hidden>
             <div class="empty-art" aria-hidden="true">
@@ -201,7 +209,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.4.7 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.5.0 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -381,6 +389,10 @@
                 <span class="row-txt"><b data-i18n="sync.color">连同彩漫</b><i data-i18n="sync.colorHint">已经上色好的页面，一起带过去。</i></span>
                 <input type="checkbox" id="lan-with-color" class="switch" checked />
               </label>
+              <label class="row" id="lan-private-row">
+                <span class="row-txt"><b data-i18n="sync.private">包含隐私空间漫画</b><i data-i18n="sync.privateHint">开启前要输入隐私空间密码；接收方会把这些书直接放进隐私空间。</i></span>
+                <input type="checkbox" id="lan-with-private" class="switch" />
+              </label>
             </div>
 
             <div class="btn-row lan-go-row">
@@ -421,6 +433,10 @@
               <li><b data-i18n="backup.more">更多</b><span data-i18n="backup.moreText">进度、设置、书名翻译、译文 / 彩漫缓存与上色模型</span></li>
               <li><b data-i18n="backup.lock">加密</b><span data-i18n="backup.lockText">AES-256-GCM 加密，普通解压工具打不开</span></li>
             </ul>
+            <label class="row backup-private-row">
+              <span class="row-txt"><b data-i18n="backup.private">包含隐私空间漫画</b><i data-i18n="backup.privateHint">开启并输入隐私空间密码后，隐私书架里的书也会写进备份。</i></span>
+              <input type="checkbox" id="backup-with-private" class="switch" />
+            </label>
             <div class="btn-row">
               <button class="btn accent" id="backup-export" type="button" data-i18n="backup.export">导出 .manbox</button>
             </div>
@@ -449,6 +465,7 @@
             </div>
           </section>
         </div>
+        <input id="manbox-file" type="file" accept=".manbox" hidden />
       </section>
 
       <!-- 设置 -->
@@ -461,6 +478,75 @@
         </header>
 
         <div class="cards" id="settings-cards">
+          <section class="card private-only" id="private-settings" hidden>
+            <div class="card-head">
+              <h2 data-i18n="private.settings">隐私空间</h2>
+              <p data-i18n="private.settingsHint">这里的设置只在隐私空间里出现；离开隐私空间后自动隐藏。</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn" id="privacy-change-pass" type="button" data-i18n="private.changePass">修改六位密码</button>
+              <button class="btn ghost" id="privacy-exit" type="button" data-i18n="private.exit">退出隐私空间</button>
+            </div>
+            <div class="dt-sub" data-i18n="private.boss">老板模式</div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="private.bossEnable">启用老板模式</b><i data-i18n="private.bossEnableHint">触发后整个程序换成一款普通应用的外观，再触发一次复原。</i></span>
+              <input type="checkbox" id="pref-boss" class="switch" />
+            </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="private.bossStyle">伪装成</b><i data-i18n="private.bossStyleHint">选择要伪装的应用外观。</i></span>
+              <select class="select" id="pref-boss-style">
+                <option value="notepad" data-i18n="private.styleNotepad">记事本</option>
+                <option value="calculator" data-i18n="private.styleCalculator">科学计算器</option>
+                <option value="terminal" data-i18n="private.styleTerminal">终端</option>
+                <option value="code" data-i18n="private.styleCode">代码编辑器</option>
+                <option value="weather" data-i18n="private.styleWeather">天气</option>
+                <option value="explorer" data-i18n="private.styleExplorer">文件管理器</option>
+                <option value="settingsapp" data-i18n="private.styleSettings">系统设置</option>
+                <option value="calendar" data-i18n="private.styleCalendar">日历</option>
+              </select>
+            </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="private.bossTaps">连续点击次数</b><i data-i18n="private.bossTapsHint">手机点击屏幕、电脑点击程序窗口都按这个次数触发。</i></span>
+              <select class="select" id="pref-boss-taps">
+                <option value="3">3</option>
+                <option value="4" selected>4</option>
+                <option value="5">5</option>
+                <option value="6">6</option>
+                <option value="8">8</option>
+              </select>
+            </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="private.bossHotkey">电脑快捷键</b><i data-i18n="private.bossHotkeyHint">点下面的按钮，再按下想用的组合键。</i></span>
+              <button class="btn" id="pref-boss-hotkey" type="button">Ctrl + Alt + M</button>
+            </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="private.bossVolume">同时按音量 + / −</b><i data-i18n="private.bossVolumeHint">支持的设备上，同时按两个音量键也会触发。</i></span>
+              <input type="checkbox" id="pref-boss-volume" class="switch" />
+            </div>
+            <div class="dt-sub" data-i18n="private.idle">画面闲置保护</div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="private.idleEnable">隐私画面闲置后隐藏</b><i data-i18n="private.idleEnableHint">超过设定时间没有操作，整个画面会模糊或变黑。</i></span>
+              <input type="checkbox" id="pref-privacy-idle" class="switch" checked />
+            </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="private.idleWait">等待时长</b><i data-i18n="private.idleWaitHint">默认 30 秒。</i></span>
+              <select class="select" id="pref-privacy-idle-sec">
+                <option value="10">10 秒</option>
+                <option value="30" selected>30 秒</option>
+                <option value="60">60 秒</option>
+                <option value="120">120 秒</option>
+              </select>
+            </div>
+            <div class="row">
+              <span class="row-txt"><b data-i18n="private.idleMode">隐藏方式</b><i data-i18n="private.idleModeHint">模糊保留轮廓；黑屏完全盖住内容。</i></span>
+              <div class="selector sm" id="pref-privacy-idle-mode">
+                <span class="selector-pill" aria-hidden="true"></span>
+                <button data-idle-mode="blur" class="is-on" data-i18n="private.idleBlur">模糊</button>
+                <button data-idle-mode="black" data-i18n="private.idleBlack">黑屏</button>
+              </div>
+            </div>
+          </section>
+
           <section class="card">
             <div class="card-head">
               <h2 data-i18n="settings.appearance">外观</h2>
@@ -684,11 +770,8 @@
               <div><b id="data-pages">0</b><i data-i18n="settings.dataPages">页数</i></div>
             </div>
             <div class="btn-row">
-              <button class="btn" id="btn-export" data-i18n="settings.export">导出 .manbox</button>
-              <button class="btn" id="btn-import" data-i18n="settings.import">导入 .manbox</button>
               <button class="btn danger" id="btn-clear" data-i18n="settings.clear">清空本机数据</button>
             </div>
-            <input id="manbox-file" type="file" accept=".manbox" hidden />
           </section>
 
           <section class="card" id="storage-card" hidden>
@@ -713,13 +796,16 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.4.7</span></li>
-              <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.5.0</span></li>
+              <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / macOS / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
               <li><b data-i18n="about.color">上色</b><span data-i18n="about.colorText">manga-colorization ONNX 模型在本机把黑白页转彩色，结果按页缓存</span></li>
               <li><b data-i18n="about.sync">同步</b><span data-i18n="about.syncText">同一 Wi-Fi 直接对传，发送 / 接收 / 完全同步，不用账号也没有同步码</span></li>
             </ul>
+            <button class="privacy-entry" id="privacy-entry" type="button" aria-label="隐私空间">
+              <span aria-hidden="true"></span>
+            </button>
             <div class="row">
               <span class="row-txt"><b data-i18n="settings.updateCheck">检查更新</b><i data-i18n="settings.updateCheckHint">启动时看看 GitHub 上有没有新版本，有就弹出更新公告。</i></span>
               <input type="checkbox" id="pref-update-check" class="switch" checked />
@@ -1095,6 +1181,29 @@
       </div>
     </div>
   </div>
+
+<div class="dlg-scrim" id="privacy-pass-scrim" hidden></div>
+  <div class="confirm" id="privacy-pass-dlg" role="dialog" aria-modal="true" aria-labelledby="privacy-pass-title" hidden>
+    <div class="confirm-card privacy-pass-card">
+      <span class="confirm-kicker">PRIVATE SPACE</span>
+      <h3 id="privacy-pass-title">隐私空间</h3>
+      <p id="privacy-pass-sub">输入六位数字密码。</p>
+      <div class="pin-field">
+        <input id="privacy-pass-1" type="password" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" aria-label="六位密码" placeholder="••••••" />
+      </div>
+      <div class="pin-field" id="privacy-pass-confirm-wrap" hidden>
+        <input id="privacy-pass-2" type="password" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" aria-label="再输一次密码" placeholder="再输一次" />
+      </div>
+      <p class="hint" id="privacy-pass-hint"></p>
+      <div class="confirm-actions">
+        <button class="btn" id="privacy-pass-cancel" type="button" data-i18n="common.cancel">取消</button>
+        <button class="btn accent" id="privacy-pass-ok" type="button" data-i18n="private.continue">继续</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="privacy-veil" id="privacy-veil" hidden aria-hidden="true"></div>
+  <div id="boss-root" hidden></div>
 
   <div class="dlg-scrim" id="update-scrim" hidden></div>
   <div class="confirm" id="update-dlg" role="dialog" aria-modal="true" aria-labelledby="update-title" hidden>

@@ -67,15 +67,19 @@
   /* ---------- 按当前系统指向对应的安装包 ---------- */
   const files = {
     windows: {
-      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.4.7/Manbox-Setup-1.4.7.exe',
-      label: 'Windows 安装包 · 约 99 MB',
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.5.0/Manbox-Setup-1.5.0.exe',
+      label: 'Windows 安装包 · 约 100 MB',
+    },
+    mac: {
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.5.0/Manbox-1.5.0-arm64.dmg',
+      label: 'macOS 安装包 · 约 100 MB',
     },
     android: {
-      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.4.7/Manbox-1.4.7.apk',
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.5.0/Manbox-1.5.0.apk',
       label: 'Android 安装包 · 约 3.8 MB',
     },
     ios: {
-      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.4.7/Manbox-1.4.7.ipa',
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.5.0/Manbox-1.5.0.ipa',
       label: 'iOS 安装包 · 约 2.2 MB',
     },
   };
@@ -85,6 +89,7 @@
     if (/android/i.test(ua)) return 'android';
     if (/iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'ios';
     if (/windows|win32|win64/i.test(ua) || /^win/i.test(navigator.platform || '')) return 'windows';
+    if (/macintosh|mac os x/i.test(ua)) return 'mac';
     return '';
   }
 

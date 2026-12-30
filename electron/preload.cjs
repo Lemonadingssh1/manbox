@@ -23,6 +23,10 @@ contextBridge.exposeInMainWorld('manbox', {
   /* 自动找本机正在跑的同步服务 */
   syncDetect: () => ipcRenderer.invoke('sync:detect'),
   syncInfo: () => ipcRenderer.invoke('sync:info'),
+  /* 导出文件：桌面版用系统保存框，文件名不会变成 blob: 随机串 */
+  file: {
+    save: (payload) => ipcRenderer.invoke('file:save', payload),
+  },
   /* 漫画数据目录：查看 / 选择 / 迁移 / 打开 */
   storage: {
     info: () => ipcRenderer.invoke('storage:info'),

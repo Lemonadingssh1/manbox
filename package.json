@@ -1,7 +1,7 @@
 {
   "name": "manbox",
   "productName": "漫匣",
-  "version": "1.4.7",
+  "version": "1.5.0",
   "description": "Manbox — a quiet private comic reader: ZIP import, three reading flows, page translation, cross-device sync.",
   "author": "Manbox",
   "license": "MIT",
@@ -13,6 +13,7 @@
     "icons": "node tools/make-icons.mjs",
     "web:sync": "node tools/sync-web.mjs",
     "build:win": "node tools/build-win.mjs",
+    "build:mac": "electron-builder --mac --publish never",
     "sign:win": "node tools/sign-win.mjs",
     "build:win:dir": "electron-builder --dir",
     "cap:sync": "npm run web:sync && npx cap sync",
@@ -46,12 +47,6 @@
       "electron/**/*",
       "package.json"
     ],
-    "extraResources": [
-      {
-        "from": "native/target/release/manbox-core.exe",
-        "to": "core/manbox-core.exe"
-      }
-    ],
     "win": {
       "target": [
         {
@@ -63,7 +58,37 @@
       ],
       "executableName": "Manbox",
       "icon": "build/icon.ico",
-      "artifactName": "Manbox-Setup-${version}.${ext}"
+      "artifactName": "Manbox-Setup-${version}.${ext}",
+      "extraResources": [
+        {
+          "from": "native/target/release/manbox-core.exe",
+          "to": "core/manbox-core.exe"
+        }
+      ]
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.entertainment",
+      "icon": "build/icon.png",
+      "artifactName": "Manbox-${version}-${arch}.${ext}",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
     },
     "nsis": {
       "oneClick": false,

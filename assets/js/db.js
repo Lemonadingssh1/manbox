@@ -86,6 +86,18 @@ function reviveComic(row) {
 export async function listComics() {
   const store = await tx('comics');
   const all = await wrap(store.getAll());
+  return all.filter((c) => !c.deleted && !c.private).map(reviveComic);
+}
+/* 隐私空间单独取书：主书架、同步、统计默认都看不到这些书 */
+export async function listPrivateComics() {
+  const store = await tx('comics');
+  const all = await wrap(store.getAll());
+  return all.filter((c) => !c.deleted && c.private).map(reviveComic);
+}
+/* 备份 / 手动选择包含隐私内容时使用 */
+export async function listAllComics() {
+  const store = await tx('comics');
+  const all = await wrap(store.getAll());
   return all.filter((c) => !c.deleted).map(reviveComic);
 }
 export async function getComic(id) {

@@ -26,3 +26,25 @@ jobs:
           path: |
             dist/*.AppImage
             dist/*.deb
+  mac:
+    name: macOS dmg / zip
+    runs-on: macos-14
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 安装依赖
+        run: npm install
+      - name: 生成图标
+        run: npm run icons
+      - name: 打包 macOS
+        run: npx electron-builder --mac --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Manbox-macOS
+          path: |
+            dist/*.dmg
+            dist/*.zip

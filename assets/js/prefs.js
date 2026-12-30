@@ -24,6 +24,16 @@ export const PREFS_DEFAULT = {
   privacyCover: false,
   privacyTitle: false,
   privacyTags: false,
+  // 隐私空间：闲置遮罩与离开自动上锁
+  privacyIdle: true,
+  privacyIdleSec: 30,
+  privacyIdleMode: 'blur',
+  // 老板模式：全局伪装，设置入口在隐私空间
+  bossEnabled: false,
+  bossStyle: 'notepad',
+  bossTapCount: 4,
+  bossHotkey: 'Control+Alt+KeyM',
+  bossVolume: false,
   serialAsTitle: false,
   // 书名翻译：按界面语言翻译外文书名，结果缓存在本机
   translateTitles: false,

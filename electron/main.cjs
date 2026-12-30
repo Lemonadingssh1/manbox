@@ -343,7 +343,45 @@ function createWindow() {
     },
   });
 
-  Menu.setApplicationMenu(null);
+  if (process.platform === 'darwin') {
+    // macOS 需要保留应用菜单，否则 Cmd+C / Cmd+V / Cmd+Q 这些系统快捷键会失效
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      {
+        label: app.name,
+        submenu: [
+          { role: 'about', label: '关于 漫匣' },
+          { type: 'separator' },
+          { role: 'hide', label: '隐藏 漫匣' },
+          { role: 'hideOthers', label: '隐藏其他' },
+          { role: 'unhide', label: '全部显示' },
+          { type: 'separator' },
+          { role: 'quit', label: '退出 漫匣' },
+        ],
+      },
+      {
+        label: '编辑',
+        submenu: [
+          { role: 'undo', label: '撤销' },
+          { role: 'redo', label: '重做' },
+          { type: 'separator' },
+          { role: 'cut', label: '剪切' },
+          { role: 'copy', label: '复制' },
+          { role: 'paste', label: '粘贴' },
+          { role: 'selectAll', label: '全选' },
+        ],
+      },
+      {
+        label: '窗口',
+        submenu: [
+          { role: 'minimize', label: '最小化' },
+          { role: 'zoom', label: '缩放' },
+          { role: 'close', label: '关闭窗口' },
+        ],
+      },
+    ]));
+  } else {
+    Menu.setApplicationMenu(null);
+  }
   win.loadFile(path.join(__dirname, '..', 'index.html')).catch(() => {});
 
   win.once('ready-to-show', () => {
@@ -518,6 +556,26 @@ ipcMain.handle('storage:migrate', (_e, target) => {
 });
 
 ipcMain.handle('storage:open', () => shell.openPath(app.getPath('userData')));
+
+/* 导出文件：桌面版走系统保存框，避免 blob: 随机文件名 */
+ipcMain.handle('file:save', async (_e, payload) => {
+  const name = String((payload && payload.name) || 'manbox.bin');
+  const ext = (path.extname(name).replace(/^\./, '') || 'bin').toLowerCase();
+  const opts = {
+    title: '保存文件',
+    defaultPath: path.join(app.getPath('downloads'), name),
+    filters: [{ name: ext === 'manbox' ? 'Manbox 备份' : '文件', extensions: [ext] }],
+  };
+  const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+  if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+  try {
+    const bytes = payload && payload.bytes;
+    await fs.promises.writeFile(r.filePath, Buffer.from(bytes));
+    return { ok: true, path: r.filePath };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
 
 /* ---------- 程序内更新：下载安装包 + 启动 NSIS 安装器 ---------- */
 function updateDir() {
