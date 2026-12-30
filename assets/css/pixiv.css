@@ -391,20 +391,56 @@
 }
 .px-btn:hover { color: var(--text); border-color: var(--accent); }
 
-/* ── 翻页 ── */
-.px-pager { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 14px 0 4px; }
+/* ── 分页条：首页 / 页码 / 共 X 页 / 末页 / 上一页 / 下一页 ── */
+.px-pager { display: flex; justify-content: center; padding: 14px 0 4px; }
+.px-pager-scroll {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 2px 2px 4px;
+  scrollbar-width: none;
+}
+.px-pager-scroll::-webkit-scrollbar { display: none; }
 .px-page-btn {
-  height: 28px; padding: 0 14px;
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 12px;
   border-radius: 999px;
   border: 1px solid var(--stroke);
   background: var(--surface);
-  font-size: 12px; color: var(--text-2);
-  transition: color .2s var(--px-ease), border-color .2s var(--px-ease);
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  transition: color .2s var(--px-ease), border-color .2s var(--px-ease), background-color .2s var(--px-ease);
 }
 .px-page-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
 .px-page-btn:disabled { opacity: .4; }
-.px-page-idx { font-size: 11.5px; color: var(--text-3); }
-.px-page-idx b { font-weight: 600; color: var(--text-2); }
+.px-page-btn[hidden] { display: none !important; }
+.px-page-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.px-page-input {
+  width: 52px;
+  height: 28px;
+  padding: 0 6px;
+  text-align: center;
+  border-radius: 8px;
+  border: 1px solid var(--stroke-strong);
+  background: var(--surface-solid);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.px-page-input:hover { background: var(--surface-solid); }
+.px-page-input:focus { border-color: var(--accent); background: var(--surface-solid); }
+.px-page-total { font-size: 11.5px; color: var(--text-3); }
+.px-page-total em { font-style: normal; font-weight: 600; color: var(--text-2); }
 
 /* ── 接口设置抽屉：覆盖在页面之上，不占文档流 ── */
 .px-drawer {
@@ -811,6 +847,10 @@
   .px-filters .px-seg button { padding: 4px 9px; font-size: 11.5px; }
   .px-dsave-track { width: 66px; }
   .px-dl-float { right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .px-pager-scroll { justify-content: flex-start; gap: 6px; }
+  .px-page-btn { height: 26px; padding: 0 9px; font-size: 11.5px; }
+  .px-page-input { width: 44px; height: 26px; font-size: 11.5px; }
+  .px-page-total { font-size: 11px; }
   .px-sub-title { max-width: 50vw; }
   .px-drawer { align-items: flex-end; }
   .px-panel {

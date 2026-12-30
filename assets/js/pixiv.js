@@ -65,6 +65,11 @@ const S = {
   selfId: '', // 只在本地存过 refresh_token 时，用 /v1/user/me 补回来的 uid
   usersCache: {}, // key = restrict:offset，公开 / 私密切换不重复拉取
   dl: { key: '', title: '', done: 0, total: 0, state: 'idle', error: '' }, // 保存到隐私书架的全局任务
+  totalPages: 0, // 0 = 还没探测
+  pageKey: '', // 当前列表指纹，变了就清空 totalPages
+  pageProbing: false,
+  pagerVisible: false,
+  pageMore: false,
 };
 
 let reqSeq = 0;
@@ -383,9 +388,16 @@ function renderShell() {
       <div class="px-sub" id="px-sub" hidden></div>
       <div class="px-body" id="px-body"></div>
       <div class="px-pager" id="px-pager" hidden>
-        <button class="px-page-btn" type="button" data-p="prev" id="px-prev">上一页</button>
-        <span class="px-page-idx">第 <b id="px-idx">1</b> 页</span>
-        <button class="px-page-btn" type="button" data-p="next" id="px-next">下一页</button>
+        <div class="px-pager-scroll">
+          <button class="px-page-btn" type="button" data-p="first" id="px-first">⏮ 首页</button>
+          <span class="px-page-jump">
+            <input class="px-page-input" id="px-page-input" type="text" inputmode="numeric" value="1" aria-label="页码" />
+            <span class="px-page-total" id="px-page-total">/ 共 <em id="px-total">?</em> 页</span>
+          </span>
+          <button class="px-page-btn" type="button" data-p="last" id="px-last" hidden>⏭ 末页</button>
+          <button class="px-page-btn" type="button" data-p="prev" id="px-prev">上一页</button>
+          <button class="px-page-btn" type="button" data-p="next" id="px-next">下一页</button>
+        </div>
       </div>
       <div class="px-modal" id="pixiv-detail" hidden>
         <div class="px-modal-mask" data-p="detail-close" aria-hidden="true"></div>
@@ -445,7 +457,22 @@ function bindShell() {
     if (e.target.id === 'px-target') { S.searchTarget = e.target.value; S.offset = 0; loadList(); }
     if (e.target.id === 'px-sort') { S.sort = e.target.value; S.offset = 0; loadList(); }
   });
+  el.addEventListener('input', (e) => {
+    if (e.target.id !== 'px-page-input') return;
+    const digits = e.target.value.replace(/[^\d]/g, '');
+    if (digits !== e.target.value) e.target.value = digits;
+  });
   el.addEventListener('keydown', (e) => {
+    if (e.target.id === 'px-page-input') {
+      if (e.key === 'Enter') { e.preventDefault(); jumpToPage(e.target.value); return; }
+      if (e.key === 'Escape') {
+        e.stopPropagation(); // 只还原页码，不要再顺带关掉设置抽屉
+        e.target.value = String(currentPage());
+        e.target.blur();
+        return;
+      }
+      return;
+    }
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const card = e.target.closest('.px-card[data-id]');
     if (card) {
@@ -467,8 +494,14 @@ function onAction(name, el) {
     case 'follow': openFollow(); break;
     case 'back': goBack(); break;
     case 'retry': loadList(); break;
+    case 'first': if (S.offset > 0) { S.offset = 0; loadList(); } break;
     case 'prev': if (S.offset > 0) { S.offset = Math.max(0, S.offset - PAGE); loadList(); } break;
-    case 'next': S.offset += PAGE; loadList(); break;
+    case 'next':
+      if (S.totalPages && currentPage() >= S.totalPages) break;
+      S.offset += PAGE;
+      loadList();
+      break;
+    case 'last': probeTotalPages(); break;
     case 'detail-close': closeDetail(); break;
     case 'read': readDetail(0); break;
     case 'thumb': readDetail(el.dataset.idx); break;
@@ -719,51 +752,52 @@ function pageInfo(data, items) {
   return items.length >= PAGE;
 }
 
-async function fetchIllustPage() {
+/* offset 可显式传入，探测末页时直接指定页码偏移，不动 S.offset */
+async function fetchIllustPage(offset = S.offset) {
   if (S.scope) {
     if (S.scope.kind === 'related') {
       const d = await apiGet('/v2/illust/related', { illust_id: S.scope.id, filter: 'for_ios' });
       return { items: (d && d.illusts) || [], more: false };
     }
-    const d = await apiGet('/v1/user/illusts', { user_id: S.scope.id, type: S.contentType, filter: 'for_ios', offset: S.offset });
+    const d = await apiGet('/v1/user/illusts', { user_id: S.scope.id, type: S.contentType, filter: 'for_ios', offset });
     const items = (d && d.illusts) || [];
     return { items, more: pageInfo(d, items) };
   }
   if (S.tab === 'recommend') {
-    const d = await apiGet('/v1/illust/recommended', { content_type: S.contentType, include_ranking_label: 'true', filter: 'for_ios', offset: S.offset });
+    const d = await apiGet('/v1/illust/recommended', { content_type: S.contentType, include_ranking_label: 'true', filter: 'for_ios', offset });
     const items = (d && d.illusts) || [];
     return { items, more: pageInfo(d, items) };
   }
   if (S.tab === 'ranking') {
-    const d = await apiGet('/v1/illust/ranking', { mode: S.ranking, filter: 'for_ios', offset: S.offset });
+    const d = await apiGet('/v1/illust/ranking', { mode: S.ranking, filter: 'for_ios', offset });
     const items = (d && d.illusts) || [];
     return { items, more: pageInfo(d, items) };
   }
   if (S.tab === 'new') {
     // 最新接口不支持 offset：翻页直接停在第一页，不再发请求
-    if (S.offset > 0) return { items: [], more: false };
+    if (offset > 0) return { items: [], more: false };
     const d = await apiGet('/v1/illust/new', { content_type: S.contentType, filter: 'for_ios' });
     return { items: (d && d.illusts) || [], more: false };
   }
   if (S.tab === 'bookmarks') {
     const uid = await ensureMyId();
-    const d = await apiGet('/v1/user/bookmarks/illust', { user_id: uid, restrict: S.bookmarkRestrict, filter: 'for_ios', offset: S.offset });
+    const d = await apiGet('/v1/user/bookmarks/illust', { user_id: uid, restrict: S.bookmarkRestrict, filter: 'for_ios', offset });
     const items = (d && d.illusts) || [];
     return { items, more: pageInfo(d, items) };
   }
-  if (S.tab === 'search') return searchPage();
-  if (S.tab === 'follow') return followWorksPage();
+  if (S.tab === 'search') return searchPage(offset);
+  if (S.tab === 'follow') return followWorksPage(offset);
   return { items: [], more: false };
 }
 
-async function searchPage() {
+async function searchPage(offset = S.offset) {
   const base = {
     word: S.q,
     search_target: S.searchTarget,
     sort: S.sort,
     filter: 'for_ios',
     merge_plain_keyword_results: 'true',
-    offset: S.offset,
+    offset,
   };
   let d = null;
   try {
@@ -776,8 +810,8 @@ async function searchPage() {
   return { items, more: pageInfo(d, items) };
 }
 
-async function followWorksPage() {
-  const params = { restrict: S.followRestrict, filter: 'for_ios', offset: S.offset };
+async function followWorksPage(offset = S.offset) {
+  const params = { restrict: S.followRestrict, filter: 'for_ios', offset };
   let d = null;
   try {
     d = await apiGet('/v1/illust/follow', params);
@@ -936,19 +970,128 @@ function renderError(err) {
   </div>`;
 }
 
+/* ---------- 分页条 ---------- */
+const currentPage = () => Math.floor(S.offset / PAGE) + 1;
+
+/* 当前列表指纹：标签 / 年龄 / 内容类型 / 排序 / 搜索词 / 关注模式 / 收藏夹变了就重新算总页数 */
+function pageKey() {
+  if (S.scope) return 'scope:' + S.scope.kind + ':' + S.scope.id;
+  const parts = [S.tab, S.age, S.contentType];
+  if (S.tab === 'ranking') parts.push(S.ranking);
+  if (S.tab === 'bookmarks') parts.push(S.bookmarkRestrict);
+  if (S.tab === 'follow') parts.push(S.followMode, S.followRestrict);
+  if (S.tab === 'search') parts.push(S.q, S.searchTarget, S.sort);
+  return parts.join('|');
+}
+
+function syncPageKey() {
+  const key = pageKey();
+  if (S.pageKey === key) return;
+  S.pageKey = key;
+  S.totalPages = 0;
+}
+
+/* 能探测末页的分支：最新不吃 offset，相关作品只有一页，关注「画师」是用户列表 */
+function canProbePages() {
+  if (S.scope) return S.scope.kind === 'user';
+  if (S.tab === 'new') return false;
+  if (S.tab === 'follow' && S.followMode === 'users') return false;
+  return true;
+}
+
 function setPager(visible, more) {
+  S.pagerVisible = !!visible;
+  S.pageMore = !!more;
+  syncPageKey();
+  paintPager();
+}
+
+function paintPager() {
   const pager = qs('#px-pager');
   if (!pager) return;
-  pager.hidden = !visible;
-  const idx = qs('#px-idx');
-  if (idx) idx.textContent = String(Math.floor(S.offset / PAGE) + 1);
+  pager.hidden = !S.pagerVisible;
+  if (!S.pagerVisible) return;
+  const page = currentPage();
+  const total = S.totalPages;
+  const probe = canProbePages();
+  const input = qs('#px-page-input');
+  if (input && document.activeElement !== input) input.value = String(page);
+  const totalBox = qs('#px-page-total');
+  if (totalBox) totalBox.hidden = !probe;
+  const totalEl = qs('#px-total');
+  if (totalEl) totalEl.textContent = total ? String(total) : '?';
+  const first = qs('#px-first');
   const prev = qs('#px-prev');
   const next = qs('#px-next');
-  if (prev) prev.disabled = S.offset <= 0;
-  if (next) next.disabled = !more;
+  const last = qs('#px-last');
+  if (first) first.disabled = page <= 1;
+  if (prev) prev.disabled = page <= 1;
+  if (next) next.disabled = total ? page >= total : !S.pageMore;
+  if (last) {
+    last.hidden = !probe;
+    last.disabled = S.pageProbing || (!!total && page >= total);
+    last.textContent = S.pageProbing ? '找末页…' : '⏭ 末页';
+  }
+}
+
+function jumpToPage(value) {
+  const limit = S.totalPages || 300; // 总页数未知时先按 300 页封顶
+  let n = parseInt(String(value == null ? '' : value).replace(/[^\d]/g, ''), 10);
+  if (!Number.isFinite(n) || n < 1) n = 1;
+  if (n > limit) n = limit;
+  const input = qs('#px-page-input');
+  if (input) input.value = String(n);
+  const offset = (n - 1) * PAGE;
+  if (offset === S.offset) return;
+  S.offset = offset;
+  loadList();
+}
+
+/* 末页：按 30 一页指数探测 2/4/8/.../256，找到第一个空页后二分，结果缓存在 S.totalPages */
+async function probeTotalPages() {
+  if (S.pageProbing) return;
+  if (!canProbePages()) return;
+  if (S.totalPages) { jumpToPage(S.totalPages); return; }
+  S.pageProbing = true;
+  paintPager();
+  toast('正在找末页…', 1600);
+  const countAt = async (p) => {
+    const page = await fetchIllustPage((p - 1) * PAGE);
+    return (page.items || []).length;
+  };
+  try {
+    let last = 1;
+    let empty = 0;
+    for (const p of [2, 4, 8, 16, 32, 64, 128, 256]) {
+      const n = await countAt(p);
+      if (n > 0) { last = p; continue; }
+      empty = p;
+      break;
+    }
+    if (!empty) {
+      S.totalPages = 256; // 256 页还有内容，先按 256 页封顶
+    } else {
+      let low = last + 1;
+      let high = empty - 1;
+      while (low <= high) {
+        const mid = Math.floor((low + high) / 2);
+        const n = await countAt(mid);
+        if (n > 0) low = mid + 1;
+        else high = mid - 1;
+      }
+      S.totalPages = Math.max(1, low - 1);
+    }
+    toast(`一共 ${S.totalPages} 页`, 1800);
+  } catch (err) {
+    toast('找末页失败：' + ((err && err.message) || String(err)), 2600);
+  } finally {
+    S.pageProbing = false;
+    paintPager();
+  }
 }
 
 function emptyText() {
+  if (S.offset > 0) return '这一页没有内容';
   if (S.scope) return S.scope.kind === 'related' ? '没有相关作品' : '这位画师这里没有作品';
   if (S.tab === 'search') {
     if (S.age === 'safe') return '没有匹配的全年龄作品';

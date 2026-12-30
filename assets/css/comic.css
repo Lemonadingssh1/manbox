@@ -513,7 +513,40 @@ select.cx-select.csel-native { display: none; }
 }
 
 /* ---------- 分页 ---------- */
-.cx-pager { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 18px 0 2px; }
+.cx-pager {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px 0 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.cx-pager::-webkit-scrollbar { display: none; }
+.cx-pager .cx-btn { flex: 0 0 auto; }
+.cx-page-box { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.cx-page-input[type="text"] {
+  width: 52px;
+  height: 28px;
+  padding: 0 4px;
+  border: 1px solid var(--stroke-strong);
+  border-radius: 8px;
+  background: var(--surface-solid);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 26px;
+  text-align: center;
+  outline: none;
+  transition: border-color .18s var(--cx-ease), box-shadow .18s var(--cx-ease);
+}
+.cx-page-input[type="text"]:hover { border-color: var(--accent); }
+.cx-page-input[type="text"]:focus { background: var(--surface-solid); border-color: var(--accent); box-shadow: 0 0 0 3px var(--cx-ring); }
+.cx-page-total { font-size: 12px; color: var(--text-3); white-space: nowrap; }
 .cx-page-num { font-size: 12px; color: var(--text-3); }
 .cx-page-num b { font-size: 13px; color: var(--text); }
 
@@ -932,6 +965,12 @@ select.cx-select.csel-native { display: none; }
   .cx-qcard { padding: 12px; gap: 10px; }
   .cx-qcard > span:last-child b { font-size: 13px; }
   .cx-qcard > span:last-child span { font-size: 11px; }
+  .cx-pager { justify-content: flex-start; gap: 4px; padding: 16px 0 2px; }
+  .cx-pager .cx-btn { height: 30px; padding: 0 8px; font-size: 12px; gap: 4px; }
+  .cx-page-box { gap: 4px; }
+  .cx-pager .cx-btn svg { width: 12px; height: 12px; }
+  .cx-page-input[type="text"] { width: 44px; height: 30px; padding: 0 2px; line-height: 28px; font-size: 12px; }
+  .cx-page-total { font-size: 11px; }
   .cx-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 12px; }
   .cx-skel-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 10px; }
   .cx-card-txt b { font-size: 12px; }

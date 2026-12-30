@@ -47,6 +47,8 @@ const ICO = {
   grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>',
   trophy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4Z"/><path d="M8 5.6H5.6V7A2.6 2.6 0 0 0 8.2 9.6M16 5.6h2.4V7a2.6 2.6 0 0 1-2.6 2.6"/><path d="M12 13.6V17M9.4 20h5.2"/></svg>',
   shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h2.6l3.6 4.6 3-3.8H17"/><path d="M4 17h2.6l9-10H17"/><path d="m17 4.6 2.8 2.4L17 9.4M17 14.6l2.8 2.4L17 19.4"/></svg>',
+  skipStart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5v14"/><path d="M19 5.4 9.4 12 19 18.6V5.4Z"/></svg>',
+  skipEnd: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5v14"/><path d="M5 5.4 14.6 12 5 18.6V5.4Z"/></svg>',
   book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 5.5A1.5 1.5 0 0 1 6.5 4H18v16H6.5A1.5 1.5 0 0 0 5 21.5V5.5Z"/><path d="M5 17.6h13"/></svg>',
 };
 
@@ -62,6 +64,8 @@ const S = {
   page: 1,
   items: [],
   total: 0,
+  totalPages: 0,
+  probingLast: false,
   library: [],
   libraryCats: [],
   downloads: [],
@@ -473,6 +477,29 @@ function paintHead() {
 }
 
 /* ---------- 发现：取数 ---------- */
+function discoverPage(page) {
+  if (S.q) {
+    const params = new URLSearchParams({ keyword: S.q, page: String(page), mode: S.mode });
+    if (S.source) params.set('source', S.source);
+    if (S.sort) params.set('sort', S.sort);
+    if (S.mode === 'tag') params.set('tag_value', S.q);
+    return api('/api/search?' + params.toString());
+  }
+  if (S.quick === 'random') return api('/api/' + encodeURIComponent(S.source) + '/random');
+  const params = new URLSearchParams({ page: String(page) });
+  if (S.quick === 'latest') {
+    if (S.sort) params.set('sort', S.sort);
+    return api('/api/' + encodeURIComponent(S.source) + '/latest?' + params.toString());
+  }
+  if (S.quick === 'category') {
+    params.set('name', S.category);
+    if (S.sort) params.set('sort', S.sort);
+    return api('/api/' + encodeURIComponent(S.source) + '/category?' + params.toString());
+  }
+  params.set('mode', S.board);
+  return api('/api/' + encodeURIComponent(S.source) + '/leaderboard?' + params.toString());
+}
+
 async function loadDiscover() {
   const box = document.getElementById('cx-results');
   if (!box) return;
@@ -489,31 +516,11 @@ async function loadDiscover() {
   }
   box.innerHTML = skeletonOr(S.items.length);
   try {
-    let payload = null;
-    if (S.q) {
-      const params = new URLSearchParams({ keyword: S.q, page: String(S.page), mode: S.mode });
-      if (S.source) params.set('source', S.source);
-      if (S.sort) params.set('sort', S.sort);
-      if (S.mode === 'tag') params.set('tag_value', S.q);
-      payload = await api('/api/search?' + params.toString());
-    } else if (S.quick === 'random') {
-      payload = await api('/api/' + encodeURIComponent(S.source) + '/random');
-    } else {
-      const params = new URLSearchParams({ page: String(S.page) });
-      if (S.quick === 'latest') {
-        if (S.sort) params.set('sort', S.sort);
-        payload = await api('/api/' + encodeURIComponent(S.source) + '/latest?' + params.toString());
-      } else if (S.quick === 'category') {
-        params.set('name', S.category);
-        if (S.sort) params.set('sort', S.sort);
-        payload = await api('/api/' + encodeURIComponent(S.source) + '/category?' + params.toString());
-      } else {
-        params.set('mode', S.board);
-        payload = await api('/api/' + encodeURIComponent(S.source) + '/leaderboard?' + params.toString());
-      }
-    }
+    const payload = await discoverPage(S.page);
     const items = pickList(payload);
     S.items = items;
+    // 翻到空页说明上一页就是最后一页，顺手把总页数记下来
+    if (!items.length && S.page > 1) S.totalPages = S.page - 1;
     S.total = Number(payload && (payload.upstream_count || payload.total)) || items.length;
     paintCards(box, items, { pager: S.quick !== 'random' });
     paintHead();
@@ -537,18 +544,122 @@ function cardHtml(item) {
     + '</div></article>';
 }
 
+/* 分页条：⏮ 首页 ｜ [页码] / 共 X 页 ｜ ⏭ 末页 ｜ 上一页 下一页 */
+const PAGE_LIMIT = 300;
+
 function pagerHtml() {
-  return '<div class="cx-pager">'
+  const total = S.totalPages || 0;
+  const probing = !!S.probingLast;
+  const atEnd = total ? S.page === total : false;
+  const overEnd = total ? S.page > total : false;
+  return '<div class="cx-pager" id="cx-pager">'
+    + '<button class="cx-btn is-sm is-ghost" type="button" data-act="first"' + (S.page <= 1 ? ' disabled' : '') + '>' + ICO.skipStart + '首页</button>'
+    + '<span class="cx-page-box">'
+    + '<input class="cx-page-input" id="cx-page-input" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="跳转到页码" value="' + S.page + '" />'
+    + '<span class="cx-page-total">/ 共 ' + (total || '?') + ' 页</span>'
+    + '</span>'
+    + '<button class="cx-btn is-sm is-ghost" type="button" data-act="last"' + (probing || atEnd ? ' disabled' : '') + '>' + ICO.skipEnd + (probing ? '找末页…' : '末页') + '</button>'
     + '<button class="cx-btn is-sm" type="button" data-act="prev"' + (S.page <= 1 ? ' disabled' : '') + '>上一页</button>'
-    + '<span class="cx-page-num">第 <b>' + S.page + '</b> 页</span>'
-    + '<button class="cx-btn is-sm" type="button" data-act="next"' + (S.items.length ? '' : ' disabled') + '>下一页</button>'
+    + '<button class="cx-btn is-sm" type="button" data-act="next"' + (S.items.length && !atEnd && !overEnd && !probing ? '' : ' disabled') + '>下一页</button>'
     + '</div>';
+}
+
+/* 只换分页条，不重新取数（探测中按钮文案 / 总页数变化时用） */
+function refreshPager() {
+  const box = document.getElementById('cx-results');
+  if (!box) return;
+  const old = box.querySelector('.cx-pager');
+  if (!old) return;
+  const tpl = document.createElement('div');
+  tpl.innerHTML = pagerHtml();
+  if (tpl.firstElementChild) old.replaceWith(tpl.firstElementChild);
+}
+
+function jumpToPage(raw) {
+  const input = document.getElementById('cx-page-input');
+  const max = S.totalPages || PAGE_LIMIT;
+  let n = parseInt(String(raw == null ? '' : raw).replace(/[^\d]/g, ''), 10);
+  if (!Number.isFinite(n) || n < 1) n = 1;
+  if (n > max) n = max;
+  if (input) input.value = String(n);
+  if (n === S.page) return;
+  S.page = n;
+  loadTab();
+}
+
+/* 探测某一页有几条：复用当前上下文的取数分支，只关心返回条数 */
+async function probePageCount(page) {
+  if (S.tab === 'discover') return pickList(await discoverPage(page)).length;
+  const src = favSource();
+  if (!src) return 0;
+  const params = new URLSearchParams({ page: String(page) });
+  if (src === 'bika' && S.sort) params.set('sort', S.sort);
+  return pickList(await api('/api/' + src + '/favorites?' + params.toString())).length;
+}
+
+/* 先按 2,4,8…256（封顶 300）指数探测找到第一个空页，再在 有数据页 与 空页 之间二分 */
+async function detectLastPage() {
+  let lo = 1;
+  let hi = 0;
+  const probes = [2, 4, 8, 16, 32, 64, 128, 256, PAGE_LIMIT];
+  for (let i = 0; i < probes.length; i += 1) {
+    const n = Math.min(probes[i], PAGE_LIMIT);
+    if (n <= lo) continue;
+    const count = await probePageCount(n);
+    if (count > 0) {
+      lo = n;
+      if (n >= PAGE_LIMIT) return PAGE_LIMIT;
+      continue;
+    }
+    hi = n;
+    break;
+  }
+  if (!hi) return lo;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    const count = await probePageCount(mid);
+    if (count > 0) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+async function goLastPage() {
+  if (S.probingLast) return;
+  if (S.totalPages) {
+    if (S.page !== S.totalPages) { S.page = S.totalPages; loadTab(); }
+    return;
+  }
+  S.probingLast = true;
+  refreshPager();
+  toast('正在探测最后一页…', 1800);
+  let last = 0;
+  try {
+    last = await detectLastPage();
+  } catch (err) {
+    S.probingLast = false;
+    refreshPager();
+    toast(errText(err) || '探测末页失败，已停在当前页');
+    return;
+  }
+  S.probingLast = false;
+  if (!last) {
+    refreshPager();
+    toast('没有探测到最后页');
+    return;
+  }
+  S.totalPages = last;
+  if (S.page !== last) { S.page = last; loadTab(); }
+  else refreshPager();
+  toast('末页是第 ' + last + ' 页 · 共 ' + last + ' 页');
 }
 
 function paintCards(box, items, opts = {}) {
   const pager = opts.pager !== false;
   if (!items.length) {
-    box.innerHTML = emptyBox('这里还没有内容', S.q ? '换个关键词，或者切到标签 / 作者模式再试。' : '换个图源或筛选条件看看。');
+    // 翻过头翻到空页时仍保留分页条，不然会被困在空页里
+    box.innerHTML = emptyBox('这里还没有内容', S.q ? '换个关键词，或者切到标签 / 作者模式再试。' : '换个图源或筛选条件看看。')
+      + (pager && S.page > 1 ? pagerHtml() : '');
     return;
   }
   box.innerHTML = '<div class="cx-grid">' + items.map(cardHtml).join('') + '</div>' + (pager ? pagerHtml() : '');
@@ -683,6 +794,7 @@ async function loadFavorites(src) {
     const items = pickList(data);
     S.favorites[src] = items;
     S.items = items;
+    if (!items.length && S.page > 1) S.totalPages = S.page - 1;
     if (!items.length) {
       box.innerHTML = emptyBox('还没有收藏', '在漫画详情里点「收藏」，这里就会出现。');
       return;
@@ -1418,6 +1530,8 @@ function switchTab(tab) {
   if (!tab || tab === S.tab) return;
   S.tab = tab;
   S.page = 1;
+  S.totalPages = 0;
+  S.probingLast = false;
   S.sort = '';
   S.category = '';
   S.loginSource = '';
@@ -1432,6 +1546,7 @@ function pickSource(id) {
   if (!id || id === S.source) return;
   S.source = id;
   S.page = 1;
+  S.totalPages = 0;
   S.sort = '';
   normalizeFilters();
   renderStrip();
@@ -1443,6 +1558,7 @@ function pickSource(id) {
 function pickQuick(id) {
   S.quick = S.quick === id ? '' : id;
   S.page = 1;
+  S.totalPages = 0;
   S.sort = '';
   if (S.quick === 'category') normalizeFilters();
   paintFilters();
@@ -1454,6 +1570,7 @@ function doSearch() {
   const input = document.getElementById('cx-q');
   S.q = input ? input.value.trim() : '';
   S.page = 1;
+  S.totalPages = 0;
   S.quick = '';
   S.sort = '';
   paintFilters();
@@ -1466,6 +1583,7 @@ function clearSearch() {
   if (input) input.value = '';
   S.q = '';
   S.page = 1;
+  S.totalPages = 0;
   paintFilters();
   paintHead();
   loadDiscover();
@@ -1478,6 +1596,7 @@ function onClick(e) {
   if (act === 'tab') return switchTab(hit.dataset.tab);
   if (act === 'mode') {
     S.mode = hit.dataset.mode || 'keyword';
+    S.totalPages = 0;
     S.sort = '';
     renderHeroState();
     paintFilters();
@@ -1500,6 +1619,8 @@ function onClick(e) {
   if (act === 'refresh') return loadTab();
   if (act === 'prev') { if (S.page > 1) { S.page -= 1; loadTab(); } return; }
   if (act === 'next') { S.page += 1; loadTab(); return; }
+  if (act === 'first') { if (S.page > 1) { S.page = 1; loadTab(); } return; }
+  if (act === 'last') { goLastPage(); return; }
   if (act === 'lib-cat') {
     S.category = hit.dataset.cat || '';
     paintLibraryChips(S.libraryCats);
@@ -1590,19 +1711,27 @@ function onSubmit(e) {
 
 function onChange(e) {
   const el = e.target;
+  if (el && el.classList && el.classList.contains('cx-page-input')) {
+    // 失焦时把没提交的页码还原成当前页
+    el.value = String(S.page);
+    return;
+  }
   const role = el && el.dataset ? el.dataset.role : '';
   if (!role) return;
   if (role === 'search-sort' || role === 'disc-sort') {
     S.sort = el.value;
     S.page = 1;
+    S.totalPages = 0;
     loadDiscover();
   } else if (role === 'disc-cat') {
     S.category = el.value;
     S.page = 1;
+    S.totalPages = 0;
     loadDiscover();
   } else if (role === 'disc-board') {
     S.board = el.value;
     S.page = 1;
+    S.totalPages = 0;
     loadDiscover();
   } else if (role === 'src-enabled') {
     toggleSource(el.dataset.src, el.checked);
@@ -1610,6 +1739,18 @@ function onChange(e) {
 }
 
 function onKeyDown(e) {
+  const tgt = e.target;
+  if (tgt && tgt.classList && tgt.classList.contains('cx-page-input')) {
+    if (e.key === 'Enter') { e.preventDefault(); jumpToPage(tgt.value); return; }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      tgt.value = String(S.page);
+      tgt.blur();
+      return;
+    }
+    return;
+  }
   if (e.key === 'Escape') {
     const modal = document.getElementById('cx-detail');
     if (modal && !modal.hidden) { closeDetail(); return; }
@@ -1623,6 +1764,13 @@ function onKeyDown(e) {
   openDetail(card.dataset.src, card.dataset.id);
 }
 
+function onInput(e) {
+  const el = e.target;
+  if (!el || !el.classList || !el.classList.contains('cx-page-input')) return;
+  const v = String(el.value).replace(/[^\d]/g, '').slice(0, 3);
+  if (v !== el.value) el.value = v;
+}
+
 function bindShell() {
   const el = shell();
   if (!el || el.dataset.cxBound === '1') return;
@@ -1630,6 +1778,7 @@ function bindShell() {
   el.addEventListener('click', onClick);
   el.addEventListener('submit', onSubmit);
   el.addEventListener('change', onChange);
+  el.addEventListener('input', onInput);
   el.addEventListener('keydown', onKeyDown);
   document.addEventListener('keydown', onKeyDown);
   // 页面隐藏时量不到标签宽度：可见性恢复后自动重新定位指示条
