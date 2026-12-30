@@ -162,14 +162,11 @@ async function loadSegFlags(i) {
   cols.forEach((n) => S.colorPages.add(seg.offset + n));
 }
 
-/* 系列里其它卷的页号索引放到后台补，不要卡住打开阅读器 */
+/* 前后两卷的页号索引先备好；再远的卷等真的翻过去再按需取 */
 async function hydrateSegFlags() {
-  const gen = S.chainGen;
-  const rest = S.segments.map((_, i) => i).filter((i) => i !== S.segIndex);
-  for (let i = 0; i < rest.length; i += 4) {
-    if (!S.active || S.chainGen !== gen) return;
-    await Promise.all(rest.slice(i, i + 4).map((j) => loadSegFlags(j)));
-  }
+  const around = [S.segIndex - 1, S.segIndex + 1]
+    .filter((i) => i >= 0 && i < S.segments.length);
+  await Promise.all(around.map((i) => loadSegFlags(i).catch(() => {})));
 }
 
 export async function openReader(comicId, startPage) {
@@ -1632,12 +1629,15 @@ function afterIndexChange() {
   // 翻到另一卷的第一页 / 最后一页：把上一卷读到哪停住，再切书名与卷号
   const segIdx = segIndexAt(S.index);
   const crossed = segIdx !== S.segIndex;
+  let flags = null;
   if (crossed) {
     S.segIndex = segIdx;
     S.comic = S.segments[segIdx].comic || S.comic;
     S.tr = null;
     S.trIdx = -1;
     updateVolumeNav().catch(() => {});
+    // 跨进新的一卷才去取它的页号索引，不提前扫整个系列
+    flags = loadSegFlags(segIdx).catch(() => {});
   }
   if (S.mode !== 'vertical') resetZoom(false);
   updateHud();
@@ -1646,8 +1646,14 @@ function afterIndexChange() {
   maybeCachedTranslation();
   saveProgressDebounced();
   preloadNeighbors();
-  // 刚跨进新的一卷，接着把这一卷的页排队上色
-  if (crossed) queueColorPages(S.index);
+  // 刚跨进新的一卷，等索引到手再排队上色，别把已经有译文 / 彩图的页重算一遍
+  if (crossed) {
+    flags.then(() => {
+      if (!S.active || S.segIndex !== segIdx) return;
+      updateTrToggle();
+      queueColorPages(S.index);
+    });
+  }
 }
 
 /* 提前把前后两页的图片与 DOM 建好，翻页时直接复用，不会闪 */
