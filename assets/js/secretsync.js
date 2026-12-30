@@ -123,7 +123,13 @@ async function applyComic(payload) {
   const cur = (await getKV(COMIC_KEY, null).catch(() => null)) || { base: '', password: '' };
   const next = { ...cur };
   let changed = false;
-  if (!next.base && payload.base) { next.base = payload.base; changed = true; }
+  let base = String(payload.base || '');
+  // 对方发来回环地址时，本机若不是那台服务所在的电脑，就换成同步中枢的局域网地址
+  if (base && !(S.me && S.me.hub) && /^(https?:\/\/)?(127\.0\.0\.1|localhost)(:\d+)?/i.test(base)) {
+    const lan = (S.me && S.me.lan ? S.me.lan : []).find((ip) => ip && ip.indexOf('127.') !== 0);
+    if (lan) base = base.replace(/^(https?:\/\/)?(127\.0\.0\.1|localhost)/i, 'http://' + lan);
+  }
+  if (!next.base && base) { next.base = base; changed = true; }
   if (!next.password && payload.password) { next.password = payload.password; changed = true; }
   if (!changed) return false;
   await setKV(COMIC_KEY, next);
@@ -147,7 +153,11 @@ async function sendConfig(peer, kind) {
     let payload = {};
     if (kind === 'comic') {
       const cfg = (await getKV(COMIC_KEY, null).catch(() => null)) || {};
-      const base = cfg.base || localComicBase(false);
+      let base = cfg.base || localComicBase(false);
+      // 发给别的设备时不能给 127.0.0.1：那是对方自己的回环地址，换成这台电脑的局域网地址
+      if (!sameHostAsHub(peer) && /^(https?:\/\/)?(127\.0\.0\.1|localhost)(:\d+)?/i.test(base)) {
+        base = localComicBase(false);
+      }
       payload = { base: base, password: cfg.password || '' };
     } else {
       const cfg = (await getKV(PIXIV_KEY, null).catch(() => null)) || {};
