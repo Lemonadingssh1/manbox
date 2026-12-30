@@ -18,11 +18,11 @@
 .cx {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   width: 100%;
-  max-width: 1180px;
+  max-width: 960px;
   margin: 0 auto;
-  padding: 2px 0 12px;
+  padding: 0 20px 24px;
   color: var(--text);
 }
 .cx svg { width: 16px; height: 16px; display: block; }
@@ -78,8 +78,8 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  padding: 16px 18px 18px;
-  border-radius: 22px;
+  padding: 20px 20px 22px;
+  border-radius: 24px;
   background: linear-gradient(135deg, #ff7a45 0%, #ff5a2b 62%, #f4491d 100%);
   box-shadow: 0 20px 40px -26px rgba(244, 73, 29, .95), 0 8px 18px -12px rgba(244, 73, 29, .55);
   color: #fff;
@@ -211,7 +211,9 @@
 .cx-mode.is-on { background: #fff; color: #f04d1f; font-weight: 600; }
 
 /* ---------- 图源条 ---------- */
-.cx-strip { display: flex; align-items: stretch; gap: 8px; }
+/* 图源条：上排横向滚动 + 齿轮，下面挂该图源的行内登录表单 */
+.cx-strip { display: flex; flex-direction: column; gap: 12px; }
+.cx-strip-row { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
 .cx-src-list {
   display: flex;
   flex: 1 1 auto;
@@ -225,15 +227,53 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 9px;
-  padding: 7px 13px 7px 8px;
+  gap: 8px;
+  padding: 6px 6px 6px 8px;
   border: 1px solid var(--stroke);
   border-radius: 14px;
   background: var(--surface);
   text-align: left;
   cursor: pointer;
+  user-select: none;
   transition: transform .26s var(--cx-ease), box-shadow .26s var(--cx-ease), border-color .26s var(--cx-ease);
 }
+/* 图源条上的登录 / 退出小按钮：直接摆在图源里，不用再进齿轮 */
+.cx-src-act {
+  flex: 0 0 auto;
+  height: 24px;
+  margin-left: 2px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--cx-grad);
+  color: #fff;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 24px;
+  cursor: pointer;
+  transition: filter .2s var(--cx-ease), transform .2s var(--cx-ease);
+}
+.cx-src-act:hover { filter: brightness(1.06); }
+.cx-src-act:active { transform: scale(.96); }
+.cx-src-act.is-quiet {
+  background: transparent;
+  color: var(--text-3);
+  font-weight: 500;
+  padding: 0 6px;
+}
+.cx-src-act.is-quiet:hover { color: var(--text); background: var(--surface-sunken); }
+.cx-strip-login {
+  padding: 16px;
+  border: 1px solid var(--cx-ring);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  animation: cxRise .26s var(--cx-ease) both;
+}
+.cx-login-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.cx-login-head b { font-size: 13px; font-weight: 600; }
+.cx-login-form.cx-login-inline { margin-top: 0; padding-top: 0; border-top: 0; }
 .cx-src:hover { transform: translateY(-2px); box-shadow: var(--shadow-2); }
 .cx-src.is-on {
   border-color: var(--cx-ring);
@@ -284,12 +324,14 @@
 .cx-src-gear:hover { color: var(--cx-o); border-color: var(--cx-ring); transform: rotate(20deg); }
 
 /* ---------- 快捷入口 ---------- */
-.cx-quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+/* 快捷入口固定 2×2，卡片等高，不做宽屏 4 连排 */
+.cx-quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 12px; }
 .cx-qcard {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 14px;
+  height: 100%;
+  padding: 16px;
   border: 1px solid var(--stroke);
   border-radius: 16px;
   background: var(--surface);
@@ -348,7 +390,7 @@ select.cx-select.csel-native { display: none; }
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-top: 2px;
+  margin: 0;
 }
 .cx-rhead p { margin: 0; font-size: 13.5px; font-weight: 600; }
 .cx-rhead p em { font-style: normal; font-size: 12px; font-weight: 400; color: var(--text-3); }
@@ -392,7 +434,8 @@ select.cx-select.csel-native { display: none; }
 .cx-btn[data-busy] { opacity: .7; }
 
 /* ---------- 封面网格 ---------- */
-.cx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; }
+.cx-results { display: flex; flex-direction: column; gap: 16px; }
+.cx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 24px 16px; }
 .cx-card {
   display: flex;
   flex-direction: column;
@@ -709,8 +752,6 @@ select.cx-select.csel-native { display: none; }
 
 /* ---------- 抽屉（图源管理 / 服务设置） ---------- */
 .cx-sheet { position: fixed; inset: 0; z-index: 185; display: flex; justify-content: flex-end; }
-/* 从本页打开的看图器也要盖住底栏（只影响 cx-rv，不动 Pixiv 的） */
-.rv.cx-rv { z-index: 200; }
 .cx-sheet-mask { position: absolute; inset: 0; background: rgba(12, 12, 12, .42); animation: cxFade .2s var(--cx-ease) both; }
 .cx-sheet-body {
   position: relative;
@@ -868,6 +909,8 @@ select.cx-select.csel-native { display: none; }
 @keyframes cxPulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 
 /* 切换标签：内容淡入位移（class 由 JS 重新挂，动画才会重播） */
+/* 每个标签页内部都是单列流式布局，间距交给 gap，避免筛选行压住标题 */
+.cx-page { display: flex; flex-direction: column; gap: 16px; }
 .cx-page-in { animation: cxRise .3s var(--cx-ease) both; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -877,12 +920,19 @@ select.cx-select.csel-native { display: none; }
 
 /* ---------- 移动端 ---------- */
 @media (max-width: 640px) {
-  .cx { gap: 12px; }
+  .cx { gap: 12px; padding: 0 16px 20px; }
+  .cx-page { gap: 12px; }
   .cx-tab { height: 34px; padding: 0 10px; font-size: 13px; }
-  .cx-hero { padding: 14px 14px 16px; border-radius: 18px; }
+  .cx-hero { padding: 16px 16px 18px; border-radius: 20px; }
   .cx-hero-title { font-size: 34px; margin-bottom: 12px; }
   .cx-search { height: 44px; }
-  .cx-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 10px; }
+  .cx-filters .cx-select { flex: 1 1 100%; width: 100%; }
+  .cx-qcard { padding: 12px; gap: 10px; }
+  .cx-qicon { width: 34px; height: 34px; border-radius: 10px; }
+  .cx-qicon svg { width: 16px; height: 16px; }
+  .cx-qcard b { font-size: 13px; }
+  .cx-qcard span { font-size: 11px; }
+  .cx-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 12px; }
   .cx-skel-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 10px; }
   .cx-card-txt b { font-size: 12px; }
   .cx-tag { padding: 0 5px; font-size: 9.5px; }
@@ -902,6 +952,6 @@ select.cx-select.csel-native { display: none; }
   .cx-header-title { font-size: 18px; }
 }
 
-@media (min-width: 1024px) {
-  .cx-quick { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 380px) {
+  .cx-quick { grid-template-columns: 1fr; }
 }

@@ -622,6 +622,7 @@ async function stepTo(index) {
   }
   session.step = null;
   const step = steps[index];
+  session.navGuard = Date.now();
   const moved = await navTo(step.view || def.view);
   if (!session || token !== session.token) return;
   if (moved) await wait(320);
@@ -631,6 +632,7 @@ async function stepTo(index) {
     preps.push(def.before);
   }
   if (step.before) preps.push(step.before);
+  if (preps.length) session.navGuard = Date.now();
   for (const prep of preps) {
     try { await prep(); } catch (err) { /* 准备动作失败也照常定位 */ }
     if (!session || token !== session.token) return;
@@ -874,9 +876,15 @@ function bindGlobal() {
   });
   window.addEventListener('manbox:view', (e) => {
     const view = (e.detail && e.detail.view) || activeView();
+    // 用户自己切走页面时立刻收起引导，避免遮罩一直挡着新页面（教程内部的切页有 500ms 保护）
+    if (session && Date.now() - (session.navGuard || 0) > 800) endTour('skip');
     renderList();
     scheduleAuto(view);
   });
+  // 打开阅读器等全屏层时收起引导，别让遮罩压在上面
+  new MutationObserver(() => {
+    if (session && document.body.classList.contains('reader-open')) endTour('skip');
+  }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   window.addEventListener('manbox:lang', renderList);
   window.addEventListener('manbox:library-changed', renderList);
 }

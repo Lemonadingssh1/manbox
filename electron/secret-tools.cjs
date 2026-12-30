@@ -3,11 +3,12 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn, execFile, execFileSync } = require('node:child_process');
+const { createPixivLogin } = require('./pixiv-login.cjs');
 
 const COMIC_PORT = 8699;
 const MAX_LOG = 400;
 
-function createTools({ app, ipcMain }) {
+function createTools({ app, ipcMain, BrowserWindow, netRequest }) {
   const state = {
     comic: { proc: null, logs: [], installing: false, starting: false },
     pixiv: { proc: null, logs: [], running: false },
@@ -59,6 +60,16 @@ function createTools({ app, ipcMain }) {
 
   function comicPython() {
     return venvPython(comicData());
+  }
+
+  // 找 Python 要起 2–3 个进程，界面每次轮询都调会卡；结果缓存一分钟
+  let pythonCache = { at: 0, value: undefined };
+
+  function pythonInfo() {
+    if (Date.now() - pythonCache.at < 60000) return pythonCache.value;
+    const value = findSystemPython();
+    pythonCache = { at: Date.now(), value };
+    return value;
   }
 
   function findSystemPython() {
@@ -128,7 +139,7 @@ function createTools({ app, ipcMain }) {
       running,
       base: 'http://127.0.0.1:' + COMIC_PORT,
       port: COMIC_PORT,
-      pythonMissing: !findSystemPython(),
+      pythonMissing: !pythonInfo(),
       proxy: cfg.proxy || '',
       logs: state.comic.logs.slice(-80),
     };
@@ -143,7 +154,8 @@ function createTools({ app, ipcMain }) {
       const proxy = String(payload.proxy || '').trim();
       if (/^https?:\/\//i.test(proxy) === false && proxy) { /* 允许 http(s) 代理地址 */ }
       writeJson(path.join(comicData(), 'config.json'), { ...comicConfig(), proxy });
-      const py = findSystemPython();
+      pythonCache = { at: 0, value: undefined };
+      const py = pythonInfo();
       if (!py) {
         log(bucket, 'comic', '没有找到 Python，请先安装 Python 3.10+ 并勾选 Add to PATH');
         return { ok: false, error: '没有找到 Python' };
@@ -341,8 +353,14 @@ function createTools({ app, ipcMain }) {
   ipcMain.handle('comic:install', (_e, payload) => installComic(payload || {}));
   ipcMain.handle('comic:start', () => startComic());
   ipcMain.handle('comic:stop', () => stopComic());
-  ipcMain.handle('pixiv:status', () => pixivStatus());
-  ipcMain.handle('pixiv:run', () => runPixivTool());
+  const pixivLogin = createPixivLogin({
+    app,
+    BrowserWindow,
+    netRequest,
+    log: (line) => log(state.pixiv, 'pixiv', line),
+  });
+  ipcMain.handle('pixiv:status', () => pixivLogin.status());
+  ipcMain.handle('pixiv:run', () => pixivLogin.run());
 
   /* 启动时如果已经装过，就顺手把服务拉起来 */
   setTimeout(async () => {

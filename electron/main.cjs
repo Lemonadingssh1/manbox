@@ -798,14 +798,118 @@ function netRequestBuffer(url, { method = 'GET', headers = {}, body = null, body
 }
 
 /* 需要自定义 Referer 的图片（pixiv 的 i.pximg.net 会校验）走 Node 的 http(s)：
-   Chromium 的网络栈把 Referer 当受限请求头，主进程直接设置会被拦掉 */
-function nodeRequestBuffer(url, { method = 'GET', headers = {}, body = null, bodyBase64 = null, timeout = 30000 } = {}, redirects = 0) {
+   Chromium 的网络栈把 Referer 当受限请求头，主进程直接设置会被拦掉。
+   Node 默认不读系统代理，这里问一次 Chromium 的解析结果，有代理就走隧道。 */
+const proxyCache = new Map();
+
+async function systemProxyFor(url) {
+  let host = '';
+  try { host = new URL(url).hostname; } catch (e) { return null; }
+  const hit = proxyCache.get(host);
+  if (hit && Date.now() - hit.at < 10000) return hit.value;
+  let value = null;
+  try {
+    const list = await session.defaultSession.resolveProxy(url);
+    const first = String(list || '').split(';')[0].trim();
+    const m = /^PROXY\s+([^:\s]+):(\d+)/i.exec(first);
+    if (m) value = { host: m[1], port: Number(m[2]) };
+  } catch (e) { /* 没有代理就直连 */ }
+  proxyCache.set(host, { at: Date.now(), value });
+  return value;
+}
+
+function requestThroughProxy(target, opts, proxy) {
   return new Promise((resolve) => {
-    let target;
-    try { target = new URL(url); } catch (e) {
-      resolve({ ok: false, status: 0, error: 'bad url' });
+    const host = target.hostname;
+    const port = Number(target.port) || (target.protocol === 'https:' ? 443 : 80);
+    if (target.protocol !== 'https:') {
+      const req = http.request({
+        host: proxy.host,
+        port: proxy.port,
+        method: opts.method || 'GET',
+        path: target.toString(),
+        headers: { ...(opts.headers || {}), Host: host },
+      }, (res) => collectResponse(res, resolve, opts));
+      req.on('error', (err) => resolve({ ok: false, status: 0, error: String(err && err.message ? err.message : err) }));
+      req.setTimeout(opts.timeout || 30000, () => req.destroy(new Error('timeout')));
+      if (opts.bodyBase64) req.write(Buffer.from(opts.bodyBase64, 'base64'));
+      else if (opts.body != null) req.write(typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body));
+      req.end();
       return;
     }
+    const tunnel = http.request({
+      host: proxy.host,
+      port: proxy.port,
+      method: 'CONNECT',
+      path: host + ':' + port,
+      headers: { Host: host + ':' + port },
+    });
+    tunnel.on('connect', (res, socket) => {
+      if (res.statusCode !== 200) {
+        resolve({ ok: false, status: res.statusCode || 0, error: 'proxy connect failed' });
+        socket.destroy();
+        return;
+      }
+      const req = https.request({
+        host,
+        port,
+        method: opts.method || 'GET',
+        path: target.pathname + target.search,
+        headers: { ...(opts.headers || {}), Host: host },
+        socket,
+        agent: false,
+        servername: host,
+      }, (r) => collectResponse(r, resolve, opts));
+      req.on('error', (err) => resolve({ ok: false, status: 0, error: String(err && err.message ? err.message : err) }));
+      req.setTimeout(opts.timeout || 30000, () => req.destroy(new Error('timeout')));
+      if (opts.bodyBase64) req.write(Buffer.from(opts.bodyBase64, 'base64'));
+      else if (opts.body != null) req.write(typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body));
+      req.end();
+    });
+    tunnel.on('error', (err) => resolve({ ok: false, status: 0, error: String(err && err.message ? err.message : err) }));
+    tunnel.setTimeout(opts.timeout || 30000, () => tunnel.destroy(new Error('timeout')));
+    tunnel.end();
+  });
+}
+
+function collectResponse(res, resolve, opts) {
+  const status = res.statusCode || 0;
+  const location = res.headers.location;
+  if (location && [301, 302, 303, 307, 308].includes(status) && (opts.redirects || 0) < 5) {
+    res.resume();
+    const next = new URL(location, opts.baseUrl || opts.url).toString();
+    nodeRequestBuffer(next, { ...opts, redirects: (opts.redirects || 0) + 1 }).then(resolve);
+    return;
+  }
+  const chunks = [];
+  res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+  res.on('end', () => resolve({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: res.headers,
+    bodyBase64: Buffer.concat(chunks).toString('base64'),
+  }));
+  res.on('error', (err) => resolve({ ok: false, status, error: String(err && err.message ? err.message : err) }));
+}
+
+async function nodeRequestBuffer(url, { method = 'GET', headers = {}, body = null, bodyBase64 = null, timeout = 30000, redirects = 0 } = {}) {
+  let target;
+  try { target = new URL(url); } catch (e) {
+    return { ok: false, status: 0, error: 'bad url' };
+  }
+  const opts = {
+    url,
+    baseUrl: url,
+    method,
+    headers: { 'Accept-Encoding': 'identity', ...headers },
+    body,
+    bodyBase64,
+    timeout,
+    redirects,
+  };
+  const proxy = await systemProxyFor(url);
+  if (proxy) return requestThroughProxy(target, opts, proxy);
+  return new Promise((resolve) => {
     const mod = target.protocol === 'https:' ? https : http;
     const req = mod.request(target, {
       method,
@@ -817,8 +921,14 @@ function nodeRequestBuffer(url, { method = 'GET', headers = {}, body = null, bod
         res.resume();
         const next = new URL(location, target).toString();
         const nextMethod = status === 303 ? 'GET' : method;
-        nodeRequestBuffer(next, { method: nextMethod, headers, body: nextMethod === 'GET' ? null : body, bodyBase64: nextMethod === 'GET' ? null : bodyBase64, timeout }, redirects + 1)
-          .then(resolve);
+        nodeRequestBuffer(next, {
+          method: nextMethod,
+          headers,
+          body: nextMethod === 'GET' ? null : body,
+          bodyBase64: nextMethod === 'GET' ? null : bodyBase64,
+          timeout,
+          redirects: redirects + 1,
+        }).then(resolve);
         return;
       }
       const chunks = [];
@@ -857,7 +967,14 @@ let secretTools = null;
 app.whenReady().then(() => {
   app.setAppUserModelId('com.manbox.app');
   // 隐藏服务的本地能力（Comic 接口服务 / Pixiv 令牌工具），渲染层按需调用
-  try { secretTools = createTools({ app, ipcMain }); } catch (e) { console.error('[tools] 初始化失败：' + e.message); }
+  try {
+    secretTools = createTools({
+      app,
+      ipcMain,
+      BrowserWindow,
+      netRequest: (url, opts) => netRequestBuffer(url, opts),
+    });
+  } catch (e) { console.error('[tools] 初始化失败：' + e.message); }
   // 老板模式的天气伪装需要读取真实位置；只放行定位，其余权限保持默认
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
     callback(permission === 'geolocation');

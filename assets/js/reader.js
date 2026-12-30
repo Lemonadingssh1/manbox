@@ -1,6 +1,6 @@
 /* 阅读器：左滑 / 右滑 / 上下滚动，双指缩放，整页译制 */
 import { $, $$, clamp, toast, debounce, setSelector, confirmDialog } from './ui.js';
-import { getComic, getPage, putPage, putComic, getTr, putTr, deleteTr, getTrPage, getColorPage, putColorPage, listTrPages, listTr, listColorPages, listWmBackups, deleteColorPage, deleteTrPage, deleteWmBackup, listComics, listSeriesMeta, deletePage, clearComicCaches, clearTrFor, listPageKeys } from './db.js';
+import { getComic, getPage as getLocalPage, putPage, putComic, getTr, putTr, deleteTr, getTrPage, getColorPage, putColorPage, listTrPages, listTr, listColorPages, listWmBackups, deleteColorPage, deleteTrPage, deleteWmBackup, listComics, listSeriesMeta, deletePage, clearComicCaches, clearTrFor, listPageKeys } from './db.js';
 import { prefs, savePrefs } from './prefs.js';
 import { paintOverlay, clearOverlay, translatePage } from './translate.js';
 import { translatePageLocal, coreAvailable } from './core.js';
@@ -9,6 +9,7 @@ import { openWatermark, closeWatermark, isWatermarkOpen, setWatermarkPagePicker,
 import { rebuildCover } from './cover.js';
 import { t, tf } from './i18n.js';
 import { displayTitle, isTitlePending } from './titles.js';
+import { netRequest } from './net.js';
 
 const S = {
   comic: null,
@@ -169,12 +170,115 @@ async function hydrateSegFlags() {
   await Promise.all(around.map((i) => loadSegFlags(i).catch(() => {})));
 }
 
+/* ---------- 远程内容（Comic / Pixiv）：沿用这套阅读器，只是图片来自网络 ---------- */
+const REMOTE = {
+  active: false,
+  id: '',
+  images: [],
+  headers: {},
+  cache: new Map(),
+  title: '',
+  onClose: null,
+};
+
+const REMOTE_PROGRESS_KEY = 'manbox:remote-reader';
+
+function remoteProgress(id) {
+  try {
+    const map = JSON.parse(localStorage.getItem(REMOTE_PROGRESS_KEY) || '{}');
+    return Number(map[id]) || 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+function saveRemoteProgress(id, index) {
+  try {
+    const map = JSON.parse(localStorage.getItem(REMOTE_PROGRESS_KEY) || '{}');
+    map[id] = Math.max(0, Number(index) || 0);
+    const keys = Object.keys(map);
+    if (keys.length > 60) keys.slice(0, keys.length - 60).forEach((k) => delete map[k]);
+    localStorage.setItem(REMOTE_PROGRESS_KEY, JSON.stringify(map));
+  } catch (e) { /* 忽略 */ }
+}
+
+async function remotePageBlob(idx) {
+  if (REMOTE.cache.has(idx)) return REMOTE.cache.get(idx);
+  const src = REMOTE.images[idx];
+  if (!src) throw new Error(t('reader.noPages'));
+  const res = await netRequest(src, { headers: REMOTE.headers, timeout: 45000 });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const type = res.headers['content-type'] || 'image/jpeg';
+  const blob = new Blob([await res.arrayBuffer()], { type });
+  // 只留最近 12 页，长条漫也不会把内存吃满
+  REMOTE.cache.set(idx, blob);
+  if (REMOTE.cache.size > 12) {
+    const first = REMOTE.cache.keys().next().value;
+    if (first !== idx) REMOTE.cache.delete(first);
+  }
+  return blob;
+}
+
+/* 阅读器里所有取页都走这里：远程模式读 URL，本地模式读 IndexedDB */
+async function getPage(id, idx) {
+  if (REMOTE.active && id === REMOTE.id) return remotePageBlob(idx);
+  return getLocalPage(id, idx);
+}
+
+export async function openRemoteReader(opts = {}) {
+  const images = Array.isArray(opts.images) ? opts.images.filter(Boolean) : [];
+  if (!images.length) { toast(t('reader.noPages')); return; }
+  const id = 'remote:' + (opts.id || Date.now());
+  REMOTE.active = true;
+  REMOTE.id = id;
+  REMOTE.images = images;
+  REMOTE.headers = opts.headers || {};
+  REMOTE.cache.clear();
+  REMOTE.title = opts.title || '';
+  REMOTE.onClose = typeof opts.onClose === 'function' ? opts.onClose : null;
+  const comic = {
+    id,
+    title: opts.title || '',
+    author: opts.author || '',
+    serial: '',
+    pageCount: images.length,
+    aspects: opts.aspects || {},
+    mode: opts.mode || '',
+    fit: opts.fit || '',
+    colorize: false,
+    multiVolume: false,
+    tags: [],
+    lastPage: remoteProgress(id),
+  };
+  await startReading(comic, opts.start != null ? opts.start : remoteProgress(id));
+}
+
 export async function openReader(comicId, startPage) {
   const comic = await getComic(comicId);
   if (!comic) { toast(t('reader.gone')); return; }
+  REMOTE.active = false;
+  REMOTE.cache.clear();
+  document.body.classList.remove('reader-remote');
+  await startReading(comic, startPage);
+}
+
+async function startReading(comic, startPage) {
   const localStart = clamp(startPage != null ? startPage : (comic.lastPage || 0), 0, Math.max(0, (comic.pageCount || 1) - 1));
   if (!(comic.pageCount || 0)) { S.comic = comic; S.pages = 0; toast(t('reader.noPages')); return; }
-  await buildChain(comic, localStart);
+  if (REMOTE.active) {
+    S.vols = [comic];
+    S.segments = [{ comic, offset: 0, count: comic.pageCount }];
+    S.pages = comic.pageCount;
+    S.index = clamp(localStart, 0, Math.max(0, comic.pageCount - 1));
+    S.segIndex = 0;
+    S.aspects = comic.aspects || {};
+    S.trPages = new Set();
+    S.colorPages = new Set();
+    S.comic = comic;
+  } else {
+    await buildChain(comic, localStart);
+  }
+  document.body.classList.toggle('reader-remote', REMOTE.active);
   // 手动在阅读器里改过翻页方式的书记住自己的选择；没改过的书跟随设置里的默认值
   S.mode = comic.modeLocked ? (comic.mode || 'ltr') : (prefs().mode || comic.mode || 'ltr');
   S.fit = comic.fit || prefs().fit || 'contain';
@@ -200,7 +304,7 @@ export async function openReader(comicId, startPage) {
   S.colorBusyToggle = false;
   S.colorGen = (S.colorGen || 0) + 1;
   closePageEditor();
-  S.colorize = comic.colorize != null ? !!comic.colorize : !!prefs().colorizeOn;
+  S.colorize = REMOTE.active ? false : (comic.colorize != null ? !!comic.colorize : !!prefs().colorizeOn);
   paintColorToggle();
 
   el.reader.hidden = false;
@@ -219,17 +323,21 @@ export async function openReader(comicId, startPage) {
 
   await renderMode(true);
   updateHud();
-  queueColorPages(S.index);
-  // 打开时就把这一页缓存过的译文铺上，不必等翻页
-  maybeCachedTranslation();
+  if (!REMOTE.active) {
+    queueColorPages(S.index);
+    // 打开时就把这一页缓存过的译文铺上，不必等翻页
+    maybeCachedTranslation();
+  }
   showChrome();
   showHint();
   startClock();
   enterReaderFullscreen();
-  // 上一话 / 下一话的列表可以晚一点取，先让当前页和工具栏出来
-  setTimeout(() => updateVolumeNav().catch(() => {}), 260);
-  // 别的卷有哪些译文页 / 上色页也在后台补，别挡着开书
-  setTimeout(() => { hydrateSegFlags().catch(() => {}); }, 700);
+  if (!REMOTE.active) {
+    // 上一话 / 下一话的列表可以晚一点取，先让当前页和工具栏出来
+    setTimeout(() => updateVolumeNav().catch(() => {}), 260);
+    // 别的卷有哪些译文页 / 上色页也在后台补，别挡着开书
+    setTimeout(() => { hydrateSegFlags().catch(() => {}); }, 700);
+  }
 }
 
 /* ---------- 上一话 / 下一话 ---------- */
@@ -404,6 +512,10 @@ function progressSnapshot() {
 
 async function persistSnapshot(snap) {
   if (!snap) return;
+  if (REMOTE.active && snap.id === REMOTE.id) {
+    saveRemoteProgress(snap.id, snap.index);
+    return;
+  }
   const fresh = await getComic(snap.id);
   if (!fresh) return;
   fresh.lastPage = snap.index;
@@ -434,8 +546,17 @@ export async function closeReader() {
   if (el.colorNote) el.colorNote.hidden = true;
   hideTransProg();
   el.reader.hidden = true;
-  document.body.classList.remove('is-locked', 'reader-open');
+  document.body.classList.remove('is-locked', 'reader-open', 'reader-remote');
+  const wasRemote = REMOTE.active;
+  const remoteClose = REMOTE.onClose;
+  if (wasRemote) {
+    REMOTE.active = false;
+    REMOTE.cache.clear();
+    REMOTE.images = [];
+    REMOTE.onClose = null;
+  }
   if (S.io) { S.io.disconnect(); S.io = null; }
+  if (wasRemote && remoteClose) { try { remoteClose(); } catch (e) { /* 忽略 */ } }
   el.flip.innerHTML = '';
   el.scroll.innerHTML = '';
   dropURLs();

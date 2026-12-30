@@ -4,7 +4,8 @@
 import { esc, toast, debounce, download, fmtNum } from './ui.js';
 import { getKV, setKV } from './db.js';
 import { netJSON, netRequest } from './net.js';
-import { openViewer, closeViewer, remoteImage } from './remote-ui.js';
+import { remoteImage } from './remote-ui.js';
+import { openRemoteReader } from './reader.js';
 
 const CFG_KEY = 'comicapi.cfg';
 const LOCAL_BASE = 'http://127.0.0.1:8699';
@@ -69,6 +70,7 @@ const S = {
   category: '',
   board: 'day',
   sheet: '',
+  loginSource: '',
   service: null,
   inited: false,
   timers: { dl: 0, svc: 0 },
@@ -193,6 +195,11 @@ function renderShell() {
       <div class="cx-modal-mask" data-act="close-detail"></div>
       <div class="cx-modal-card" id="cx-detail-card"></div>
     </div>`;
+  // 模板里 Hero 写在标签后面，这里把节点挪到最前，保证「Hero → 标签 → 图源条 → 内容」的顺序
+  const wrap = el.querySelector('.cx');
+  const hero = el.querySelector('#cx-hero');
+  const tabbar = el.querySelector('.cx-tabbar');
+  if (wrap && hero && tabbar) wrap.insertBefore(hero, tabbar);
 }
 
 function syncTabs() {
@@ -235,20 +242,56 @@ function renderHeroState() {
 /* ---------- 图源条 ---------- */
 function srcChip(src) {
   const authed = !!(src.account && src.account.authenticated);
-  return '<button class="cx-src' + (src.id === S.source ? ' is-on' : '') + '" type="button" data-act="pick-source" data-src="' + esc(src.id) + '">'
+  const hasLogin = Array.isArray(src.login_fields) && src.login_fields.length > 0;
+  const action = !hasLogin ? ''
+    : authed
+      ? '<button class="cx-src-act is-quiet" type="button" data-act="strip-logout" data-src="' + esc(src.id) + '">退出</button>'
+      : '<button class="cx-src-act" type="button" data-act="strip-login" data-src="' + esc(src.id) + '">登录</button>';
+  return '<div class="cx-src' + (src.id === S.source ? ' is-on' : '') + '" role="button" tabindex="0" data-act="pick-source" data-src="' + esc(src.id) + '">'
     + '<span class="cx-ava" style="--cx-h:' + hueOf(src.id) + '">' + esc(initialOf(src.name || src.id)) + '</span>'
-    + '<span class="cx-src-txt"><b>' + esc(src.name || src.id) + '</b><i>' + (authed ? '<em class="cx-ok-dot"></em>已登录' : '未登录') + '</i></span>'
-    + '</button>';
+    + '<span class="cx-src-txt"><b>' + esc(src.name || src.id) + '</b><i>'
+    + (authed ? '<em class="cx-ok-dot"></em>已登录' : hasLogin ? '未登录' : '免登录')
+    + '</i></span>'
+    + action
+    + '</div>';
 }
 
 function renderStrip() {
   const box = document.getElementById('cx-strip');
   if (!box) return;
   const list = S.sources.filter((s) => s.enabled !== false);
-  box.innerHTML = '<div class="cx-src-list">'
+  box.innerHTML = '<div class="cx-strip-row">'
+    + '<div class="cx-src-list">'
     + (list.length ? list.map(srcChip).join('') : '<span class="cx-hint">还没有可用的图源，去「图源管理」看看。</span>')
-    + '</div><button class="cx-src-gear" type="button" data-act="sources" aria-label="图源管理">' + ICO.gear + '</button>';
+    + '</div>'
+    + '<button class="cx-src-gear" type="button" data-act="sources" aria-label="图源管理">' + ICO.gear + '</button>'
+    + '</div>'
+    + '<div class="cx-strip-login" id="cx-strip-login" hidden></div>';
   box.hidden = S.tab !== 'discover';
+  paintStripLogin();
+}
+
+/* 条上点「登录」就地展开表单，不再要求先开齿轮抽屉 */
+function paintStripLogin() {
+  const box = document.getElementById('cx-strip-login');
+  if (!box) return;
+  const src = S.loginSource ? sourceOf(S.loginSource) : null;
+  if (!src) {
+    S.loginSource = '';
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = '<form class="cx-login-form cx-login-inline" data-src="' + esc(src.id) + '">'
+    + '<div class="cx-login-head"><b>' + esc(src.name || src.id) + ' · 登录</b>'
+    + '<button class="cx-sheet-close" type="button" data-act="strip-login-close" aria-label="收起">' + ICO.close + '</button></div>'
+    + loginFields(src)
+    + '<div class="cx-field-acts"><button class="cx-btn is-primary" type="submit">登录</button>'
+    + '<button class="cx-btn" type="button" data-act="strip-login-close">取消</button></div>'
+    + '<span class="cx-login-err"></span></form>';
+  const first = box.querySelector('input');
+  if (first) setTimeout(() => { try { first.focus({ preventScroll: true }); } catch (err) { first.focus(); } }, 40);
 }
 
 /* ---------- 每页框架 ---------- */
@@ -269,11 +312,11 @@ function renderPage() {
   page.classList.add('cx-page-in');
   if (S.tab === 'discover') {
     page.innerHTML = '<div class="cx-quick" id="cx-quick">' + QUICKS.map(quickCard).join('') + '</div>'
-      + '<div class="cx-filters" id="cx-filters"></div>'
       + '<div class="cx-rhead" id="cx-rhead" hidden></div>'
+      + '<div class="cx-filters" id="cx-filters" hidden></div>'
       + '<div class="cx-results" id="cx-results"></div>';
-    paintFilters();
     paintHead();
+    paintFilters();
     return;
   }
   if (S.tab === 'library') {
@@ -781,6 +824,14 @@ async function toggleFavorite(btn) {
 }
 
 /* ---------- 阅读 ---------- */
+/* 服务端进度：连续开关章节时合并成一次 PUT */
+const saveReading = debounce((source, comicId, payload) => {
+  api('/api/reading/' + encodeURIComponent(source) + '/' + encodeURIComponent(comicId), {
+    method: 'PUT',
+    body: payload,
+  }).catch(() => {});
+}, 700);
+
 async function readChapter(source, comic, chapter, page) {
   if (!chapter) return;
   try {
@@ -789,34 +840,26 @@ async function readChapter(source, comic, chapter, page) {
     const paths = Array.isArray(data && data.images) ? data.images : [];
     if (!paths.length) { toast('这一话没有图片'); return; }
     const images = paths.map((p) => (/^https?:/i.test(p) ? p : base() + p));
-    const save = debounce((idx, total) => {
-      api('/api/reading/' + encodeURIComponent(source) + '/' + encodeURIComponent(comic.id), {
-        method: 'PUT',
-        body: {
-          title: comic.title || '',
-          cover: comic.cover || '',
-          author: comic.author || '',
-          chapter_id: String(chapter.id),
-          chapter_name: chapter.name || '',
-          page: idx,
-          total: total,
-        },
-      }).catch(() => {});
-    }, 700);
-    const chapters = comic.chapters || [];
-    const idx = chapters.findIndex((c) => String(c.id) === String(chapter.id));
-    const viewer = openViewer({
+    const start = Math.max(0, Math.min(Number(page) || 0, images.length - 1));
+    // 章节阅读直接交给程序原版阅读器：翻页手感、缩放、进度、全屏都沿用它的
+    await openRemoteReader({
+      id: 'comic:' + source + ':' + comic.id + ':' + chapter.id,
       title: comic.title || '',
-      subtitle: chapter.name || '',
+      author: comic.author || '',
       images: images,
-      start: Math.max(0, Math.min(Number(page) || 0, images.length - 1)),
       headers: authHeaders(),
-      onIndex: (i, total) => save(i, total),
-      onPrev: idx > 0 ? () => { closeViewer(); readChapter(source, comic, chapters[idx - 1], 0); } : null,
-      onNext: idx >= 0 && idx < chapters.length - 1 ? () => { closeViewer(); readChapter(source, comic, chapters[idx + 1], 0); } : null,
+      start: start,
+      onClose: () => {},
     });
-    // 看图器默认 z-index 70，手机上会被底栏压住，这里单独特判
-    if (viewer && viewer.root) viewer.root.classList.add('cx-rv');
+    saveReading(source, comic.id, {
+      title: comic.title || '',
+      cover: comic.cover || '',
+      author: comic.author || '',
+      chapter_id: String(chapter.id),
+      chapter_name: chapter.name || '',
+      page: start,
+      total: images.length,
+    });
   } catch (err) {
     toast(errText(err));
   }
@@ -872,15 +915,19 @@ function sourceRow(src) {
     + '</div>';
 }
 
-function loginForm(src) {
+/* 登录表单字段：图源条上的行内表单和抽屉里的表单共用 */
+function loginFields(src) {
   const fields = (src.login_fields || []).map((f) => {
     const type = f.type === 'password' ? 'password' : (f.type === 'email' ? 'email' : 'text');
     return '<label class="cx-field"><span>' + esc(f.label || f.name) + '</span>'
       + '<input name="' + esc(f.name) + '" type="' + type + '" autocomplete="off" spellcheck="false" placeholder="' + esc(f.label || f.name) + '" /></label>';
   }).join('');
+  return fields + (src.login_hint ? '<p class="cx-note">' + esc(src.login_hint) + '</p>' : '');
+}
+
+function loginForm(src) {
   return '<form class="cx-login-form" data-src="' + esc(src.id) + '" hidden>'
-    + fields
-    + (src.login_hint ? '<p class="cx-note">' + esc(src.login_hint) + '</p>' : '')
+    + loginFields(src)
     + '<div class="cx-field-acts"><button class="cx-btn is-primary" type="submit">登录</button>'
     + '<button class="cx-btn" type="button" data-act="login-cancel" data-src="' + esc(src.id) + '">取消</button></div>'
     + '<span class="cx-login-err"></span></form>';
@@ -1100,6 +1147,7 @@ async function submitLogin(form) {
   try {
     await api('/api/sources/' + encodeURIComponent(src) + '/login', { method: 'POST', body: payload });
     toast('登录成功', 1600);
+    S.loginSource = '';
     await refreshSources();
     renderStrip();
     if (S.sheet === 'sources') renderSheet();
@@ -1114,6 +1162,7 @@ async function logoutSource(src) {
   try {
     await api('/api/sources/' + encodeURIComponent(src) + '/account', { method: 'DELETE' });
     toast('已退出登录', 1600);
+    S.loginSource = '';
     await refreshSources();
     renderStrip();
     if (S.sheet === 'sources') renderSheet();
@@ -1141,6 +1190,7 @@ function switchTab(tab) {
   S.page = 1;
   S.sort = '';
   S.category = '';
+  S.loginSource = '';
   clearTimeout(S.timers.dl);
   renderHeroState();
   renderStrip();
@@ -1206,6 +1256,13 @@ function onClick(e) {
     return;
   }
   if (act === 'pick-source') return pickSource(hit.dataset.src);
+  if (act === 'strip-login') {
+    S.loginSource = S.loginSource === hit.dataset.src ? '' : hit.dataset.src;
+    paintStripLogin();
+    return;
+  }
+  if (act === 'strip-logout') return logoutSource(hit.dataset.src);
+  if (act === 'strip-login-close') { S.loginSource = ''; paintStripLogin(); return; }
   if (act === 'quick') return pickQuick(hit.dataset.quick);
   if (act === 'shuffle') { S.page = 1; loadDiscover(); return; }
   if (act === 'clear-q') return clearSearch();

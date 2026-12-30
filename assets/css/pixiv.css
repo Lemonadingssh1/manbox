@@ -6,6 +6,9 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
 }
 /* 这些块自身带 display，hidden 属性必须能压住 */
 .px [hidden] { display: none !important; }

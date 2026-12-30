@@ -239,6 +239,12 @@ body.secret-on.privacy-space .nav-item.secret-only { display: flex !important; }
   .remote-row-actions { width: 100%; justify-content: flex-start; }
 }
 
+/* 远程内容用原版阅读器：本地译文 / 上色 / 去水印 / 页面编辑都不适用，直接收起 */
+body.reader-remote #rd-color,
+body.reader-remote #rd-wmbtn,
+body.reader-remote #rd-editbtn,
+body.reader-remote #rd-trans { display: none !important; }
+
 /* ---------- 隐藏服务配置同步（仅隐私空间可见） ---------- */
 .secret-sync { margin-top: 12px; }
 .secret-sync-rows { display: flex; flex-direction: column; gap: 12px; }

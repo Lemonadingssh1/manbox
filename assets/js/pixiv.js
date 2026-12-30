@@ -5,7 +5,8 @@
 import { esc, toast, fmtNum } from './ui.js';
 import { getKV, setKV } from './db.js';
 import { netRequest } from './net.js';
-import { openViewer, remoteImage, remoteError } from './remote-ui.js';
+import { remoteImage, remoteError } from './remote-ui.js';
+import { openRemoteReader } from './reader.js';
 
 const CFG_KEY = 'pixiv.cfg';
 const AUTH_KEY = 'pixiv.auth';
@@ -981,7 +982,7 @@ async function paintTokenTool() {
   const stateEl = qs('#px-tool-state');
   const stepsEl = qs('#px-tool-steps');
   if (badge) {
-    badge.textContent = supported ? '检测中' : '需手动';
+    badge.textContent = supported ? '内置' : '需手动';
     badge.classList.toggle('is-off', !supported);
   }
   if (runBtn) runBtn.hidden = !supported;
@@ -1006,7 +1007,7 @@ async function paintTokenTool() {
   if (stateEl && !S.tokenBusy) {
     if (st.error) stateEl.textContent = st.error;
     else if (st.token) stateEl.textContent = '已经取回 token，点「保存并登录」即可使用。';
-    else if (ready) stateEl.textContent = '本地工具就绪，点「一键获取」会打开浏览器登录。';
+    else if (ready) stateEl.textContent = '已内置登录窗口：点「一键获取」，登录完会自动填好 token。';
     else stateEl.textContent = '本地工具还没装好，可以先手动粘贴 token。';
   }
   if (!S.tokenBusy && st.token) {
@@ -1150,9 +1151,11 @@ function closeDetail() {
 function readDetail() {
   const item = S.detail;
   if (!item) return;
-  openViewer({
+  // 用程序原版阅读器：翻页手感、缩放、滑条、进度记忆都跟本地漫画一致
+  openRemoteReader({
+    id: 'pixiv:' + item.id,
     title: item.title || '',
-    subtitle: (item.user && item.user.name) || '',
+    author: (item.user && item.user.name) || '',
     images: pagesOf(item),
     headers: imageHeaders(),
   });
