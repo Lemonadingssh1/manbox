@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('manbox', {
   isElectron: true,
+  arch: process.arch,
   window: (action, value) => {
     if (action === 'minimize') return ipcRenderer.invoke('win:minimize');
     if (action === 'maximize') return ipcRenderer.invoke('win:maximize');

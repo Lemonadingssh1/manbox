@@ -45,7 +45,12 @@ function pickAsset(rel) {
   if (os === 'windows') return find(/\.exe$/i) || find(/setup.*\.exe$/i);
   if (os === 'android') return find(/\.apk$/i);
   if (os === 'ios') return find(/\.ipa$/i);
-  if (os === 'mac') return find(/\.dmg$/i) || find(/\.zip$/i);
+  if (os === 'mac') {
+    // Apple Silicon 与 Intel 的 dmg 要分开选，否则一边会拿到跑不了的架构
+    const arm = window.manbox && window.manbox.arch === 'arm64';
+    const archRe = arm ? /arm64.*\.dmg$/i : /x64.*\.dmg$/i;
+    return find(archRe) || find(/\.dmg$/i) || find(/\.zip$/i);
+  }
   return find(/\.appimage$/i) || find(/\.tar\.gz$/i) || find(/\.deb$/i);
 }
 
