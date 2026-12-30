@@ -607,6 +607,14 @@ function filterModeClass(mode) {
   return mode === 'include' ? 'is-on' : mode === 'require' ? 'is-require' : mode === 'exclude' ? 'is-exclude' : '';
 }
 
+function syncFuzzyVisibility() {
+  const wrap = $('#filter-fuzzy-wrap');
+  if (!wrap) return;
+  const tagOpen = !document.querySelector('#tag-picker')?.hidden;
+  const authorOpen = !document.querySelector('#author-picker')?.hidden;
+  wrap.hidden = !tagOpen && !authorOpen;
+}
+
 function renderTagPicker() {
   const picker = $('#tag-picker');
   const list = $('#tag-list');
@@ -638,6 +646,7 @@ function renderTagPicker() {
       </label>`;
     }).join('')
     : `<p class="tag-empty">${esc(t('filter.empty'))}</p>`;
+  syncFuzzyVisibility();
 }
 
 function openTagPop(open) {
@@ -713,6 +722,7 @@ function renderAuthorPicker() {
       </label>`;
     }).join('')
     : `<p class="tag-empty">${esc(t('filter.emptyAuthor'))}</p>`;
+  syncFuzzyVisibility();
 }
 
 function openAuthorPop(open) {

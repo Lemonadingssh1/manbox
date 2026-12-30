@@ -759,6 +759,7 @@ html[data-theme="dark"] .ic-moon { display: block; }
 .tag-opt.is-exclude { color: var(--text-1); }
 
 /* 模糊筛选开关：贴在标签 / 作者筛选右边 */
+.fuzzy-toggle[hidden] { display: none; }
 .fuzzy-toggle {
   display: inline-flex;
   align-items: center;
