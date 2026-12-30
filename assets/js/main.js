@@ -1,6 +1,6 @@
 /* 应用入口：导航、主题、设置、PWA、原生窗口桥 */
 import { $, $$, toast, setSelector, confirmDialog, enhanceSelects, busyStart, busyProgress, busyEnd, fmtBytes } from './ui.js';
-import { loadPrefs, prefs, savePrefs } from './prefs.js';
+import { loadPrefs, prefs, savePrefs, PREFS_DEFAULT } from './prefs.js';
 import { initLibrary, refresh, isDetailOpen, closeDetail, applyReadingProgress, refreshTitles, setLibrarySpace } from './library.js';
 import { initReader, isReaderOpen, closeReader } from './reader.js';
 import { initSync } from './sync.js';
@@ -18,7 +18,7 @@ import {
 import { initBoss, refreshBoss, hotkeyFromEvent, hotkeyLabel } from './boss.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings') });
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;
@@ -212,45 +212,128 @@ async function exitPrivacySpace(auto = false) {
   if (auto) toast(t('private.locked'), 4200);
 }
 
-function captureBossHotkey() {
-  const btn = $('#pref-boss-hotkey');
-  if (!btn) return;
-  const old = btn.textContent;
-  btn.textContent = t('private.hotkeyRecording');
-  btn.classList.add('is-recording');
+let hotkeyPending = '';
+let hotkeyRecording = false;
+
+function setHotkeyDialog(open) {
+  const dlg = $('#hotkey-dlg');
+  const scrim = $('#hotkey-scrim');
+  if (!dlg || !scrim) return;
+  if (open) {
+    hotkeyPending = '';
+    hotkeyRecording = false;
+    document.body.classList.remove('is-hotkey-recording');
+    const preview = $('#hotkey-preview');
+    if (preview) {
+      preview.textContent = hotkeyLabel(prefs().bossHotkey || 'Control+Alt+KeyM');
+      preview.classList.remove('is-recording');
+    }
+    const ok = $('#hotkey-ok');
+    if (ok) ok.disabled = true;
+    const hint = $('#hotkey-hint');
+    if (hint) hint.textContent = '';
+    scrim.hidden = false;
+    dlg.hidden = false;
+    document.body.classList.add('is-dialog');
+    requestAnimationFrame(() => {
+      scrim.classList.add('is-open');
+      dlg.classList.add('is-open');
+      // 点开「更改快捷键」就直接进入录制，不用再点一次「开始录制」
+      startHotkeyRecord();
+    });
+  } else {
+    hotkeyRecording = false;
+    document.body.classList.remove('is-hotkey-recording');
+    scrim.classList.remove('is-open');
+    dlg.classList.remove('is-open');
+    dlg.hidden = true;
+    scrim.hidden = true;
+    document.body.classList.remove('is-dialog');
+  }
+}
+
+function startHotkeyRecord() {
+  hotkeyPending = '';
+  hotkeyRecording = true;
   document.body.classList.add('is-hotkey-recording');
-  const done = async (e) => {
+  const preview = $('#hotkey-preview');
+  if (preview) {
+    preview.textContent = t('private.hotkeyRecording');
+    preview.classList.add('is-recording');
+  }
+  const ok = $('#hotkey-ok');
+  if (ok) ok.disabled = true;
+  const hint = $('#hotkey-hint');
+  if (hint) hint.textContent = '';
+}
+
+async function confirmHotkey() {
+  if (!hotkeyPending) {
+    const hint = $('#hotkey-hint');
+    if (hint) hint.textContent = t('private.hotkeyEmpty');
+    return;
+  }
+  await savePrefs({ bossHotkey: hotkeyPending });
+  const btn = $('#pref-boss-hotkey');
+  if (btn) btn.textContent = hotkeyLabel(hotkeyPending);
+  setHotkeyDialog(false);
+  toast(t('private.hotkeySaved'), 2200);
+}
+
+function bindHotkeyDialog() {
+  $('#pref-boss-hotkey')?.addEventListener('click', () => setHotkeyDialog(true));
+  $('#hotkey-cancel')?.addEventListener('click', () => setHotkeyDialog(false));
+  $('#hotkey-scrim')?.addEventListener('click', () => setHotkeyDialog(false));
+  $('#hotkey-record')?.addEventListener('click', startHotkeyRecord);
+  $('#hotkey-ok')?.addEventListener('click', confirmHotkey);
+  document.addEventListener('keydown', (e) => {
+    const dlg = $('#hotkey-dlg');
+    if (!dlg || dlg.hidden) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setHotkeyDialog(false);
+      return;
+    }
+    if (!hotkeyRecording) return;
     e.preventDefault();
     e.stopPropagation();
-    document.removeEventListener('keydown', done, true);
-    document.body.classList.remove('is-hotkey-recording');
-    btn.classList.remove('is-recording');
-    if (e.key === 'Escape') {
-      btn.textContent = old;
-      return;
-    }
     const combo = hotkeyFromEvent(e);
-    if (!combo) {
-      btn.textContent = old;
-      return;
+    if (!combo) return;
+    hotkeyPending = combo;
+    hotkeyRecording = false;
+    const preview = $('#hotkey-preview');
+    if (preview) {
+      preview.textContent = hotkeyLabel(combo);
+      preview.classList.remove('is-recording');
     }
-    await savePrefs({ bossHotkey: combo });
-    btn.textContent = hotkeyLabel(combo);
-    toast(t('private.hotkeySaved'), 2200);
-  };
-  document.addEventListener('keydown', done, true);
+    const ok = $('#hotkey-ok');
+    if (ok) ok.disabled = false;
+    const hint = $('#hotkey-hint');
+    if (hint) hint.textContent = '';
+  }, true);
 }
 
 function bindPrivacySettings() {
   $('#privacy-entry')?.addEventListener('click', enterPrivacySpace);
   // 备份勾选隐私内容时立刻验证密码，取消就自动收回勾选
   const backupPrivate = $('#backup-with-private');
+  const mboxPrivate = $('#mbox-opt-private');
   backupPrivate?.addEventListener('change', async () => {
-    if (!backupPrivate.checked) return;
-    const ok = await verifyPrivacyPassword(t('backup.privateVerify'));
-    if (!ok) backupPrivate.checked = false;
+    if (backupPrivate.checked) {
+      const ok = await verifyPrivacyPassword(t('backup.privateVerify'));
+      if (!ok) backupPrivate.checked = false;
+    }
+    if (mboxPrivate) mboxPrivate.checked = backupPrivate.checked;
+  });
+  mboxPrivate?.addEventListener('change', async () => {
+    if (mboxPrivate.checked) {
+      const ok = await verifyPrivacyPassword(t('backup.privateVerify'));
+      if (!ok) mboxPrivate.checked = false;
+    }
+    if (backupPrivate) backupPrivate.checked = mboxPrivate.checked;
   });
   $('#privacy-exit')?.addEventListener('click', () => exitPrivacySpace(false));
+  $('#privacy-exit-top')?.addEventListener('click', () => exitPrivacySpace(false));
   $('#privacy-change-pass')?.addEventListener('click', changePrivacyPassword);
 
   const boss = $('#pref-boss');
@@ -266,21 +349,36 @@ function bindPrivacySettings() {
       refreshBoss();
     });
   }
+  const tapOn = $('#pref-boss-tap-on');
+  if (tapOn) {
+    tapOn.checked = prefs().bossTapEnabled !== false;
+    tapOn.addEventListener('change', () => savePrefs({ bossTapEnabled: tapOn.checked }));
+  }
   const bossTaps = $('#pref-boss-taps');
   if (bossTaps) {
     bossTaps.value = String(prefs().bossTapCount || 4);
-    bossTaps.addEventListener('change', () => savePrefs({ bossTapCount: Number(bossTaps.value) || 4 }));
+    bossTaps.addEventListener('change', () => {
+      const n = Math.max(3, Math.min(10, Number(bossTaps.value) || 4));
+      bossTaps.value = String(n);
+      savePrefs({ bossTapCount: n });
+    });
+  }
+  const hotkeyOn = $('#pref-boss-hotkey-on');
+  if (hotkeyOn) {
+    hotkeyOn.checked = prefs().bossHotkeyEnabled !== false;
+    hotkeyOn.addEventListener('change', () => savePrefs({ bossHotkeyEnabled: hotkeyOn.checked }));
   }
   const bossVolume = $('#pref-boss-volume');
   if (bossVolume) {
     bossVolume.checked = !!prefs().bossVolume;
     bossVolume.addEventListener('change', () => savePrefs({ bossVolume: bossVolume.checked }));
   }
+  // 音量键只在手机 / 平板上出现，桌面版不展示这个选项
+  const native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const volumeRow = $('#pref-boss-volume-row');
+  if (volumeRow) volumeRow.hidden = !native;
   const hotkey = $('#pref-boss-hotkey');
-  if (hotkey) {
-    hotkey.textContent = hotkeyLabel(prefs().bossHotkey || 'Control+Alt+KeyM');
-    hotkey.addEventListener('click', captureBossHotkey);
-  }
+  if (hotkey) hotkey.textContent = hotkeyLabel(prefs().bossHotkey || 'Control+Alt+KeyM');
   const idle = $('#pref-privacy-idle');
   if (idle) {
     idle.checked = prefs().privacyIdle !== false;
@@ -293,7 +391,9 @@ function bindPrivacySettings() {
   if (idleSec) {
     idleSec.value = String(prefs().privacyIdleSec || 30);
     idleSec.addEventListener('change', async () => {
-      await savePrefs({ privacyIdleSec: Number(idleSec.value) || 30 });
+      const sec = Math.max(5, Math.min(600, Number(idleSec.value) || 30));
+      idleSec.value = String(sec);
+      await savePrefs({ privacyIdleSec: sec });
       refreshPrivacyIdle();
     });
   }
@@ -674,6 +774,10 @@ function openMboxDialog(mode) {
   $('#mbox-hint').textContent = '';
   $('#mbox-pass').value = '';
   $('#mbox-pass2').value = '';
+  if (mode === 'export') {
+    const priv = $('#mbox-opt-private');
+    if (priv) priv.checked = !!$('#backup-with-private')?.checked;
+  }
   scrim.hidden = false;
   dlg.hidden = false;
   requestAnimationFrame(() => {
@@ -705,7 +809,7 @@ async function runMboxExport() {
     titles: $('#mbox-opt-titles').checked,
     caches: $('#mbox-opt-caches').checked,
     model: $('#mbox-opt-model').checked,
-    includePrivate: !!$('#backup-with-private')?.checked,
+    includePrivate: !!$('#mbox-opt-private')?.checked,
   };
   if (options.includePrivate) {
     const ok = await verifyPrivacyPassword(t('backup.privateVerify'));
@@ -819,6 +923,17 @@ function bindData() {
   $('#mbox-ok').addEventListener('click', () => {
     if (mboxMode === 'export') runMboxExport();
     else runMboxImport();
+  });
+
+  $('#btn-reset-settings')?.addEventListener('click', async () => {
+    if (!(await confirmDialog({
+      title: t('settings.reset'),
+      message: t('settings.resetConfirm'),
+      confirmText: t('settings.reset'),
+    }))) return;
+    await savePrefs({ ...PREFS_DEFAULT });
+    toast(t('settings.resetDone'), 2200);
+    setTimeout(() => location.reload(), 450);
   });
 
   $('#btn-clear').addEventListener('click', async () => {
@@ -998,6 +1113,7 @@ async function boot() {
   bindTheme();
   bindSettings();
   bindPrivacySettings();
+  bindHotkeyDialog();
   bindData();
   bindElectron();
   bindGlobalKeys();

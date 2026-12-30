@@ -1,5 +1,5 @@
 /* Electron 主进程：无边框 Fluent 窗口 + 自绘标题栏 + 内置译制核心 */
-const { app, BrowserWindow, ipcMain, Menu, shell, screen, dialog, net } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, screen, dialog, net, session } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -410,12 +410,8 @@ function createWindow() {
 ipcMain.handle('win:minimize', () => win && win.minimize());
 ipcMain.handle('win:maximize', async () => {
   if (!win) return false;
-  if (portrait) {
-    await togglePortrait(false);
-    if (!win.isMaximized()) win.maximize();
-    sendWinState();
-    return win.isMaximized();
-  }
+  // 竖屏模式就是手机尺寸，双击标题栏也不应该把窗口拉成全屏
+  if (portrait) return false;
   if (win.isMaximized()) win.unmaximize();
   else win.maximize();
   sendWinState();
@@ -486,6 +482,7 @@ async function togglePortrait(force) {
     const height = Math.max(560, Math.min(900, area.height - 80));
     const width = Math.round(height * 0.462);
     win.setMinimumSize(360, 520);
+    win.setMaximizable(false);
     portrait = true;
     await animateBounds({
       x: Math.round(area.x + (area.width - width) / 2),
@@ -494,6 +491,7 @@ async function togglePortrait(force) {
       height,
     }, 300);
   } else {
+    win.setMaximizable(true);
     portrait = false;
     if (restoreBounds) await animateBounds(restoreBounds, 300);
     win.setMinimumSize(940, 620);
@@ -748,6 +746,11 @@ ipcMain.handle('sync:detect', async () => {
 
 app.whenReady().then(() => {
   app.setAppUserModelId('com.manbox.app');
+  // 老板模式的天气伪装需要读取真实位置；只放行定位，其余权限保持默认
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
+    callback(permission === 'geolocation');
+  });
+  session.defaultSession.setPermissionCheckHandler((wc, permission) => permission === 'geolocation');
   startSyncServer();
   createWindow();
   app.on('activate', () => {

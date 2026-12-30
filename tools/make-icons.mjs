@@ -121,6 +121,67 @@ function decodePNG(buf) {
   return { w, h, data: rgba };
 }
 
+/* 源图是白底设计稿。Windows 快捷方式会把四角的白底原样画出来，
+   看起来就像圆角图标外面多了四块白边，这里从边缘泛洪去掉外层白底。 */
+function clearOuterWhite(img) {
+  const { w, h, data } = img;
+  const out = Buffer.from(data);
+  const seen = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  let head = 0;
+  let tail = 0;
+  const white = (i) => {
+    const o = i * 4;
+    const r = out[o];
+    const g = out[o + 1];
+    const b = out[o + 2];
+    return r >= 246 && g >= 246 && b >= 246 && Math.max(r, g, b) - Math.min(r, g, b) <= 8;
+  };
+  const push = (i) => {
+    if (seen[i] || !white(i)) return;
+    seen[i] = 1;
+    queue[tail++] = i;
+  };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (head < tail) {
+    const i = queue[head++];
+    const x = i % w;
+    const y = (i - x) / w;
+    if (x > 0) push(i - 1);
+    if (x < w - 1) push(i + 1);
+    if (y > 0) push(i - w);
+    if (y < h - 1) push(i + w);
+  }
+  // 白底比例异常时说明白页和背景连通了，宁可保留原图也不误删书页
+  if (tail > w * h * 0.55) return img;
+  for (let i = 0; i < tail; i++) out[queue[i] * 4 + 3] = 0;
+
+  // 紧贴透明区的浅色像素是蓝底和白底之间的抗锯齿，去掉白色并还原透明度
+  const edge = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (out[i * 4 + 3] === 0) continue;
+      const near = (x > 0 && out[(i - 1) * 4 + 3] === 0)
+        || (x < w - 1 && out[(i + 1) * 4 + 3] === 0)
+        || (y > 0 && out[(i - w) * 4 + 3] === 0)
+        || (y < h - 1 && out[(i + w) * 4 + 3] === 0);
+      if (near) edge.push(i);
+    }
+  }
+  for (const i of edge) {
+    const o = i * 4;
+    const alpha = 1 - Math.min(out[o], out[o + 1], out[o + 2]) / 255;
+    if (alpha <= 0.02 || alpha >= 0.99) continue;
+    out[o] = Math.max(0, Math.min(255, Math.round((out[o] - 255 * (1 - alpha)) / alpha)));
+    out[o + 1] = Math.max(0, Math.min(255, Math.round((out[o + 1] - 255 * (1 - alpha)) / alpha)));
+    out[o + 2] = Math.max(0, Math.min(255, Math.round((out[o + 2] - 255 * (1 - alpha)) / alpha)));
+    out[o + 3] = Math.round(alpha * 255);
+  }
+  return { w, h, data: out };
+}
+
 /* 面积平均缩放（预乘 alpha，避免边缘发黑） */
 function resize(src, size) {
   const { w, h, data } = src;
@@ -222,8 +283,8 @@ if (!fs.existsSync(SOURCE)) {
   console.error('缺少设计稿：build/icon-source.png');
   process.exit(1);
 }
-const master = decodePNG(fs.readFileSync(SOURCE));
-console.log(`源图 ${master.w}×${master.h}`);
+const master = clearOuterWhite(decodePNG(fs.readFileSync(SOURCE)));
+console.log(`源图 ${master.w}×${master.h}（已清理白底）`);
 
 const sizes = [16, 24, 32, 48, 64, 128, 180, 192, 256, 512, 1024];
 const cache = new Map();

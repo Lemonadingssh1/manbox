@@ -39,7 +39,9 @@ export const PREFS_DEFAULT = {
   // 老板模式：全局伪装，设置入口在隐私空间
   bossEnabled: false,
   bossStyle: 'notepad',
+  bossTapEnabled: true,
   bossTapCount: 4,
+  bossHotkeyEnabled: true,
   bossHotkey: 'Control+Alt+KeyM',
   bossVolume: false,
   serialAsTitle: false,

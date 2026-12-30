@@ -27,9 +27,20 @@ export async function rebuildCover(comicId) {
   const comic = await getComic(comicId);
   if (!comic) return null;
   const first = await getPage(comicId, 0).catch(() => null);
-  if (!first) return null;
+  if (!first) {
+    // 第一页已经删掉了，不能再留着旧封面假装这本书还有封面
+    if (comic.cover) {
+      comic.cover = null;
+      comic.coverFit = 0;
+      comic.updatedAt = Date.now();
+      await putComic(comic);
+    }
+    return null;
+  }
   comic.cover = await makeCover(first);
   comic.coverFit = 2;
+  // 封面缓存按 updatedAt 区分版本，不更新时间就会一直读到旧图
+  comic.updatedAt = Date.now();
   await putComic(comic);
   return comic.cover;
 }

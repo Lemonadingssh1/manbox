@@ -11,13 +11,17 @@ let tapTimer = 0;
 let volUpAt = 0;
 let volDownAt = 0;
 let lastTitle = '';
+let currentStyle = '';
+let clockTimer = 0;
+let calOffset = 0;
+let wxLoading = false;
 
 const STYLE_TITLES = {
   notepad: '无标题 - 记事本',
   calculator: '计算器',
   terminal: 'Windows PowerShell',
   code: 'main.js - Manbox - Visual Studio Code',
-  weather: '天气 - 上海',
+  weather: '天气',
   explorer: '文件资源管理器',
   settingsapp: '设置',
   calendar: '日历 - 本周',
@@ -79,7 +83,7 @@ function capturing() {
 
 function onTap(e) {
   if (capturing()) return;
-  if (!prefs().bossEnabled) return;
+  if (!prefs().bossEnabled || prefs().bossTapEnabled === false) return;
   if (!active && isInteractive(e.target)) return;
   if (active && isInteractive(e.target)) return;
   const need = Math.max(3, Number(prefs().bossTapCount) || 4);
@@ -100,7 +104,7 @@ function onKey(e) {
     toggleBoss(false);
     return;
   }
-  if (prefs().bossEnabled && matchesHotkey(e)) {
+  if (prefs().bossEnabled && prefs().bossHotkeyEnabled !== false && matchesHotkey(e)) {
     e.preventDefault();
     toggleBoss();
     return;
@@ -131,14 +135,19 @@ export function toggleBoss(force) {
   if (!el) return;
   if (active) {
     lastTitle = document.title;
-    document.title = STYLE_TITLES[prefs().bossStyle] || STYLE_TITLES.notepad;
-    el.innerHTML = renderApp(prefs().bossStyle || 'notepad');
+    currentStyle = prefs().bossStyle || 'notepad';
+    document.title = STYLE_TITLES[currentStyle] || STYLE_TITLES.notepad;
+    el.innerHTML = renderDesktop(currentStyle);
     el.hidden = false;
     document.body.classList.add('boss-on');
+    bindBossEvents();
+    afterDesktopRender(currentStyle);
     window.dispatchEvent(new CustomEvent('manbox:bosschange', { detail: { active: true } }));
     const input = el.querySelector('.boss-terminal-input, .boss-calc-display');
     if (input) setTimeout(() => input.focus(), 60);
   } else {
+    clearInterval(clockTimer);
+    clockTimer = 0;
     el.hidden = true;
     el.innerHTML = '';
     document.body.classList.remove('boss-on');
@@ -151,8 +160,71 @@ export function refreshBoss() {
   if (!active) return;
   const el = root();
   if (!el) return;
-  document.title = STYLE_TITLES[prefs().bossStyle] || STYLE_TITLES.notepad;
-  el.innerHTML = renderApp(prefs().bossStyle || 'notepad');
+  currentStyle = prefs().bossStyle || 'notepad';
+  document.title = STYLE_TITLES[currentStyle] || STYLE_TITLES.notepad;
+  el.innerHTML = renderDesktop(currentStyle);
+  bindBossEvents();
+  afterDesktopRender(currentStyle);
+}
+
+function openBossStyle(style) {
+  currentStyle = style || 'notepad';
+  calOffset = 0;
+  const el = root();
+  if (!el) return;
+  document.title = STYLE_TITLES[currentStyle] || STYLE_TITLES.notepad;
+  el.innerHTML = renderDesktop(currentStyle);
+  bindBossEvents();
+  afterDesktopRender(currentStyle);
+}
+
+function renderDesktop(style) {
+  return `
+    <div class="boss-desktop">${renderApp(style)}</div>
+    <div class="boss-taskbar">
+      <button class="boss-start-btn" type="button" data-boss-start aria-label="开始">⊞</button>
+      <div class="boss-task-apps">
+        ${['notepad', 'calculator', 'explorer', 'code', 'weather'].map((id) => {
+          const icons = { notepad: '▤', calculator: '▦', explorer: '▣', code: '◇', weather: '☀' };
+          const names = { notepad: '记事本', calculator: '计算器', explorer: '文件资源管理器', code: 'Visual Studio Code', weather: '天气' };
+          return `<button type="button" data-boss-open="${id}" title="${names[id]}" class="${style === id ? 'is-on' : ''}">${icons[id]}</button>`;
+        }).join('')}
+      </div>
+      <div class="boss-tray"><span data-boss-clock>${clockText()}</span><span>中</span><span>▮</span><span>▰</span></div>
+      <div class="boss-start" id="boss-start" hidden>
+        <div class="boss-start-head"><b>已固定</b><span>所有应用 ›</span></div>
+        <div class="boss-start-grid">
+          <button type="button" data-boss-open="notepad">▤<span>记事本</span></button>
+          <button type="button" data-boss-open="calculator">▦<span>计算器</span></button>
+          <button type="button" data-boss-open="code">◇<span>VS Code</span></button>
+          <button type="button" data-boss-open="explorer">▣<span>文件</span></button>
+          <button type="button" data-boss-open="settingsapp">⚙<span>设置</span></button>
+          <button type="button" data-boss-open="calendar">▦<span>日历</span></button>
+          <button type="button" data-boss-open="weather">☀<span>天气</span></button>
+          <button type="button" data-boss-open="terminal">▸<span>终端</span></button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function clockText() {
+  return new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function afterDesktopRender(style) {
+  clearInterval(clockTimer);
+  clockTimer = setInterval(() => {
+    const node = root()?.querySelector('[data-boss-clock]');
+    if (node) node.textContent = clockText();
+  }, 15000);
+  if (style === 'weather') loadWeather();
+}
+
+function bindBossEvents() {
+  const el = root();
+  if (!el || el.dataset.bound === '1') return;
+  el.dataset.bound = '1';
+  el.addEventListener('keydown', onBossKeydown);
 }
 
 export function initBoss() {
@@ -164,11 +236,100 @@ export function initBoss() {
 }
 
 function onBossClick(e) {
-  const btn = e.target.closest('[data-calc]');
-  if (!btn) return;
-  const display = root()?.querySelector('.boss-calc-display');
-  if (!display) return;
-  calcStep(display, btn.dataset.calc);
+  const el = root();
+  if (!el) return;
+  const start = el.querySelector('#boss-start');
+  if (e.target.closest('[data-boss-start]')) {
+    if (start) start.hidden = !start.hidden;
+    return;
+  }
+  const open = e.target.closest('[data-boss-open]');
+  if (open) {
+    if (start) start.hidden = true;
+    openBossStyle(open.dataset.bossOpen);
+    return;
+  }
+  if (start && !e.target.closest('#boss-start')) start.hidden = true;
+
+  const calcBtn = e.target.closest('[data-calc]');
+  if (calcBtn) {
+    const display = el.querySelector('.boss-calc-display');
+    if (display) calcStep(display, calcBtn.dataset.calc);
+    return;
+  }
+  if (e.target.closest('[data-boss-wx-refresh]')) {
+    loadWeather(true);
+    return;
+  }
+  const navBtn = e.target.closest('[data-boss-cal]');
+  if (navBtn) {
+    calOffset += Number(navBtn.dataset.bossCal) || 0;
+    openBossStyle('calendar');
+    return;
+  }
+  const calCell = e.target.closest('.boss-cal-cell');
+  if (calCell) {
+    calCell.classList.toggle('is-sel');
+    return;
+  }
+  const sw = e.target.closest('.boss-switch');
+  if (sw) {
+    sw.classList.toggle('is-on');
+    return;
+  }
+  const expRow = e.target.closest('.boss-exp-row');
+  if (expRow) {
+    expRow.classList.toggle('is-on');
+    const count = el.querySelectorAll('.boss-exp-row.is-on').length;
+    const status = el.querySelector('.boss-exp-status span:last-child');
+    if (status) status.textContent = `${count} 个已选择`;
+    return;
+  }
+  const tab = e.target.closest('.boss-code-tabs span, .boss-code-side li.is-file, .boss-set-body aside span, .boss-cal-tabs span');
+  if (tab) {
+    const siblings = tab.parentElement.children;
+    for (const node of siblings) node.classList.remove('is-on');
+    tab.classList.add('is-on');
+  }
+}
+
+const TERM_OUT = {
+  'git status': "On branch main\nYour branch is up to date with 'origin/main'.\n\nnothing to commit, working tree clean",
+  'dir': '    目录: C:\\Users\\Lemon\\Documents\\Projects\n\nMode    LastWriteTime     Length Name\n----    -------------     ------ ----\nd----   2026/12/29    14:20 src\n-a---   2026/12/29    11:02       1824 package.json',
+  'whoami': 'desktop\\lemon',
+  'hostname': 'DESKTOP-8F3K2M1',
+  'node -v': 'v22.12.0',
+  'npm -v': '10.9.0',
+  'help': '常用命令: cd, dir, git status, node -v, whoami, hostname, cls, echo',
+};
+function termReply(cmd) {
+  const key = cmd.toLowerCase();
+  if (key === 'cls' || key === 'clear') return 'CLEAR';
+  if (key.startsWith('echo ')) return cmd.slice(5);
+  if (TERM_OUT[key]) return TERM_OUT[key];
+  if (key === 'cd' || key.startsWith('cd ')) return '';
+  return `'${cmd.split(/\s+/)[0]}' 不是内部或外部命令，也不是可运行的程序\n或批处理文件。`;
+}
+
+function onBossKeydown(e) {
+  const input = e.target.closest('.boss-terminal-input');
+  if (!input || e.key !== 'Enter') return;
+  e.preventDefault();
+  const cmd = input.value.trim();
+  input.value = '';
+  if (!cmd) return;
+  const body = root()?.querySelector('.boss-term-body');
+  if (!body) return;
+  const reply = termReply(cmd);
+  if (reply === 'CLEAR') {
+    body.innerHTML = `<span class="boss-term-caret"></span>`;
+    return;
+  }
+  const caret = body.querySelector('.boss-term-caret');
+  const line = document.createTextNode(`${cmd}\n${reply ? `${reply}\n` : ''}PS C:\\Users\\Lemon\\Documents\\Projects> `);
+  if (caret) body.insertBefore(line, caret);
+  else body.appendChild(line);
+  body.scrollTop = body.scrollHeight;
 }
 
 /* ---------- 科学计算器 ---------- */
@@ -330,26 +491,201 @@ function weatherApp() {
   return `
   <div class="boss-app boss-weather">
     <div class="boss-weather-top">
-      <div class="boss-weather-city"><b>上海</b><span>中国 · 更新于 14:20</span></div>
+      <div class="boss-weather-city"><b data-wx-city>正在定位…</b><span data-wx-sub>获取当前位置的实时天气</span></div>
+      <button class="boss-weather-refresh" type="button" data-boss-wx-refresh aria-label="刷新天气">⟳</button>
       <div class="boss-winbtns"><i>—</i><i>▢</i><i>×</i></div>
     </div>
     <div class="boss-weather-hero">
-      <div class="boss-weather-ic">☀</div>
-      <div><b>21°</b><span>晴</span><i>体感 20° · 最高 24° / 最低 15°</i></div>
+      <div class="boss-weather-ic" data-wx-icon>◌</div>
+      <div><b data-wx-temp>--°</b><span data-wx-cond>正在加载</span><i data-wx-range>当前位置 · 实时天气</i></div>
     </div>
-    <div class="boss-weather-hourly">
-      ${['现在 21°', '15时 22°', '16时 23°', '17时 22°', '18时 20°', '19时 19°', '20时 18°'].map((x) => `<span>${x.split(' ')[0]}<b>${x.split(' ')[1]}</b></span>`).join('')}
+    <div class="boss-weather-hourly" data-wx-hourly>
+      ${Array.from({ length: 7 }, () => '<span>--<b>--°</b></span>').join('')}
     </div>
     <div class="boss-weather-grid">
-      <div><b>东风 3 级</b><span>风速 12 km/h</span></div>
-      <div><b>湿度 58%</b><span>露点 12°</span></div>
-      <div><b>空气质量 优</b><span>AQI 32</span></div>
-      <div><b>紫外线 中等</b><span>建议防晒</span></div>
+      <div><b data-wx-wind>—</b><span data-wx-wind-sub>风速 —</span></div>
+      <div><b data-wx-hum>湿度 —</b><span data-wx-hum-sub>露点 —</span></div>
+      <div><b data-wx-rain>降水 —</b><span data-wx-rain-sub>未来一小时</span></div>
+      <div><b data-wx-uv>紫外线 —</b><span data-wx-uv-sub>—</span></div>
     </div>
-    <div class="boss-weather-week">
-      ${[['今天', '晴', '24° / 15°'], ['明天', '多云', '23° / 16°'], ['周四', '小雨', '20° / 14°'], ['周五', '阴', '19° / 13°'], ['周六', '晴', '22° / 14°']].map((x) => `<div><span>${x[0]}</span><b>${x[1]}</b><i>${x[2]}</i></div>`).join('')}
-    </div>
+    <div class="boss-weather-week" data-wx-week></div>
+    <div class="boss-weather-src" data-wx-src>天气数据来自 Open-Meteo</div>
   </div>`;
+}
+
+const WMO = [
+  [[0, '晴', '☀'], [1, '大部晴朗', '🌤'], [2, '多云', '⛅'], [3, '阴', '☁']],
+  [[45, '雾', '🌫'], [48, '雾凇', '🌫']],
+  [[51, '毛毛雨', '🌦'], [53, '毛毛雨', '🌦'], [55, '毛毛雨', '🌦'], [56, '冻毛毛雨', '🌧'], [57, '冻毛毛雨', '🌧']],
+  [[61, '小雨', '🌦'], [63, '中雨', '🌧'], [65, '大雨', '🌧'], [66, '冻雨', '🌧'], [67, '冻雨', '🌧']],
+  [[71, '小雪', '🌨'], [73, '中雪', '🌨'], [75, '大雪', '❄'], [77, '雪粒', '🌨']],
+  [[80, '阵雨', '🌦'], [81, '阵雨', '🌧'], [82, '强阵雨', '⛈']],
+  [[85, '阵雪', '🌨'], [86, '阵雪', '🌨']],
+  [[95, '雷阵雨', '⛈'], [96, '雷暴伴冰雹', '⛈'], [99, '雷暴伴冰雹', '⛈']],
+];
+function weatherInfo(code) {
+  for (const group of WMO) {
+    const hit = group.find(([c]) => c === Number(code));
+    if (hit) return { text: hit[1], icon: hit[2] };
+  }
+  return { text: '多云', icon: '⛅' };
+}
+
+function setWx(sel, text) {
+  const node = root()?.querySelector(sel);
+  if (node) node.textContent = text;
+}
+
+function roundTemp(n) {
+  return Number.isFinite(Number(n)) ? `${Math.round(Number(n))}°` : '--°';
+}
+
+function fetchJSON(url, ms = 8000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  return fetch(url, { signal: ctrl.signal, cache: 'no-store' })
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    })
+    .finally(() => clearTimeout(timer));
+}
+
+function currentPosition() {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) { resolve(null); return; }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve(pos),
+      () => resolve(null),
+      { enableHighAccuracy: false, timeout: 5000, maximumAge: 600000 },
+    );
+  });
+}
+
+async function locateByIP() {
+  const providers = [
+    async () => {
+      const ip = await fetchJSON('https://ipwho.is/', 5000);
+      if (!ip || ip.success === false || !Number.isFinite(ip.latitude)) throw new Error('bad');
+      return { lat: ip.latitude, lon: ip.longitude, city: ip.city || '', region: ip.region || '' };
+    },
+    async () => {
+      const ip = await fetchJSON('https://ipapi.co/json/', 5000);
+      if (!Number.isFinite(ip.latitude)) throw new Error('bad');
+      return { lat: ip.latitude, lon: ip.longitude, city: ip.city || '', region: ip.region || '' };
+    },
+  ];
+  // 两个定位服务同时问，谁先返回用谁，避免一个超时后再白等一轮
+  const settled = await Promise.allSettled(providers.map((fn) => fn()));
+  const hit = settled.find((item) => item.status === 'fulfilled' && item.value);
+  if (!hit) throw new Error('无法定位');
+  return hit.value;
+}
+
+async function reverseCity(lat, lon) {
+  try {
+    const data = await fetchJSON(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=zh`, 6000);
+    return { city: data.city || data.locality || '', region: data.principalSubdivision || '' };
+  } catch (e) {
+    return { city: '', region: '' };
+  }
+}
+
+async function loadWeather(force = false) {
+  if (!root()?.querySelector('.boss-weather')) return;
+  if (wxLoading) return;
+  wxLoading = true;
+  setWx('[data-wx-sub]', '正在获取当前位置…');
+  if (force) setWx('[data-wx-city]', '正在定位…');
+  try {
+    const pos = await currentPosition();
+    let lat;
+    let lon;
+    let placePromise;
+    if (pos) {
+      lat = pos.coords.latitude;
+      lon = pos.coords.longitude;
+      placePromise = reverseCity(lat, lon);
+    } else {
+      const ip = await locateByIP();
+      lat = ip.lat;
+      lon = ip.lon;
+      placePromise = Promise.resolve({ city: ip.city, region: ip.region });
+    }
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
+      + '&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m'
+      + '&hourly=temperature_2m,weather_code,precipitation_probability'
+      + '&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max'
+      + '&timezone=auto&forecast_days=7';
+    // 天气和城市反查同时进行，不用等完一个再等下一个
+    const [data, place] = await Promise.all([fetchJSON(url, 9000), placePromise]);
+    renderWeather(data, { city: place.city || '当前位置', region: place.region });
+  } catch (e) {
+    setWx('[data-wx-city]', '当前位置');
+    setWx('[data-wx-sub]', '天气加载失败');
+    setWx('[data-wx-cond]', '点击右上角刷新重试');
+    setWx('[data-wx-range]', '请检查网络连接');
+    setWx('[data-wx-src]', '无法连接天气服务');
+  } finally {
+    wxLoading = false;
+  }
+}
+
+function windDir(deg) {
+  const dirs = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'];
+  return dirs[Math.round(((Number(deg) || 0) % 360) / 45) % 8];
+}
+
+function renderWeather(data, place) {
+  const cur = data.current || {};
+  const daily = data.daily || {};
+  const info = weatherInfo(cur.weather_code);
+  const now = new Date();
+  setWx('[data-wx-city]', place.city);
+  setWx('[data-wx-sub]', `${place.region ? `${place.region} · ` : ''}更新于 ${now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}`);
+  setWx('[data-wx-icon]', info.icon);
+  setWx('[data-wx-temp]', roundTemp(cur.temperature_2m));
+  setWx('[data-wx-cond]', info.text);
+  setWx('[data-wx-range]', `体感 ${roundTemp(cur.apparent_temperature)} · 最高 ${roundTemp((daily.temperature_2m_max || [])[0])} / 最低 ${roundTemp((daily.temperature_2m_min || [])[0])}`);
+
+  const times = data.hourly?.time || [];
+  const temps = data.hourly?.temperature_2m || [];
+  const codes = data.hourly?.weather_code || [];
+  const rains = data.hourly?.precipitation_probability || [];
+  let start = times.findIndex((t) => new Date(t) >= new Date(now.getTime() - 30 * 60000));
+  if (start < 0) start = 0;
+  const hourly = root()?.querySelector('[data-wx-hourly]');
+  if (hourly) {
+    hourly.innerHTML = times.slice(start, start + 7).map((t, i) => {
+      const h = new Date(t).getHours();
+      const label = i === 0 ? '现在' : `${String(h).padStart(2, '0')}时`;
+      return `<span>${label}<b>${roundTemp(temps[start + i])}</b><i>${weatherInfo(codes[start + i]).icon}</i></span>`;
+    }).join('');
+  }
+
+  setWx('[data-wx-wind]', `${windDir(cur.wind_direction_10m)}风 ${Math.round(Number(cur.wind_speed_10m) || 0)} km/h`);
+  setWx('[data-wx-wind-sub]', `风速 ${Math.round(Number(cur.wind_speed_10m) || 0)} km/h`);
+  setWx('[data-wx-hum]', `湿度 ${Math.round(Number(cur.relative_humidity_2m) || 0)}%`);
+  setWx('[data-wx-hum-sub]', `降水 ${Number(cur.precipitation) || 0} mm`);
+  const rainNow = rains[start];
+  setWx('[data-wx-rain]', `降水 ${Number.isFinite(Number(rainNow)) ? `${Math.round(Number(rainNow))}%` : '—'}`);
+  setWx('[data-wx-rain-sub]', '未来一小时');
+  const uv = Number((daily.uv_index_max || [])[0]);
+  const uvText = !Number.isFinite(uv) ? '—' : uv < 3 ? '低' : uv < 6 ? '中等' : uv < 8 ? '高' : '很高';
+  setWx('[data-wx-uv]', `紫外线 ${uvText}`);
+  setWx('[data-wx-uv-sub]', Number.isFinite(uv) ? `UV 指数 ${uv.toFixed(1)}` : '暂无数据');
+
+  const week = root()?.querySelector('[data-wx-week]');
+  if (week) {
+    const names = ['今天', '明天', '后天'];
+    week.innerHTML = (daily.time || []).slice(0, 5).map((t, i) => {
+      const d = new Date(`${t}T00:00:00`);
+      const label = names[i] || `周${'日一二三四五六'[d.getDay()]}`;
+      const di = weatherInfo((daily.weather_code || [])[i]);
+      return `<div><span>${label}</span><b>${di.icon} ${di.text}</b><i>${roundTemp((daily.temperature_2m_max || [])[i])} / ${roundTemp((daily.temperature_2m_min || [])[i])}</i></div>`;
+    }).join('');
+  }
+  setWx('[data-wx-src]', '实时天气 · Open-Meteo');
 }
 
 function explorerApp() {
@@ -401,16 +737,53 @@ function settingsApp() {
 
 function calendarApp() {
   const days = ['一', '二', '三', '四', '五', '六', '日'];
+  const base = new Date();
+  base.setDate(1);
+  base.setMonth(base.getMonth() + calOffset);
+  const year = base.getFullYear();
+  const month = base.getMonth();
+  const firstDow = (new Date(year, month, 1).getDay() + 6) % 7;
+  const total = new Date(year, month + 1, 0).getDate();
+  const prevTotal = new Date(year, month, 0).getDate();
+  const today = new Date();
   const cells = [];
-  for (let i = 0; i < 35; i++) {
-    const n = i - 1;
-    const day = n <= 0 ? 30 + n : n;
-    cells.push(`<div class="boss-cal-cell${n === 30 ? ' is-today' : ''}${i < 2 || i > 32 ? ' is-muted' : ''}"><b>${day}</b>${n === 30 ? '<span>10:00 周会</span><span>15:00 评审</span>' : n === 31 ? '<span>14:30 客户沟通</span>' : ''}</div>`);
+  const events = {
+    5: ['10:00 周会'],
+    12: ['14:30 客户沟通', '16:00 评审'],
+    18: ['09:30 项目同步'],
+    23: ['15:00 分享会'],
+  };
+  for (let i = 0; i < 42; i++) {
+    let day;
+    let muted = false;
+    let m = month;
+    let y = year;
+    if (i < firstDow) {
+      day = prevTotal - firstDow + i + 1;
+      muted = true;
+      m = month - 1;
+    } else if (i >= firstDow + total) {
+      day = i - firstDow - total + 1;
+      muted = true;
+      m = month + 1;
+    } else {
+      day = i - firstDow + 1;
+    }
+    const date = new Date(y, m, day);
+    const isToday = !muted && date.toDateString() === today.toDateString();
+    const ev = !muted && events[day] ? events[day].map((x) => `<span>${x}</span>`).join('') : '';
+    cells.push(`<div class="boss-cal-cell${isToday ? ' is-today' : ''}${muted ? ' is-muted' : ''}"><b>${day}</b>${ev}</div>`);
   }
+  const label = `${year} 年 ${month + 1} 月`;
   return `
   <div class="boss-app boss-calendar">
     <div class="boss-cal-title"><span>日历</span><div class="boss-cal-tabs"><span>日</span><span>周</span><span class="is-on">月</span></div><div class="boss-winbtns"><i>—</i><i>▢</i><i>×</i></div></div>
-    <div class="boss-cal-sub"><b>2026 年 12 月</b><span>今天 · 星期二</span></div>
+    <div class="boss-cal-sub">
+      <button type="button" class="boss-cal-nav" data-boss-cal="-1" aria-label="上个月">‹</button>
+      <b>${label}</b>
+      <button type="button" class="boss-cal-nav" data-boss-cal="1" aria-label="下个月">›</button>
+      <span>今天 · 周${'日一二三四五六'[today.getDay()]}</span>
+    </div>
     <div class="boss-cal-head">${days.map((d) => `<span>周${d}</span>`).join('')}</div>
     <div class="boss-cal-grid">${cells.join('')}</div>
   </div>`;

@@ -5,7 +5,7 @@ import {
   confirmDialog, blobToDataURL,
 } from './ui.js';
 import {
-  listComics, listPrivateComics, getComic, putComic, deleteComic, putPage, getPage,
+  listComics, listPrivateComics, listAllComics, getComic, putComic, deleteComic, putPage, getPage,
   usage, getKV, setKV,
 } from './db.js';
 import { readZipImages } from './zip.js';
@@ -13,7 +13,7 @@ import { demoComics } from './demo.js';
 import { openReader, isReaderOpen } from './reader.js';
 import { prefs, savePrefs } from './prefs.js';
 import { parseAlbumFile } from './album.js';
-import { makeCover } from './cover.js';
+import { makeCover, rebuildCover } from './cover.js';
 import { t, tf } from './i18n.js';
 import { displayTitle, ensureTitles, loadTitleCache, isTitlePending } from './titles.js';
 
@@ -23,11 +23,13 @@ let groups = [];
 let view = 'grid';
 let librarySpace = 'main';
 let selectMode = false;
+let privatePicker = false;
 const selectedGroups = new Set();
 
 export function setLibrarySpace(space) {
   librarySpace = space === 'private' ? 'private' : 'main';
   selectMode = false;
+  privatePicker = false;
   selectedGroups.clear();
   document.body.classList.toggle('privacy-space', librarySpace === 'private');
 }
@@ -311,6 +313,7 @@ export async function refresh() {
   const dirty = comics.filter((c) => sanitizeComic(c));
   if (dirty.length) dirty.forEach((c) => { putComic(c).catch(() => {}); });
   ensureTitles(titleTexts());
+  await pruneMissingFilters();
   applyFilter();
   renderNavCount();
   renderSettingsData();
@@ -319,6 +322,36 @@ export async function refresh() {
     applyFilter();
     renderNavCount();
   }).catch(() => {});
+}
+
+/* 选中的标签 / 作者被删掉后自动清理，避免筛选项失效后书架一直空着 */
+async function pruneMissingFilters() {
+  const keys = ['tagFilter', 'tagRequire', 'tagExclude', 'authorFilter', 'authorRequire', 'authorExclude'];
+  const active = keys.some((key) => (prefs()[key] || []).length);
+  if (!active) return;
+  // 两个书架共用筛选条件，必须按全部漫画判断，否则在隐私空间里会误删主书架的筛选
+  const all = await listAllComics();
+  const tags = new Set();
+  const authors = new Set();
+  all.forEach((c) => {
+    (c.tags || []).forEach((tag) => { if (String(tag || '').trim()) tags.add(String(tag).trim()); });
+    const author = String(c.author || '').trim();
+    if (author) authors.add(author);
+  });
+  const patch = {};
+  const clean = (kind, names) => names.filter((name) => {
+    const set = kind === 'tag' ? tags : authors;
+    return set.has(String(name || '').trim());
+  });
+  ['tagFilter', 'tagRequire', 'tagExclude'].forEach((key) => {
+    const now = clean('tag', prefs()[key] || []);
+    if (now.length !== (prefs()[key] || []).length) patch[key] = now;
+  });
+  ['authorFilter', 'authorRequire', 'authorExclude'].forEach((key) => {
+    const now = clean('author', prefs()[key] || []);
+    if (now.length !== (prefs()[key] || []).length) patch[key] = now;
+  });
+  if (Object.keys(patch).length) await savePrefs(patch);
 }
 
 /* 退出阅读器时只更新这一本，避免整排封面重绘（iOS 上重绘容易闪白） */
@@ -422,13 +455,20 @@ async function patchSeriesCard(repId) {
 let repairing = false;
 async function repairBooks() {
   if (repairing) return 0;
-  const need = comics.filter((c) => !c.cover || !c.bytes || c.coverFit !== 2);
+  const need = comics.filter((c) => !c.cover || !c.bytes || c.coverFit !== 2 || (!(c.pageCount > 0) && !!c.cover));
   if (!need.length) return 0;
   repairing = true;
   let fixed = 0;
   try {
     for (const c of need) {
       let changed = false;
+      // 页面已经删光，却还留着旧封面：直接清掉，避免书架显示一本“空书”
+      if (!(c.pageCount > 0) && c.cover) {
+        c.cover = null;
+        c.coverFit = 0;
+        c.updatedAt = Date.now();
+        changed = true;
+      }
       if (!c.bytes) {
         let bytes = 0;
         for (let i = 0; i < (c.pageCount || 0); i++) {
@@ -442,6 +482,7 @@ async function repairBooks() {
         if (first) {
           c.cover = await makeCover(first);
           c.coverFit = 2;
+          c.updatedAt = Date.now();
           changed = true;
         }
       }
@@ -1147,6 +1188,33 @@ export function closeDetail() {
   currentDetailId = null;
 }
 
+/* 手动更新封面：用当前第一卷重新生成，分卷详情里就是这一卷的封面 */
+async function refreshDetailCover(id) {
+  const cover = await rebuildCover(id).catch(() => null);
+  if (!cover) {
+    toast(t('detail.coverMissing'), 3200);
+    return;
+  }
+  const fresh = await getComic(id);
+  if (!fresh) return;
+  const local = comics.find((x) => x.id === id);
+  if (local) Object.assign(local, fresh);
+  // 更新的是当前这一卷时同步大图；更新别的分卷时只重画列表
+  if (currentDetailId) {
+    const shown = currentDetailId === id ? fresh : await getComic(currentDetailId);
+    if (shown) {
+      if (currentDetailId === id) {
+        detailCoverURL = await blobToDataURL(shown.cover).catch(() => '');
+        if (detailCoverURL) coverCache.set(coverKey(shown), detailCoverURL);
+      }
+      renderDetail(shown, await volumesOf(shown), { keepScroll: true });
+    }
+  }
+  applyFilter({ soft: true });
+  renderContinue();
+  toast(t('detail.coverUpdated'), 2200);
+}
+
 /* 评分写在系列每一卷上，避免换一卷详情就丢分 */
 async function setComicRating(id, value) {
   const c = comics.find((x) => x.id === id) || await getComic(id);
@@ -1191,6 +1259,9 @@ function renderDetail(c, volumes = [], { keepScroll = false } = {}) {  // 详情
             <b>${esc(v.serial || bookTitle(v))}</b>
             <i>${blank ? esc(t('series.blankHint')) : `${esc(tf('common.pages', { n: v.pageCount || 0 }))}${v.bytes ? ` · ${fmtBytes(v.bytes)}` : ''}`}</i>
           </span>
+          <button class="vol-cover-refresh" type="button" data-vol-cover="${v.id}" title="${esc(t('detail.refreshCover'))}" aria-label="${esc(t('detail.refreshCover'))}">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M19.2 9.4a7.4 7.4 0 1 0 .3 4.8M19.2 5.2v4.2H15" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
           <button class="vol-del" type="button" data-vol-del="${v.id}" title="${esc(t('series.deleteVolume'))}" aria-label="${esc(t('series.deleteVolume'))}">
             <svg viewBox="0 0 24 24" fill="none"><path d="M5 7h14M9.5 7V5.2h5V7M7.2 7l.8 12h8l.8-12M10.4 10.6v5.2M13.6 10.6v5.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
@@ -1227,6 +1298,7 @@ function renderDetail(c, volumes = [], { keepScroll = false } = {}) {  // 详情
         ${esc(t((c.progress || 0) > 0.001 ? 'detail.continue' : 'detail.read'))}
       </button>
       <button class="btn" data-act="edit">${esc(t('detail.edit'))}</button>
+      <button class="btn" data-act="refresh-cover">${esc(t('detail.refreshCover'))}</button>
       ${inSeries
         ? `<button class="btn" data-act="split-series">${esc(t('series.split'))}</button>`
         : `<button class="btn" data-act="make-series">${esc(t('series.mark'))}</button>`}
@@ -1259,6 +1331,13 @@ function renderDetail(c, volumes = [], { keepScroll = false } = {}) {  // 详情
   const list = $('.vol-list');
   if (list) {
     list.addEventListener('click', async (e) => {
+      const coverBtn = e.target.closest('[data-vol-cover]');
+      if (coverBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        await refreshDetailCover(coverBtn.dataset.volCover);
+        return;
+      }
       const del = e.target.closest('[data-vol-del]');
       if (del) {
         e.preventDefault();
@@ -1939,6 +2018,8 @@ function bindSheet() {
     } else if (act === 'edit') {
       const c = await getComic(id);
       if (c) renderEdit(c);
+    } else if (act === 'refresh-cover') {
+      await refreshDetailCover(id);
     } else if (act === 'album-file') {
       $('#ed-album-file')?.click();
     } else if (act === 'cancel') {
@@ -1962,14 +2043,22 @@ function paintSelection() {
   const count = $('#lib-select-count');
   const move = $('#lib-select-move');
   if (count) count.textContent = tf('select.count', { n: selectedGroups.size });
-  if (move) move.textContent = t(librarySpace === 'private' ? 'select.toMain' : 'select.toPrivacy');
+  if (move) {
+    const target = privatePicker || librarySpace !== 'private';
+    move.textContent = t(target ? 'select.toPrivacy' : 'select.toMain');
+  }
   const bar = $('#lib-selectbar');
   if (bar) bar.hidden = !selectMode;
+  const hint = $('#private-pick-hint');
+  if (hint) hint.hidden = !privatePicker;
   const btn = $('#lib-select-btn');
   if (btn) {
+    btn.hidden = privatePicker;
     btn.classList.toggle('is-on', selectMode);
     btn.textContent = t(selectMode ? 'select.exit' : 'select.enter');
   }
+  const addBtn = $('#lib-add-private');
+  if (addBtn) addBtn.hidden = privatePicker || librarySpace !== 'private';
 }
 
 function setSelectMode(on) {
@@ -1980,8 +2069,41 @@ function setSelectMode(on) {
 
 function toggleSelected(id) {
   if (!id) return;
-  if (selectedGroups.has(id)) selectedGroups.delete(id);
-  else selectedGroups.add(id);
+  setSelected(id, !selectedGroups.has(id));
+}
+
+function setSelected(id, on) {
+  if (!id) return;
+  if (on) selectedGroups.add(id);
+  else selectedGroups.delete(id);
+  paintSelection();
+}
+
+function selectAllVisible() {
+  const ids = groups.map((g) => g.rep.id).filter(Boolean);
+  const all = ids.length && ids.every((id) => selectedGroups.has(id));
+  selectedGroups.clear();
+  if (!all) ids.forEach((id) => selectedGroups.add(id));
+  paintSelection();
+}
+
+async function enterPrivatePicker() {
+  if (librarySpace !== 'private') return;
+  privatePicker = true;
+  librarySpace = 'main';
+  selectMode = true;
+  selectedGroups.clear();
+  await refresh();
+  paintSelection();
+}
+
+async function leavePrivatePicker() {
+  if (!privatePicker) return;
+  privatePicker = false;
+  librarySpace = 'private';
+  selectMode = false;
+  selectedGroups.clear();
+  await refresh();
   paintSelection();
 }
 
@@ -1990,7 +2112,7 @@ async function moveSelected() {
     toast(t('select.empty'), 2200);
     return;
   }
-  const target = librarySpace !== 'private';
+  const target = privatePicker || librarySpace !== 'private';
   const ids = new Set();
   for (const repId of selectedGroups) {
     const rep = comics.find((c) => c.id === repId);
@@ -2012,8 +2134,11 @@ async function moveSelected() {
     await putComic(c);
   }
   const n = ids.size;
-  setSelectMode(false);
-  await refresh();
+  if (privatePicker) await leavePrivatePicker();
+  else {
+    setSelectMode(false);
+    await refresh();
+  }
   toast(tf(target ? 'select.movedIn' : 'select.movedOut', { n }), 3200);
 }
 
@@ -2057,6 +2182,74 @@ function bindBooks() {
     if (selectMode) toggleSelected(book.dataset.id);
     else openDetail(book.dataset.id);
   });
+  bindSelectionGestures();
+}
+
+/* 选择模式下长按一本，继续拖动可以连续多选 / 取消 */
+let pickGesture = null;
+let suppressPickClick = false;
+
+function cardAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  return el && el.closest('#grid .book[data-id], #shelf .spine[data-id]');
+}
+
+function bindSelectionGestures() {
+  document.addEventListener('dragstart', (e) => {
+    if (e.target.closest('.book, .spine, .grid, .shelf, .hero-row')) e.preventDefault();
+  }, true);
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!selectMode || e.button !== 0) return;
+    const card = e.target.closest('#grid .book[data-id], #shelf .spine[data-id]');
+    if (!card) return;
+    const id = card.dataset.id;
+    const want = !selectedGroups.has(id);
+    pickGesture = {
+      startX: e.clientX,
+      startY: e.clientY,
+      id,
+      want,
+      active: false,
+      timer: setTimeout(() => {
+        if (!pickGesture) return;
+        pickGesture.active = true;
+        suppressPickClick = true;
+        setSelected(id, want);
+        if (navigator.vibrate) navigator.vibrate(8);
+      }, 360),
+    };
+  }, true);
+
+  document.addEventListener('pointermove', (e) => {
+    if (!pickGesture) return;
+    if (!pickGesture.active) {
+      if (Math.hypot(e.clientX - pickGesture.startX, e.clientY - pickGesture.startY) > 8) {
+        clearTimeout(pickGesture.timer);
+        pickGesture = null;
+      }
+      return;
+    }
+    e.preventDefault();
+    const card = cardAt(e.clientX, e.clientY);
+    if (card && card.dataset.id) setSelected(card.dataset.id, pickGesture.want);
+  }, { passive: false });
+
+  const stop = () => {
+    if (!pickGesture) return;
+    clearTimeout(pickGesture.timer);
+    if (pickGesture.active) suppressPickClick = true;
+    pickGesture = null;
+    setTimeout(() => { suppressPickClick = false; }, 60);
+  };
+  document.addEventListener('pointerup', stop, true);
+  document.addEventListener('pointercancel', stop, true);
+  document.addEventListener('click', (e) => {
+    if (!suppressPickClick) return;
+    suppressPickClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
 }
 
 function bindToolbar() {
@@ -2085,7 +2278,13 @@ function bindToolbar() {
   }
 
   $('#lib-select-btn')?.addEventListener('click', () => setSelectMode(!selectMode));
-  $('#lib-select-cancel')?.addEventListener('click', () => setSelectMode(false));
+  $('#lib-add-private')?.addEventListener('click', enterPrivatePicker);
+  $('#private-pick-cancel')?.addEventListener('click', leavePrivatePicker);
+  $('#lib-select-cancel')?.addEventListener('click', () => {
+    if (privatePicker) leavePrivatePicker();
+    else setSelectMode(false);
+  });
+  $('#lib-select-all')?.addEventListener('click', selectAllVisible);
   $('#lib-select-move')?.addEventListener('click', moveSelected);
 
   $('#lib-sort-btn')?.addEventListener('click', () => {

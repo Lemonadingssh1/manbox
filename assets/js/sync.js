@@ -172,7 +172,10 @@ function deviceKind() {
 
 function localIdentity() {
   const kind = deviceKind();
-  const label = kind === 'tablet' ? t('sync.tablet') : (isNative() ? t('sync.phone') : t('sync.browser'));
+  const hostname = String(window.manbox?.hostname || '').trim();
+  const label = kind === 'desktop'
+    ? t('sync.computer')
+    : kind === 'tablet' ? t('sync.tablet') : (isNative() ? t('sync.phone') : t('sync.browser'));
   try {
     const saved = JSON.parse(localStorage.getItem('manbox:lan-device') || 'null');
     if (saved && saved.id) {
@@ -182,13 +185,29 @@ function localIdentity() {
         saved.name = `${label}-${saved.id.slice(-4).toUpperCase()}`;
         localStorage.setItem('manbox:lan-device', JSON.stringify(saved));
       }
+      // 桌面版直接用系统电脑名，不再把自己叫成「浏览器」
+      if (kind === 'desktop' && hostname && saved.name !== hostname) {
+        saved.name = hostname;
+        localStorage.setItem('manbox:lan-device', JSON.stringify(saved));
+      }
       return saved;
     }
   } catch (e) { /* 忽略 */ }
   const id = `d${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
-  const device = { id, kind, name: `${label}-${id.slice(-4).toUpperCase()}` };
+  const name = kind === 'desktop' && hostname ? hostname : `${label}-${id.slice(-4).toUpperCase()}`;
+  const device = { id, kind, name };
   try { localStorage.setItem('manbox:lan-device', JSON.stringify(device)); } catch (e) { /* 忽略 */ }
   return device;
+}
+
+/* 桌面版自带同步服务：本机身份必须和服务端一致，否则列表里会出现
+   「浏览器-xxxx」和电脑名两台设备，看起来像电脑被改了个名字。 */
+function adoptHostIdentity() {
+  if (!isDesktop() || !S.hostId) return;
+  const name = S.hubName || S.me?.name || t('sync.computer');
+  S.me = { id: S.hostId, name, kind: 'desktop' };
+  S.devices = S.devices.filter((d) => d.id !== S.hostId);
+  S.picked.delete(S.hostId);
 }
 
 /* ---------- 日志 ---------- */
@@ -259,6 +278,7 @@ async function tryConnect(base, { quiet = false } = {}) {
     const patch = { lanHost: base };
     if (/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(subnet)) patch.lanSubnet = subnet;
     await savePrefs(patch);
+    adoptHostIdentity();
     ensureHubDevice();
     renderDevices(true);
     setHub(true);
@@ -939,6 +959,7 @@ function applySnapshot(snap) {
   if (!snap || snap.app !== 'manbox') return;
   setHub(true, snap.host ? snap.host.name : '');
   if (snap.host && snap.host.id) S.hostId = snap.host.id;
+  adoptHostIdentity();
   S.inbox = Array.isArray(snap.inbox) ? snap.inbox : [];
   S.incoming = (Array.isArray(snap.incoming) ? snap.incoming : []).filter((r) => !r.reply);
   S.outgoing = Array.isArray(snap.outgoing) ? snap.outgoing : [];

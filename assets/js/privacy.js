@@ -9,6 +9,7 @@ const ITERATIONS = 120000;
 let space = 'main';
 let hiddenAt = 0;
 let idleTimer = 0;
+let idleHideTimer = 0;
 let idleShown = false;
 let idleBound = false;
 let lockHandler = null;
@@ -132,8 +133,12 @@ function openPin({ mode = 'verify', title = '', sub = '' }) {
     if (passResolve) finishPass(null);
     passResolve = resolve;
     passMode = mode;
-    passNode('privacy-pass-title').textContent = title || t('private.title');
-    passNode('privacy-pass-sub').textContent = sub || (mode === 'setup' ? t('private.setupSub') : t('private.verifySub'));
+    const passTitle = title || t('private.title');
+    const passSub = sub || (mode === 'setup' ? t('private.setupSub') : t('private.verifySub'));
+    passNode('privacy-pass-title').textContent = passTitle;
+    // 调用方偶尔把标题当提示传进来，重复两遍很难看
+    passNode('privacy-pass-sub').textContent = passSub === passTitle ? '' : passSub;
+    passNode('privacy-pass-sub').hidden = !passSub || passSub === passTitle;
     passNode('privacy-pass-hint').textContent = '';
     passNode('privacy-pass-1').value = '';
     passNode('privacy-pass-2').value = '';
@@ -272,14 +277,19 @@ function hideIdle() {
   idleShown = false;
   const veil = idleVeil();
   if (!veil) return;
+  clearTimeout(idleHideTimer);
   veil.classList.remove('is-on');
-  veil.hidden = true;
+  // 等透明度渐变走完再真正隐藏，回到正常画面也要有过渡
+  idleHideTimer = setTimeout(() => {
+    if (!idleShown) veil.hidden = true;
+  }, 760);
 }
 
 function showIdle() {
   if (!idleEnabled() || document.hidden) return;
   const veil = idleVeil();
   if (!veil) return;
+  clearTimeout(idleHideTimer);
   idleShown = true;
   veil.dataset.mode = prefs().privacyIdleMode === 'black' ? 'black' : 'blur';
   veil.hidden = false;
