@@ -245,6 +245,24 @@ body.reader-remote #rd-wmbtn,
 body.reader-remote #rd-editbtn,
 body.reader-remote #rd-trans { display: none !important; }
 
+/* 远程页在图片回来之前先转一个圈，别让整页空着 */
+body.reader-remote .rd-page { position: relative; }
+body.reader-remote .rd-page:not(.is-ready)::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, .16);
+  border-top-color: rgba(255, 255, 255, .85);
+  animation: rd-remote-spin .85s linear infinite;
+  pointer-events: none;
+}
+@keyframes rd-remote-spin { to { transform: rotate(360deg); } }
+
 /* ---------- 隐藏服务配置同步（仅隐私空间可见） ---------- */
 .secret-sync { margin-top: 12px; }
 .secret-sync-rows { display: flex; flex-direction: column; gap: 12px; }

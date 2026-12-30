@@ -7,6 +7,7 @@ import { getKV, setKV } from './db.js';
 import { netRequest } from './net.js';
 import { remoteImage, remoteError } from './remote-ui.js';
 import { openRemoteReader } from './reader.js';
+import { importRemoteComic, refresh } from './library.js';
 
 const CFG_KEY = 'pixiv.cfg';
 const AUTH_KEY = 'pixiv.auth';
@@ -61,9 +62,12 @@ const S = {
   settingsOpen: false,
   tokenBusy: false,
   hint: false, // 抽屉的新手自动弹出是否已经用过
+  selfId: '', // 只在本地存过 refresh_token 时，用 /v1/user/me 补回来的 uid
+  usersCache: {}, // key = restrict:offset，公开 / 私密切换不重复拉取
 };
 
 let reqSeq = 0;
+let detailSeq = 0;
 
 const shell = () => document.getElementById('pixiv-shell');
 const qs = (sel) => {
@@ -72,6 +76,26 @@ const qs = (sel) => {
 };
 const apiBase = () => String(S.cfg.apiBase || DEFAULT_API).replace(/\/+$/, '');
 const myId = () => (S.auth.user && S.auth.user.id) || 0;
+
+/* 只存过 refresh_token 时 S.auth.user 可能是空的，这里补一次账号信息 */
+async function ensureMyId() {
+  const known = myId();
+  if (known) return known;
+  if (S.selfId) return S.selfId;
+  let d = null;
+  try {
+    d = await apiGet('/v1/user/me');
+  } catch (err) {
+    d = await apiGet('/v2/user/me').catch(() => null);
+  }
+  const user = d && (d.user || d);
+  if (!user || !user.id) throw new Error('读不到账号 ID，请重新保存一次令牌以读取账号信息');
+  S.selfId = String(user.id);
+  S.auth = { ...S.auth, user: { ...(S.auth.user || {}), ...user } };
+  await setKV(AUTH_KEY, S.auth).catch(() => {});
+  paintAccount();
+  return S.selfId;
+}
 const hasCredential = () => !!(S.auth.refreshToken || S.cfg.refreshToken);
 const tokenTool = () => (window.manbox && window.manbox.pixivToken) || null;
 
@@ -361,7 +385,10 @@ function renderShell() {
         <span class="px-page-idx">第 <b id="px-idx">1</b> 页</span>
         <button class="px-page-btn" type="button" data-p="next" id="px-next">下一页</button>
       </div>
-      <div class="remote-detail" id="pixiv-detail" hidden></div>
+      <div class="px-modal" id="pixiv-detail" hidden>
+        <div class="px-modal-mask" data-p="detail-close" aria-hidden="true"></div>
+        <div class="px-modal-card" id="pixiv-detail-card"></div>
+      </div>
     </div>`;
   bindShell();
   fillConfig();
@@ -387,11 +414,23 @@ function bindShell() {
     const fmodeEl = e.target.closest('[data-fmode]');
     if (fmodeEl) { S.followMode = fmodeEl.dataset.fmode; S.offset = 0; renderSub(); loadList(); return; }
     const frEl = e.target.closest('[data-frestrict]');
-    if (frEl) { S.followRestrict = frEl.dataset.frestrict; S.offset = 0; renderSub(); loadList(); return; }
+    if (frEl) {
+      S.followRestrict = frEl.dataset.frestrict;
+      S.usersCache = {};
+      S.offset = 0;
+      renderSub();
+      loadList();
+      return;
+    }
     const brEl = e.target.closest('[data-brestrict]');
     if (brEl) { S.bookmarkRestrict = brEl.dataset.brestrict; S.offset = 0; renderSub(); loadList(); return; }
     const userEl = e.target.closest('[data-uid]');
-    if (userEl) { openArtist(userEl.dataset.uid, userEl.dataset.uname || ''); return; }
+    if (userEl) {
+      const modal = qs('#pixiv-detail');
+      if (modal && !modal.hidden) closeDetail(); // 从详情里点画师：先收起弹窗再进画师页
+      openArtist(userEl.dataset.uid, userEl.dataset.uname || '');
+      return;
+    }
     const cardEl = e.target.closest('.px-card[data-id]');
     if (cardEl) { openDetail(cardEl.dataset.id); return; }
   });
@@ -412,11 +451,6 @@ function bindShell() {
       openDetail(card.dataset.id);
       return;
     }
-    const author = e.target.closest('.px-detail-author[data-uid]');
-    if (author) {
-      e.preventDefault();
-      openArtist(author.dataset.uid, author.dataset.uname || '');
-    }
   });
 }
 
@@ -434,10 +468,12 @@ function onAction(name, el) {
     case 'prev': if (S.offset > 0) { S.offset = Math.max(0, S.offset - PAGE); loadList(); } break;
     case 'next': S.offset += PAGE; loadList(); break;
     case 'detail-close': closeDetail(); break;
-    case 'read': readDetail(); break;
+    case 'read': readDetail(0); break;
+    case 'thumb': readDetail(el.dataset.idx); break;
+    case 'desc': toggleDesc(el); break;
     case 'bookmark': toggleBookmark(el); break;
+    case 'save': saveToLibrary(el); break;
     case 'related': openRelated(); break;
-    case 'author': openAuthorFromDetail(); break;
     case 'ugoira': downloadUgoira(el); break;
     default: break;
   }
@@ -705,8 +741,8 @@ async function fetchIllustPage() {
     return { items: (d && d.illusts) || [], more: false };
   }
   if (S.tab === 'bookmarks') {
-    if (!myId()) throw new Error('登录信息里没有用户 ID，重新登录一次');
-    const d = await apiGet('/v1/user/bookmarks/illust', { user_id: myId(), restrict: S.bookmarkRestrict, filter: 'for_ios', offset: S.offset });
+    const uid = await ensureMyId();
+    const d = await apiGet('/v1/user/bookmarks/illust', { user_id: uid, restrict: S.bookmarkRestrict, filter: 'for_ios', offset: S.offset });
     const items = (d && d.illusts) || [];
     return { items, more: pageInfo(d, items) };
   }
@@ -748,10 +784,26 @@ async function followWorksPage() {
 }
 
 async function followUsersPage() {
-  if (!myId()) throw new Error('登录信息里没有用户 ID，重新登录一次');
-  const d = await apiGet('/v1/user/following', { user_id: myId(), restrict: S.followRestrict, offset: S.offset });
-  const items = (d && d.users) || [];
-  return { items, more: pageInfo(d, items) };
+  const uid = await ensureMyId();
+  const key = S.followRestrict + ':' + S.offset;
+  const hit = S.usersCache[key];
+  if (hit) return hit;
+  const d = await apiGet('/v1/user/following', { user_id: uid, restrict: S.followRestrict, offset: S.offset });
+  // App API 不同版本分别把结果放在 users / preview / list 里
+  const raw = (d && (d.users || d.preview || d.list)) || [];
+  const items = [];
+  const seen = new Set();
+  for (const row of raw) {
+    const user = (row && row.user) || row; // 每项可能是 { is_followed, user }，也可能直接是画师对象
+    if (!user || !user.id) continue;
+    const id = String(user.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    items.push({ user, is_followed: !!(row && row.is_followed) });
+  }
+  const page = { items, more: pageInfo(d, items) };
+  S.usersCache[key] = page;
+  return page;
 }
 
 /* ---------- 列表渲染 ---------- */
@@ -913,6 +965,7 @@ async function reload(showHint = false) {
     paintStatus('登录中…');
     await ensureToken();
     S.opened = true;
+    S.usersCache = {};
     paintAccount();
     if (showHint) toast('已刷新', 1400);
     await loadList();
@@ -960,6 +1013,8 @@ async function logout() {
   await setKV(CFG_KEY, S.cfg).catch(() => {});
   S.opened = false;
   S.list = [];
+  S.selfId = '';
+  S.usersCache = {};
   S.offset = 0;
   S.scope = null;
   S.tab = 'recommend';
@@ -1074,81 +1129,118 @@ function pagesOf(illust) {
   return single ? [proxied(single)] : [imageOf(illust)];
 }
 
+/* 缩略图用 medium：比 original 小得多，横向条不会把内存吃满 */
+function thumbsOf(illust) {
+  const list = illust.meta_pages && illust.meta_pages.length
+    ? illust.meta_pages.map((p) => p.image_urls && (p.image_urls.medium || p.image_urls.large || p.image_urls.original))
+    : [imageOf(illust)];
+  return list.filter(Boolean).map((u) => proxied(u));
+}
+
+/* 标签优先用翻译名，保存到书架时也走这份数据 */
+function tagNames(item) {
+  return (item.tags || []).map((t) => t.translated_name || t.name).filter(Boolean);
+}
+
+const savedIds = new Set(); // 这次会话里已经存过的作品，避免重复下载
+
 function detailHtml(item) {
   const pages = pagesOf(item);
-  const tags = (item.tags || []).map((x) => x.name).filter(Boolean);
+  const thumbs = thumbsOf(item);
+  const tags = tagNames(item);
   const author = (item.user && (item.user.name || item.user.account)) || '';
   const authorAttr = item.user ? ` data-uid="${item.user.id}" data-uname="${esc(author)}"` : '';
+  const desc = (item.caption || '').replace(/<[^>]+>/g, '').trim();
+  const longDesc = desc.length > 120;
+  const saved = savedIds.has(String(item.id));
   return `
-    <div class="remote-detail-head">
-      <button class="rv-icon" type="button" data-p="detail-close" aria-label="关闭">✕</button>
-      <div class="remote-detail-title">
-        <b>${esc(item.title || '无题')}</b>
-        <span>${esc(author)} · ${esc(item.create_date || '')}</span>
-      </div>
-    </div>
-    <div class="remote-detail-body">
-      <div class="px-detail-hero">
-        <div class="px-detail-cover"><img alt="" /></div>
-        <div class="px-detail-side">
-          <div class="px-detail-author" role="button" tabindex="0"${authorAttr}>
+    <div class="px-modal-bg"><img alt="" /></div>
+    <button class="px-modal-close" type="button" data-p="detail-close" aria-label="关闭">✕</button>
+    <div class="px-modal-scroll">
+      <div class="px-dhead">
+        <div class="px-dcover"><img alt="" /></div>
+        <div class="px-dmeta">
+          <h2>${esc(item.title || '无题')}</h2>
+          <button class="px-dauthor" type="button"${authorAttr} aria-label="查看画师作品">
             <span class="px-avatar is-sm"><img alt="" /><i>${esc((author || 'P').slice(0, 1).toUpperCase())}</i></span>
-            <span><b>${esc(author)}</b><i>查看全部作品</i></span>
-          </div>
-          <div class="remote-stats">
+            <span class="px-dauthor-txt"><b>${esc(author || '佚名')}</b><i>查看全部作品</i></span>
+          </button>
+          <div class="px-stats">
             <span>♥ ${fmtNum(item.total_bookmarks || 0)}</span>
             <span>👁 ${fmtNum(item.total_view || 0)}</span>
             <span>${pages.length} 页</span>
             ${Number(item.x_restrict) > 0 ? '<span class="is-r18">R-18</span>' : ''}
             ${item.illust_ai_type === 2 ? '<span>AI</span>' : ''}
+            <span>${esc((item.create_date || '').slice(0, 10))}</span>
           </div>
-          <div class="remote-tags">${tags.slice(0, 14).map((x) => `<span>${esc(x)}</span>`).join('')}</div>
+          ${tags.length ? `<div class="px-dtags">${tags.slice(0, 12).map((t) => `<span class="px-tag">${esc(t)}</span>`).join('')}</div>` : ''}
+          <p class="px-ddesc${longDesc ? ' is-clamp' : ''}" id="px-ddesc">${esc(desc || '这个作品没有简介。')}</p>
+          ${longDesc ? '<button class="px-link" type="button" data-p="desc">展开简介</button>' : ''}
         </div>
       </div>
-      <p class="remote-detail-desc">${esc((item.caption || '').replace(/<[^>]+>/g, '').slice(0, 500))}</p>
-      <div class="remote-detail-actions">
-        <button class="btn sm accent" type="button" data-p="read">阅读 ${pages.length} 页</button>
-        <button class="btn sm" type="button" data-p="bookmark">${item.is_bookmarked ? '取消收藏' : '收藏'}</button>
-        <button class="btn sm" type="button" data-p="related">相关作品</button>
-        <button class="btn sm" type="button" data-p="author">作者作品</button>
-        ${item.type === 'ugoira' ? '<button class="btn sm" type="button" data-p="ugoira">动图 ZIP</button>' : ''}
+      <div class="px-dacts">
+        <button class="px-btn is-primary" type="button" data-p="read">开始阅读</button>
+        <button class="px-btn${item.is_bookmarked ? ' is-on' : ''}" type="button" data-p="bookmark">${item.is_bookmarked ? '已收藏' : '收藏'}</button>
+        <button class="px-btn${saved ? ' is-on' : ''}" type="button" data-p="save"${saved ? ' disabled' : ''}>${saved ? '已保存到隐私书架' : '保存到隐私书架'}</button>
+        <button class="px-btn" type="button" data-p="related">相关作品</button>
+        ${item.type === 'ugoira' ? '<button class="px-btn" type="button" data-p="ugoira">动图 ZIP</button>' : ''}
       </div>
+      ${thumbs.length > 1 ? `<div class="px-dpages">
+        <h3>全部页面 <em>${thumbs.length}</em></h3>
+        <div class="px-thumbs">${thumbs.map((_, i) => `<button class="px-thumb" type="button" data-p="thumb" data-idx="${i}" aria-label="第 ${i + 1} 页"><img alt="" /></button>`).join('')}</div>
+      </div>` : ''}
     </div>`;
 }
 
 async function openDetail(id) {
-  const box = qs('#pixiv-detail');
-  if (!box) return;
-  box.hidden = false;
-  box.innerHTML = '<div class="px-detail-loading"><i></i></div>';
+  const modal = qs('#pixiv-detail');
+  const card = qs('#pixiv-detail-card');
+  if (!modal || !card) return;
+  const seq = ++detailSeq;
+  modal.hidden = false;
+  card.innerHTML = '<button class="px-modal-close" type="button" data-p="detail-close" aria-label="关闭">✕</button>'
+    + '<div class="px-modal-scroll"><div class="px-detail-loading"><i></i></div></div>';
   try {
     const data = await apiGet('/v1/illust/detail', { illust_id: id });
+    if (seq !== detailSeq) return;
     const item = (data && data.illust) || null;
     if (!item) throw new Error('作品不存在');
     S.detail = item;
-    box.innerHTML = detailHtml(item);
-    remoteImage(box.querySelector('.px-detail-cover img'), imageOf(item), imageHeaders(), 'p:' + item.id);
-    const avatar = box.querySelector('.px-detail-author .px-avatar img');
+    card.innerHTML = detailHtml(item);
+    const cover = imageOf(item);
+    remoteImage(card.querySelector('.px-modal-bg img'), cover, imageHeaders(), 'p:' + item.id);
+    remoteImage(card.querySelector('.px-dcover img'), cover, imageHeaders(), 'p:' + item.id);
+    const avatar = card.querySelector('.px-dauthor .px-avatar img');
     const avatarUrl = avatarOf(item.user);
     if (avatar && avatarUrl) remoteImage(avatar, avatarUrl, imageHeaders(), 'u:' + item.user.id);
+    const thumbs = thumbsOf(item);
+    card.querySelectorAll('.px-thumb img').forEach((img, i) => {
+      if (thumbs[i]) remoteImage(img, thumbs[i], imageHeaders(), 'p:' + item.id + ':' + i);
+    });
   } catch (err) {
+    if (seq !== detailSeq) return;
     S.detail = null;
-    box.innerHTML = `<div class="remote-detail-head">
-      <button class="rv-icon" type="button" data-p="detail-close" aria-label="关闭">✕</button>
-      <div class="remote-detail-title"><b>打不开这个作品</b></div>
-    </div>` + remoteError(err);
+    card.innerHTML = '<button class="px-modal-close" type="button" data-p="detail-close" aria-label="关闭">✕</button>'
+      + '<div class="px-modal-scroll">' + remoteError(err) + '</div>';
   }
 }
 
 function closeDetail() {
-  const box = qs('#pixiv-detail');
-  if (!box) return;
-  box.hidden = true;
-  box.innerHTML = '';
+  const modal = qs('#pixiv-detail');
+  const card = qs('#pixiv-detail-card');
+  if (modal) modal.hidden = true;
+  if (card) card.innerHTML = '';
   S.detail = null;
 }
 
-function readDetail() {
+function toggleDesc(btn) {
+  const el = qs('#px-ddesc');
+  if (!el) return;
+  const clamped = el.classList.toggle('is-clamp');
+  btn.textContent = clamped ? '展开简介' : '收起简介';
+}
+
+function readDetail(start = 0) {
   const item = S.detail;
   if (!item) return;
   // 用程序原版阅读器：翻页手感、缩放、滑条、进度记忆都跟本地漫画一致
@@ -1158,7 +1250,55 @@ function readDetail() {
     author: (item.user && item.user.name) || '',
     images: pagesOf(item),
     headers: imageHeaders(),
+    start: Math.max(0, Number(start) || 0),
   });
+}
+
+/* 下载原图并写进隐私书架 */
+const MAX_SAVE_PAGES = 120;
+
+async function saveToLibrary(btn) {
+  const item = S.detail;
+  if (!item || btn.dataset.busy === '1') return;
+  btn.dataset.busy = '1';
+  btn.disabled = true;
+  const label = btn.textContent;
+  const urls = pagesOf(item);
+  try {
+    if (!urls.length) throw new Error('这个作品没有可下载的页面');
+    const limit = Math.min(urls.length, MAX_SAVE_PAGES);
+    if (urls.length > MAX_SAVE_PAGES) toast(`最多保存 ${MAX_SAVE_PAGES} 页，本次只存前 ${MAX_SAVE_PAGES} 页`, 2600);
+    const blobs = [];
+    for (let i = 0; i < limit; i++) {
+      btn.textContent = `下载中 ${i + 1}/${limit}`;
+      const res = await netRequest(urls[i], { headers: imageHeaders(), timeout: 60000 });
+      if (!res.ok) throw new Error('第 ' + (i + 1) + ' 页下载失败：HTTP ' + res.status);
+      const type = res.headers['content-type'] || 'image/jpeg';
+      blobs.push(new Blob([await res.arrayBuffer()], { type }));
+    }
+    btn.textContent = '写入书架…';
+    await importRemoteComic({
+      title: item.title || '',
+      author: (item.user && item.user.name) || '',
+      tags: tagNames(item),
+      desc: (item.caption || '').replace(/<[^>]+>/g, '').trim(),
+      publishedAt: (item.create_date || '').slice(0, 10),
+      images: blobs,
+      cover: blobs[0],
+      onProgress: (i, n) => { btn.textContent = `写入书架 ${i}/${n}`; },
+    });
+    await refresh();
+    savedIds.add(String(item.id));
+    item.saved = true;
+    btn.classList.add('is-on');
+    btn.textContent = '已保存到隐私书架';
+    toast('已保存到隐私书架', 2000);
+  } catch (err) {
+    btn.disabled = false;
+    btn.dataset.busy = '';
+    btn.textContent = label;
+    toast((err && err.message) || String(err));
+  }
 }
 
 async function toggleBookmark(btn) {
@@ -1181,16 +1321,6 @@ function openRelated() {
   if (!item) return;
   closeDetail();
   S.scope = { kind: 'related', id: String(item.id), name: item.title || '相关作品' };
-  S.offset = 0;
-  syncUI();
-  loadList();
-}
-
-function openAuthorFromDetail() {
-  const item = S.detail;
-  if (!item || !item.user) return;
-  closeDetail();
-  S.scope = { kind: 'user', id: String(item.user.id), name: item.user.name || item.user.account || '' };
   S.offset = 0;
   syncUI();
   loadList();
@@ -1228,9 +1358,11 @@ export async function initPixivView() {
   paintAccount();
   // 抽屉打开时按 Esc 收起（全屏看图器优先处理 Esc）
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !S.settingsOpen) return;
-    if (document.querySelector('.rv')) return;
-    toggleSettings(false);
+    if (e.key !== 'Escape') return;
+    if (document.querySelector('.rv')) return; // 阅读器自己处理 Esc
+    const detail = document.getElementById('pixiv-detail');
+    if (detail && !detail.hidden) { closeDetail(); return; }
+    if (S.settingsOpen) toggleSettings(false);
   });
   window.addEventListener('manbox:view', (e) => {
     if (!e.detail || e.detail.view !== 'pixiv') return;

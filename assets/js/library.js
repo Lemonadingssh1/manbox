@@ -1183,6 +1183,46 @@ async function importImageSet(files) {
   toast(tf('import.added', { t: title, n: files.length }));
 }
 
+/* 远程内容（在线漫画 / 插画）保存到隐私书架：沿用导入时的标题清理与标签清洗，强制私有 */
+export async function importRemoteComic({ title, author, tags, desc, publishedAt, serial, images, cover, onProgress } = {}) {
+  const list = Array.isArray(images) ? images.filter(Boolean) : [];
+  if (!list.length) throw new Error(t('reader.noPages'));
+  const name = stripTitleNoise(cleanTitle(title || t('import.untitled')));
+  const id = (crypto.randomUUID && crypto.randomUUID()) || 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+  let coverBlob = null;
+  try { coverBlob = await makeCover(cover || list[0]); } catch (e) { coverBlob = null; }
+  let bytes = 0;
+  for (let i = 0; i < list.length; i++) {
+    await putPage(id, i, list[i]);
+    bytes += list[i].size || 0;
+    if (onProgress) onProgress(i + 1, list.length);
+  }
+  const now = Date.now();
+  await putComic({
+    id,
+    title: name || t('common.untitled'),
+    author: author || '',
+    tags: cleanTags(tags),
+    serial: serial || '',
+    desc: desc || '',
+    publishedAt: publishedAt || '',
+    cover: coverBlob,
+    coverFit: 2,
+    pageCount: list.length,
+    bytes,
+    createdAt: now,
+    updatedAt: now,
+    readAt: 0,
+    lastPage: 0,
+    progress: 0,
+    mode: prefs().mode || 'ltr',
+    fit: prefs().fit || 'contain',
+    private: true,
+    privateAt: now,
+  });
+  return id;
+}
+
 export async function importDemo() {
   try {
     busyStart(t('import.demo'), t('import.demoNote'));

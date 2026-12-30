@@ -6,6 +6,7 @@ import { getKV, setKV } from './db.js';
 import { netJSON, netRequest } from './net.js';
 import { remoteImage } from './remote-ui.js';
 import { openRemoteReader } from './reader.js';
+import { importRemoteComic, refresh } from './library.js';
 
 const CFG_KEY = 'comicapi.cfg';
 const LOCAL_BASE = 'http://127.0.0.1:8699';
@@ -755,6 +756,7 @@ async function openDetail(source, id) {
         <div class="cx-dacts">
           ${chapters.length ? '<button class="cx-btn is-primary" type="button" data-act="read-first">开始阅读</button>' : ''}
           ${lastRead ? '<button class="cx-btn" type="button" data-act="read-last">继续阅读' + (readLabel ? ' · ' + esc(readLabel) : '') + '</button>' : ''}
+          ${chapters.length ? '<button class="cx-btn" type="button" data-act="save-private">保存到隐私书架</button>' : ''}
           <button class="cx-btn${isLib ? ' is-on' : ''}" type="button" data-act="library">${isLib ? '移出书库' : '加入书库'}</button>
           ${canFavorite ? '<button class="cx-btn' + (fav ? ' is-on' : '') + '" type="button" data-act="favorite">' + (fav ? '已收藏' : '收藏') + '</button>' : ''}
         </div>
@@ -820,6 +822,80 @@ async function toggleFavorite(btn) {
   } catch (err) {
     toast(errText(err));
     btn.disabled = false;
+  }
+}
+
+/* ---------- 保存到隐私书架 ---------- */
+const SAVE_PAGE_LIMIT = 200;
+
+/* 各图源的时间字段叫法不一样，取到哪个用哪个 */
+function publishedAtOf(comic) {
+  const raw = comic.publishedAt || comic.published_at || comic.updated_at || comic.updatedAt
+    || comic.date || comic.pubdate || '';
+  return raw ? String(raw).slice(0, 32) : '';
+}
+
+/* 逐章取图 → 逐张下载成 Blob → library.js 统一清洗标题 / 标签并存进隐私空间 */
+async function saveToPrivateShelf(btn) {
+  const ctx = detailCtx();
+  if (!ctx) return;
+  if (btn.dataset.busy === '1' || btn.dataset.done === '1') return;
+  const chapters = ctx.chapters || [];
+  if (!chapters.length) { toast('这一本还没有章节'); return; }
+  btn.dataset.busy = '1';
+  btn.disabled = true;
+  const blobs = [];
+  let limitHit = false;
+  let failed = 0;
+  try {
+    for (let i = 0; i < chapters.length; i++) {
+      if (blobs.length >= SAVE_PAGE_LIMIT) { limitHit = true; break; }
+      btn.textContent = '下载中 ' + (i + 1) + '/' + chapters.length;
+      const data = await api('/api/chapter/' + encodeURIComponent(ctx.source) + '/' + encodeURIComponent(ctx.id)
+        + '/' + encodeURIComponent(chapters[i].id));
+      const paths = Array.isArray(data && data.images) ? data.images : [];
+      for (let j = 0; j < paths.length; j++) {
+        if (blobs.length >= SAVE_PAGE_LIMIT) { limitHit = true; break; }
+        const url = /^https?:/i.test(paths[j]) ? paths[j] : base() + paths[j];
+        try {
+          const res = await netRequest(url, { headers: authHeaders(), timeout: 45000 });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const type = (res.headers && res.headers['content-type']) || 'image/jpeg';
+          blobs.push(new Blob([await res.arrayBuffer()], { type: type }));
+        } catch (err) {
+          failed += 1; // 单页失败先跳过，最后一起提示
+        }
+      }
+    }
+    if (!blobs.length) throw new Error('没有下载到图片');
+    btn.textContent = '写入书架…';
+    await importRemoteComic({
+      title: ctx.comic.title || '',
+      author: ctx.comic.author || '',
+      tags: tagsOf(ctx.comic),
+      desc: ctx.comic.description || '',
+      publishedAt: publishedAtOf(ctx.comic),
+      images: blobs,
+      cover: blobs[0],
+      onProgress: (i, n) => { btn.textContent = '写入书架 ' + i + '/' + n; },
+    });
+    await refresh();
+    btn.dataset.busy = '';
+    btn.dataset.done = '1';
+    btn.textContent = '已存到隐私书架';
+    btn.classList.add('is-on');
+    let msg = '已保存到隐私书架';
+    if (limitHit) msg += '（超过 ' + SAVE_PAGE_LIMIT + ' 页，只存了前 ' + SAVE_PAGE_LIMIT + ' 页）';
+    else if (failed) msg += '（' + failed + ' 页下载失败已跳过）';
+    toast(msg, 3200);
+    if (!document.body.classList.contains('privacy-space')) {
+      setTimeout(() => toast('已放进隐私空间书架，退出后去隐私空间查看', 3600), 1600);
+    }
+  } catch (err) {
+    btn.dataset.busy = '';
+    btn.disabled = false;
+    btn.textContent = '保存到隐私书架';
+    toast(errText(err), 3000);
   }
 }
 
@@ -1282,6 +1358,7 @@ function onClick(e) {
   if (act === 'desc') return toggleDesc(hit);
   if (act === 'library') return toggleLibrary(hit);
   if (act === 'favorite') return toggleFavorite(hit);
+  if (act === 'save-private') return saveToPrivateShelf(hit);
   if (act === 'read-first') {
     const ctx = detailCtx();
     if (!ctx || !ctx.chapters.length) return;
