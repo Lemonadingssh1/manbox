@@ -1,6 +1,6 @@
 /* 阅读器：左滑 / 右滑 / 上下滚动，双指缩放，整页译制 */
 import { $, $$, clamp, toast, debounce, setSelector, confirmDialog } from './ui.js';
-import { getComic, getPage, putPage, putComic, getTr, putTr, deleteTr, getTrPage, getColorPage, putColorPage, listTrPages, listTr, listColorPages, listWmBackups, deleteColorPage, deleteTrPage, deleteWmBackup, listComics, listPrivateComics, deletePage, clearComicCaches, clearTrFor, listPageKeys } from './db.js';
+import { getComic, getPage, putPage, putComic, getTr, putTr, deleteTr, getTrPage, getColorPage, putColorPage, listTrPages, listTr, listColorPages, listWmBackups, deleteColorPage, deleteTrPage, deleteWmBackup, listComics, listSeriesMeta, deletePage, clearComicCaches, clearTrFor, listPageKeys } from './db.js';
 import { prefs, savePrefs } from './prefs.js';
 import { paintOverlay, clearOverlay, translatePage } from './translate.js';
 import { translatePageLocal, coreAvailable } from './core.js';
@@ -114,8 +114,9 @@ function segAt(g) {
 async function buildChain(comic, startLocal) {
   let vols = [];
   if (prefs().seamless && comic.seriesId) {
-    const all = await (comic.private ? listPrivateComics() : listComics()).catch(() => []);
-    vols = all.filter((x) => x.seriesId === comic.seriesId && (x.pageCount || 0) > 0).sort(volumeOrder);
+    // 只取页数、比例这些元数据，不要把每卷的封面也读出来
+    const all = await listSeriesMeta(comic.seriesId, !!comic.private).catch(() => []);
+    vols = all.filter((x) => (x.pageCount || 0) > 0).sort(volumeOrder);
   }
   if (!vols.length) vols = [comic];
   if (!vols.some((v) => v.id === comic.id)) vols.push(comic);
@@ -138,22 +139,37 @@ async function buildChain(comic, startLocal) {
   const base = S.segments[Math.max(0, target)];
   S.index = clamp(base.offset + (Number(startLocal) || 0), 0, Math.max(0, S.pages - 1));
   S.segIndex = segIndexAt(S.index);
+  // 当前这一卷用完整的书对象（带封面），别的卷保持轻量
+  if (S.segments[S.segIndex].comic.id === comic.id) S.segments[S.segIndex].comic = comic;
   S.comic = S.segments[S.segIndex].comic;
   S.volPos = S.segIndex;
   S.trPages = new Set();
   S.colorPages = new Set();
-  // 多卷无缝阅读时每卷的译文 / 上色索引并行取，别一卷一卷排队
-  const meta = await Promise.all(S.segments.map(async (s) => {
-    const [trs, cols] = await Promise.all([
-      listTrPages(s.comic.id).catch(() => []),
-      listColorPages(s.comic.id).catch(() => []),
-    ]);
-    return { offset: s.offset, trs, cols };
-  }));
-  meta.forEach(({ offset, trs, cols }) => {
-    trs.forEach((i) => S.trPages.add(offset + i));
-    cols.forEach((i) => S.colorPages.add(offset + i));
-  });
+  S.chainGen = (S.chainGen || 0) + 1;
+  // 当前卷的译文 / 上色页号先就位，其余卷等界面出来再补
+  await loadSegFlags(S.segIndex);
+}
+
+/* 某一卷有哪些译文页 / 上色页（只读 key，开销很小） */
+async function loadSegFlags(i) {
+  const seg = S.segments[i];
+  if (!seg) return;
+  const [trs, cols] = await Promise.all([
+    listTrPages(seg.comic.id).catch(() => []),
+    listColorPages(seg.comic.id).catch(() => []),
+  ]);
+  trs.forEach((n) => S.trPages.add(seg.offset + n));
+  cols.forEach((n) => S.colorPages.add(seg.offset + n));
+}
+
+/* 系列里其它卷的页号索引放到后台补，不要卡住打开阅读器 */
+async function hydrateSegFlags() {
+  const gen = S.chainGen;
+  const rest = S.segments.map((_, i) => i).filter((i) => i !== S.segIndex);
+  for (let i = 0; i < rest.length; i += 4) {
+    if (!S.active || S.chainGen !== gen) return;
+    await Promise.all(rest.slice(i, i + 4).map((j) => loadSegFlags(j)));
+  }
 }
 
 export async function openReader(comicId, startPage) {
@@ -215,6 +231,8 @@ export async function openReader(comicId, startPage) {
   enterReaderFullscreen();
   // 上一话 / 下一话的列表可以晚一点取，先让当前页和工具栏出来
   setTimeout(() => updateVolumeNav().catch(() => {}), 260);
+  // 别的卷有哪些译文页 / 上色页也在后台补，别挡着开书
+  setTimeout(() => { hydrateSegFlags().catch(() => {}); }, 700);
 }
 
 /* ---------- 上一话 / 下一话 ---------- */
@@ -227,10 +245,8 @@ async function updateVolumeNav() {
     S.vols = [];
     S.volPos = -1;
     if (c && c.seriesId) {
-      const all = await (c.private ? listPrivateComics() : listComics()).catch(() => []);
-      S.vols = all
-        .filter((x) => x.seriesId === c.seriesId)
-        .sort(volumeOrder);
+      const all = await listSeriesMeta(c.seriesId, !!c.private).catch(() => []);
+      S.vols = all.sort(volumeOrder);
       S.volPos = S.vols.findIndex((x) => x.id === c.id);
     }
   }
@@ -685,7 +701,11 @@ function queueColorPages(from) {
   if (S.colorTarget) {
     [...S.colorTarget].sort((a, b) => a - b).forEach(push);
   } else {
-    for (let i = Math.max(0, from | 0); i < S.pages; i++) push(i);
+    // 只排当前这一卷，多卷无缝时不要把整个系列几千页都塞进队列
+    const seg = S.segments[S.segIndex] || { offset: 0, count: S.pages };
+    const begin = Math.max(seg.offset, from | 0);
+    const end = seg.offset + seg.count;
+    for (let i = begin; i < end; i++) push(i);
   }
   S.colorPendingList = list;
   runColorQueue();
@@ -884,6 +904,33 @@ function applyPlaceholder(page, idx) {
   const cap = (el.stage && el.stage.clientHeight) || window.innerHeight || full;
   page.style.setProperty('--phw', `${full}px`);
   page.style.setProperty('--phc', `${Math.round(Math.min(full, cap))}px`);
+}
+
+/* 远处只留一个撑好高度的空壳：整条页流几千页时，开书不用给每页都建 4 个节点 */
+function makeShell(idx) {
+  const page = document.createElement('div');
+  page.className = 'rd-page is-shell';
+  page.dataset.idx = String(idx);
+  page.dataset.shell = '1';
+  applyPlaceholder(page, idx);
+  return page;
+}
+
+function upgradeShell(page, idx) {
+  if (page.dataset.shell !== '1') return false;
+  delete page.dataset.shell;
+  page.classList.remove('is-shell');
+  const zoom = document.createElement('div');
+  zoom.className = 'rd-zoom';
+  const img = document.createElement('img');
+  img.alt = '';
+  img.draggable = false;
+  img.decoding = 'async';
+  const layer = document.createElement('div');
+  layer.className = 'tx-layer';
+  zoom.append(img, layer);
+  page.append(zoom);
+  return true;
 }
 
 function makePage(idx, { lazy = false } = {}) {
@@ -1323,13 +1370,17 @@ function renderVertical(restore = true) {
       if (!en.isIntersecting) return;
       const page = en.target;
       S.io.unobserve(page);
-      loadPage(page, Number(page.dataset.idx));
+      const idx = Number(page.dataset.idx);
+      upgradeShell(page, idx);
+      loadPage(page, idx);
     });
   }, { root: el.scroll, rootMargin: '1600px 0px' });
 
   const frag = document.createDocumentFragment();
+  // 只有当前位置附近的页先建完整节点，远处的等滚过去再补
+  const near = (i) => S.pages <= 400 || Math.abs(i - S.index) <= 60;
   for (let i = 0; i < S.pages; i++) {
-    const page = makePage(i, { lazy: true });
+    const page = near(i) ? makePage(i, { lazy: true }) : makeShell(i);
     frag.appendChild(page);
     S.io.observe(page);
   }

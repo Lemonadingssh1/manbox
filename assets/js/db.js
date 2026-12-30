@@ -1,7 +1,7 @@
 /* IndexedDB 数据层：comics / pages / translations / trpages / colorpages / kv */
 
 const DB_NAME = 'manbox';
-const DB_VER = 4;
+const DB_VER = 5;
 let dbPromise = null;
 
 function open() {
@@ -13,6 +13,11 @@ function open() {
         if (!db.objectStoreNames.contains('comics')) {
           const s = db.createObjectStore('comics', { keyPath: 'id' });
           s.createIndex('createdAt', 'createdAt');
+          s.createIndex('seriesId', 'seriesId');
+        } else {
+          // 多卷漫画按系列查，不要每次都把整库连封面一起读出来
+          const s = req.transaction.objectStore('comics');
+          if (!s.indexNames.contains('seriesId')) s.createIndex('seriesId', 'seriesId');
         }
         if (!db.objectStoreNames.contains('pages')) {
           db.createObjectStore('pages', { keyPath: ['comicId', 'idx'] });
@@ -83,16 +88,63 @@ function reviveComic(row) {
   return row;
 }
 
+/* 卷列表只要轻量信息：封面是几十上百 KB 的图，阅读器每次打开都读一遍会卡死 */
+function slimComic(c) {
+  return {
+    id: c.id, title: c.title, serial: c.serial, volumeNo: c.volumeNo, author: c.author,
+    seriesId: c.seriesId, pageCount: c.pageCount, aspects: c.aspects,
+    private: c.private, progress: c.progress, lastPage: c.lastPage, readAt: c.readAt,
+    mode: c.mode, modeLocked: c.modeLocked, fit: c.fit, colorize: c.colorize, updatedAt: c.updatedAt,
+  };
+}
+const seriesMetaCache = new Map(); // `${private?1:0}:${seriesId}` -> 轻量卷列表
+function seriesKey(seriesId, privateOnly) {
+  return `${privateOnly ? 1 : 0}:${seriesId}`;
+}
+function indexSeries(list) {
+  for (const c of list) {
+    if (!c || !c.seriesId) continue;
+    const key = seriesKey(c.seriesId, c.private);
+    let arr = seriesMetaCache.get(key);
+    if (!arr) { arr = []; seriesMetaCache.set(key, arr); }
+    const i = arr.findIndex((x) => x.id === c.id);
+    const slim = slimComic(c);
+    if (i >= 0) arr[i] = slim; else arr.push(slim);
+  }
+}
+function dropSeries(seriesId) {
+  if (!seriesId) { seriesMetaCache.clear(); return; }
+  seriesMetaCache.delete(seriesKey(seriesId, false));
+  seriesMetaCache.delete(seriesKey(seriesId, true));
+}
+
 export async function listComics() {
   const store = await tx('comics');
   const all = await wrap(store.getAll());
-  return all.filter((c) => !c.deleted && !c.private).map(reviveComic);
+  const list = all.filter((c) => !c.deleted && !c.private).map(reviveComic);
+  seriesMetaCache.clear();
+  indexSeries(list);
+  return list;
+}
+/* 阅读器 / 上一话下一话只需要 id、标题、页数、比例，不碰封面 */
+export async function listSeriesMeta(seriesId, privateOnly = false) {
+  if (!seriesId) return [];
+  const key = seriesKey(seriesId, privateOnly);
+  const hit = seriesMetaCache.get(key);
+  if (hit) return hit.slice();
+  const store = await tx('comics');
+  const all = await wrap(store.index('seriesId').getAll(seriesId));
+  const rows = all.filter((c) => !c.deleted && !!c.private === !!privateOnly).map(slimComic);
+  seriesMetaCache.set(key, rows);
+  return rows.slice();
 }
 /* 隐私空间单独取书：主书架、同步、统计默认都看不到这些书 */
 export async function listPrivateComics() {
   const store = await tx('comics');
   const all = await wrap(store.getAll());
-  return all.filter((c) => !c.deleted && c.private).map(reviveComic);
+  const list = all.filter((c) => !c.deleted && c.private).map(reviveComic);
+  indexSeries(list);
+  return list;
 }
 /* 备份 / 手动选择包含隐私内容时使用 */
 export async function listAllComics() {
@@ -117,6 +169,7 @@ export async function putComic(comic) {
   // 事务要在所有 await 之后才开，否则会提前提交
   const store = await tx('comics', 'readwrite');
   await wrap(store.put(rec));
+  dropSeries(comic.seriesId);
   return comic;
 }
 export async function deleteComic(id) {
@@ -132,6 +185,8 @@ export async function deleteComic(id) {
     t.oncomplete = resolve;
     t.onerror = () => reject(t.error);
   });
+  // 删的是哪一卷这里不再多读一次，直接让卷缓存整体失效
+  seriesMetaCache.clear();
 }
 
 /* ---------- pages ---------- */
@@ -259,16 +314,19 @@ export async function countTrPages(comicId) {
   const store = await tx('trpages');
   return wrap(store.count(pageRange(comicId)));
 }
+/* 只要页号时走 getAllKeys：成品图整页几十上百 KB，getAll 会把整本图都读进内存 */
+async function pageIndices(storeName, comicId) {
+  const store = await tx(storeName);
+  const keys = await wrap(store.getAllKeys(pageRange(comicId)));
+  return keys.map((k) => Number(k[1])).sort((a, b) => a - b);
+}
+
 export async function listTrPages(comicId) {
-  const store = await tx('trpages');
-  const rows = await wrap(store.getAll(pageRange(comicId)));
-  return rows.map((row) => row.idx).sort((a, b) => a - b);
+  return pageIndices('trpages', comicId);
 }
 
 export async function listTr(comicId) {
-  const store = await tx('tr');
-  const rows = await wrap(store.getAll(pageRange(comicId)));
-  return rows.map((row) => row.idx).sort((a, b) => a - b);
+  return pageIndices('tr', comicId);
 }
 
 /* 导出备份时要拿到整段译文，而不只是页号 */
@@ -298,9 +356,7 @@ export async function countColorPages(comicId) {
   return wrap(store.count(pageRange(comicId)));
 }
 export async function listColorPages(comicId) {
-  const store = await tx('colorpages');
-  const rows = await wrap(store.getAll(pageRange(comicId)));
-  return rows.map((row) => row.idx).sort((a, b) => a - b);
+  return pageIndices('colorpages', comicId);
 }
 export async function clearColorPages() {
   const store = await tx('colorpages', 'readwrite');
@@ -323,9 +379,7 @@ export async function deleteWmBackup(comicId, idx) {
   await wrap(store.delete([comicId, idx]));
 }
 export async function listWmBackups(comicId) {
-  const store = await tx('wmbackup');
-  const rows = await wrap(store.getAll(pageRange(comicId)));
-  return rows.map((row) => row.idx).sort((a, b) => a - b);
+  return pageIndices('wmbackup', comicId);
 }
 export async function clearWmBackupsFor(comicId) {
   const db = await open();

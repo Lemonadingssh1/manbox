@@ -1203,7 +1203,9 @@ export async function importDemo() {
 /* ---------- 详情 ---------- */
 async function volumesOf(c) {
   if (!c || !c.seriesId) return [];
-  const all = await loadSpaceComics();
+  // 书架内存里已经有整套书，直接筛同一个 seriesId；只有找不到时才回库
+  const local = comics.filter((x) => x.seriesId === c.seriesId);
+  const all = local.some((x) => x.id === c.id) ? local : await loadSpaceComics();
   return all
     .filter((x) => x.seriesId === c.seriesId)
     .sort((a, b) => volumeNoOf(a) - volumeNoOf(b));
