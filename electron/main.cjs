@@ -3,6 +3,8 @@ const { app, BrowserWindow, ipcMain, Menu, shell, screen, dialog, net, session }
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const http = require('node:http');
+const https = require('node:https');
 const { spawn } = require('node:child_process');
 
 // AI 上色的 ONNX Runtime 用多线程 WASM，需要 SharedArrayBuffer（桌面版默认放开）
@@ -742,6 +744,107 @@ ipcMain.handle('sync:detect', async () => {
   // 局域网地址优先，手机才连得上
   found.sort((a, b) => (a.host === '127.0.0.1' ? 1 : 0) - (b.host === '127.0.0.1' ? 1 : 0));
   return { port, hosts, found };
+});
+
+/* 跨域请求转发：桌面版权限不受浏览器 CORS 限制，Pixiv / 自建漫画接口都走这里 */
+function netRequestBuffer(url, { method = 'GET', headers = {}, body = null, bodyBase64 = null, timeout = 30000 } = {}) {
+  return new Promise((resolve) => {
+    let req = null;
+    let settled = false;
+    let timer = null;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(value);
+    };
+    try {
+      req = net.request({ url, method, redirect: 'follow', session: session.defaultSession });
+    } catch (err) {
+      finish({ ok: false, status: 0, error: err && err.message ? err.message : String(err) });
+      return;
+    }
+    timer = setTimeout(() => {
+      try { req.abort(); } catch (e) { /* 已经结束 */ }
+      finish({ ok: false, status: 0, error: 'timeout' });
+    }, Math.max(1000, Math.min(120000, Number(timeout) || 30000)));
+    req.on('response', (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        const out = {};
+        for (const [k, v] of Object.entries(res.headers || {})) {
+          out[k] = Array.isArray(v) ? v.join(', ') : v;
+        }
+        finish({
+          ok: res.statusCode >= 200 && res.statusCode < 300,
+          status: res.statusCode,
+          headers: out,
+          bodyBase64: buf.toString('base64'),
+        });
+      });
+      res.on('error', (err) => finish({ ok: false, status: res.statusCode || 0, error: String(err && err.message ? err.message : err) }));
+    });
+    req.on('error', (err) => finish({ ok: false, status: 0, error: String(err && err.message ? err.message : err) }));
+    for (const [k, v] of Object.entries(headers || {})) {
+      try { req.setHeader(k, v); } catch (e) { /* 个别受限请求头跳过 */ }
+    }
+    if (bodyBase64) req.write(Buffer.from(bodyBase64, 'base64'));
+    else if (body != null) req.write(typeof body === 'string' ? body : JSON.stringify(body));
+    req.end();
+  });
+}
+
+/* 需要自定义 Referer 的图片（pixiv 的 i.pximg.net 会校验）走 Node 的 http(s)：
+   Chromium 的网络栈把 Referer 当受限请求头，主进程直接设置会被拦掉 */
+function nodeRequestBuffer(url, { method = 'GET', headers = {}, body = null, bodyBase64 = null, timeout = 30000 } = {}, redirects = 0) {
+  return new Promise((resolve) => {
+    let target;
+    try { target = new URL(url); } catch (e) {
+      resolve({ ok: false, status: 0, error: 'bad url' });
+      return;
+    }
+    const mod = target.protocol === 'https:' ? https : http;
+    const req = mod.request(target, {
+      method,
+      headers: { 'Accept-Encoding': 'identity', ...headers },
+    }, (res) => {
+      const status = res.statusCode || 0;
+      const location = res.headers.location;
+      if (location && [301, 302, 303, 307, 308].includes(status) && redirects < 5) {
+        res.resume();
+        const next = new URL(location, target).toString();
+        const nextMethod = status === 303 ? 'GET' : method;
+        nodeRequestBuffer(next, { method: nextMethod, headers, body: nextMethod === 'GET' ? null : body, bodyBase64: nextMethod === 'GET' ? null : bodyBase64, timeout }, redirects + 1)
+          .then(resolve);
+        return;
+      }
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+      res.on('end', () => resolve({
+        ok: status >= 200 && status < 300,
+        status,
+        headers: res.headers,
+        bodyBase64: Buffer.concat(chunks).toString('base64'),
+      }));
+      res.on('error', (err) => resolve({ ok: false, status, error: String(err && err.message ? err.message : err) }));
+    });
+    req.setTimeout(Math.max(1000, Math.min(120000, Number(timeout) || 30000)), () => {
+      req.destroy(new Error('timeout'));
+    });
+    req.on('error', (err) => resolve({ ok: false, status: 0, error: String(err && err.message ? err.message : err) }));
+    if (bodyBase64) req.write(Buffer.from(bodyBase64, 'base64'));
+    else if (body != null) req.write(typeof body === 'string' ? body : JSON.stringify(body));
+    req.end();
+  });
+}
+
+ipcMain.handle('net:fetch', async (_e, payload = {}) => {
+  const url = String(payload.url || '');
+  if (!/^https?:\/\//i.test(url)) return { ok: false, status: 0, error: 'bad url' };
+  const wantsReferer = Object.keys(payload.headers || {}).some((k) => k.toLowerCase() === 'referer');
+  return wantsReferer ? nodeRequestBuffer(url, payload) : netRequestBuffer(url, payload);
 });
 
 ipcMain.on('app:hostname', (e) => {

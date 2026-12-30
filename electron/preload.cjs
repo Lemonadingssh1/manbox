@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('manbox', {
   onWindowAnimating: (cb) => {
     ipcRenderer.on('win:animating', (_e, value) => cb(value));
   },
+  /* 跨域请求：封面 / 图片 / 第三方接口，桌面版不受 CORS 限制 */
+  netFetch: (payload) => ipcRenderer.invoke('net:fetch', payload),
   /* 自动找本机正在跑的同步服务 */
   syncDetect: () => ipcRenderer.invoke('sync:detect'),
   syncInfo: () => ipcRenderer.invoke('sync:info'),

@@ -16,9 +16,12 @@ import {
   changePrivacyPassword, verifyPrivacyPassword,
 } from './privacy.js';
 import { initBoss, refreshBoss, hotkeyFromEvent, hotkeyLabel } from './boss.js';
+import { initComicView } from './comicapi.js';
+import { initPixivView } from './pixiv.js';
+import { loadSecretState, bindSecretTap, secretUnlocked } from './secret.js';
 
-const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings') });
-const APP_VERSION = '1.5.2';
+const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv' });
+const APP_VERSION = '1.6.0';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;
@@ -152,17 +155,26 @@ function layoutSettingsCards() {
 
 function nav(view) {
   const content = $('.content');
+  if ((view === 'comic' || view === 'pixiv') && !secretUnlocked()) view = 'settings';
   // 离开书架时记住位置，回来还停在原处
   if (currentView === 'library' && view !== 'library' && content) libraryScroll = content.scrollTop;
   currentView = view;
   $$('.view').forEach((v) => v.classList.toggle('is-active', v.id === `view-${view}`));
   $$('[data-nav]').forEach((b) => b.classList.toggle('is-active', b.dataset.nav === view));
   $('#tb-page').textContent = PAGE_NAMES()[view] || '';
-  if (content) content.scrollTop = view === 'library' ? libraryScroll : 0;
+  if (content) {
+    // 内容区默认 scroll-behavior: smooth，直接改 scrollTop 会从顶部慢慢滑过去；
+    // 切页时先关掉平滑，落位后再交还给 CSS
+    const behavior = content.style.scrollBehavior;
+    content.style.scrollBehavior = 'auto';
+    content.scrollTop = view === 'library' ? libraryScroll : 0;
+    content.style.scrollBehavior = behavior;
+  }
   if (view === 'settings') {
     layoutSettingsCards();
     refreshSettingsData();
   }
+  window.dispatchEvent(new CustomEvent('manbox:view', { detail: { view } }));
 }
 
 function bindNav() {
@@ -1132,6 +1144,15 @@ async function boot() {
   bindGlobalKeys();
   bindPrivacyPass();
   initBoss();
+  await loadSecretState();
+  bindSecretTap($('#settings-title'));
+  for (const [id, view] of [['open-comic', 'comic'], ['open-comic-settings', 'comic'], ['open-pixiv', 'pixiv'], ['open-pixiv-settings', 'pixiv']]) {
+    $(`#${id}`)?.addEventListener('click', () => nav(view));
+  }
+  try {
+    await initComicView();
+    await initPixivView();
+  } catch (e) { /* 隐藏入口初始化失败不能挡住主程序启动 */ }
   initPrivacySession(() => { if (getSpace() === 'private') exitPrivacySpace(true); });
   initPrivacyIdle();
   registerSW();
@@ -1148,6 +1169,8 @@ async function boot() {
   // Esc 关闭抽屉（阅读器打开时保留）
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !isReaderOpen()) {
+      const remoteDetail = document.querySelector('.remote-detail:not([hidden]) [data-close-detail]');
+      if (remoteDetail) { remoteDetail.click(); return; }
       const sheet = $('#sheet');
       if (sheet && sheet.classList.contains('is-open')) $('#sheet-close').click();
     }

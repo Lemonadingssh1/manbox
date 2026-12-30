@@ -1182,6 +1182,10 @@ async function importPacket(packet, key) {
           next.progress = comic.progress || 0;
           next.readAt = comic.readAt;
         }
+        // “最近添加”是这台设备的导入时间：传输只补内容，不拿对方的 createdAt 覆盖，
+        // 否则传完一批书，书架会把老书按对方的时间重新排一遍
+        next.createdAt = local.createdAt || comic.createdAt || next.createdAt || Date.now();
+        if (local.privateAt) next.privateAt = local.privateAt;
         if (cover) next.cover = cover;
         await putComic(next);
       }

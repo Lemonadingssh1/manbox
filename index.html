@@ -14,6 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <meta name="apple-mobile-web-app-title" content="漫匣" />
 <link rel="stylesheet" href="./assets/css/app.css" />
+<link rel="stylesheet" href="./assets/css/remote.css" />
 </head>
 <body data-theme="light" data-motion="on">
 
@@ -111,6 +112,8 @@
               <button class="is-on" data-view="grid" role="tab" data-i18n="view.grid">书封</button>
               <button data-view="shelf" role="tab" data-i18n="view.shelf">书脊</button>
             </div>
+            <button class="btn secret-only secret-pill" id="open-comic" type="button">Comic</button>
+            <button class="btn secret-only secret-pill" id="open-pixiv" type="button">Pixiv</button>
             <button class="btn accent btn-import" id="btn-import">
               <svg viewBox="0 0 24 24" fill="none"><path d="M12 4.6v9m0 0 3.2-3.2M12 13.6 8.8 10.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.8 15.4V18a1.6 1.6 0 0 0 1.6 1.6h11.2a1.6 1.6 0 0 0 1.6-1.6v-2.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
               <span data-i18n="library.import">导入</span>
@@ -222,7 +225,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.5.2 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.6.0 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -485,8 +488,12 @@
       <section class="view" id="view-settings">
         <header class="page-head">
           <div class="page-head-txt">
-            <h1 data-i18n="settings.title">设置</h1>
+            <h1 id="settings-title" data-i18n="settings.title">设置</h1>
             <p class="sub" data-i18n="settings.sub">只作用于这台设备。</p>
+          </div>
+          <div class="page-actions secret-only">
+            <button class="btn secret-pill" id="open-comic-settings" type="button">Comic</button>
+            <button class="btn secret-pill" id="open-pixiv-settings" type="button">Pixiv</button>
           </div>
         </header>
 
@@ -809,7 +816,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.5.2</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.6.0</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / macOS / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
@@ -829,6 +836,15 @@
             </div>
           </section>
         </div>
+      </section>
+
+      <!-- 隐藏入口：Comic / Pixiv，未解锁时由脚本挡在门外 -->
+      <section class="view remote-view" id="view-comic">
+        <div class="remote-shell" id="comic-shell"></div>
+      </section>
+
+      <section class="view remote-view" id="view-pixiv">
+        <div class="remote-shell" id="pixiv-shell"></div>
       </section>
 
     </main>

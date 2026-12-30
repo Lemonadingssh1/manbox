@@ -1,0 +1,124 @@
+/* 跨端网络层：桌面版走 Electron 主进程，手机走 CapacitorHttp，浏览器退回 fetch。
+   第三方接口和图片通常没有 CORS 头，桌面 / App 可以直连，浏览器只能靠对方允许跨域。 */
+
+function base64ToBytes(b64) {
+  const bin = atob(String(b64 || ''));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function nativeHttp() {
+  const cap = window.Capacitor;
+  if (!cap || !cap.isNativePlatform || !cap.isNativePlatform()) return null;
+  return (cap.Plugins && cap.Plugins.CapacitorHttp) || null;
+}
+
+function makeResponse(status, headers, bytes) {
+  const h = headers || {};
+  const lower = {};
+  for (const [k, v] of Object.entries(h)) lower[String(k).toLowerCase()] = v;
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: lower,
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    text: async () => new TextDecoder().decode(bytes),
+    json: async () => JSON.parse(new TextDecoder().decode(bytes)),
+  };
+}
+
+/* 统一的请求入口：返回 { ok, status, headers, text(), json(), arrayBuffer() } */
+export async function netRequest(url, opts = {}) {
+  const method = String(opts.method || 'GET').toUpperCase();
+  const headers = opts.headers || {};
+  const body = opts.body == null
+    ? null
+    : (typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body));
+  const timeout = opts.timeout || 30000;
+
+  if (window.manbox && window.manbox.netFetch) {
+    const out = await window.manbox.netFetch({ url, method, headers, body, timeout });
+    if (!out) throw new Error('network');
+    if (out.bodyBase64 == null) throw new Error(out.error || 'network');
+    return makeResponse(out.status || 0, out.headers, base64ToBytes(out.bodyBase64));
+  }
+
+  const http = nativeHttp();
+  if (http) {
+    const out = await http.request({
+      url, method, headers,
+      data: body == null ? undefined : body,
+      responseType: 'arraybuffer',
+      connectTimeout: timeout,
+      readTimeout: timeout,
+    });
+    const status = Number(out.status) || 0;
+    const data = typeof out.data === 'string' ? out.data : '';
+    return makeResponse(status, out.headers, base64ToBytes(data));
+  }
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await fetch(url, {
+      method, headers,
+      body: body == null ? undefined : body,
+      signal: ctrl.signal,
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    });
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const outHeaders = {};
+    res.headers.forEach((v, k) => { outHeaders[k] = v; });
+    return makeResponse(res.status, outHeaders, bytes);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function netJSON(url, opts = {}) {
+  const res = await netRequest(url, opts);
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+  if (!res.ok) {
+    const msg = (data && (data.detail || (data.error && (data.error.user_message || data.error.message)) || data.message)) || `HTTP ${res.status}`;
+    const err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+/* 图片统一转成 blob URL：能带 Referer / Authorization，也不受 <img> 的跨域限制 */
+const imageCache = new Map();
+const IMAGE_LIMIT = 160;
+
+export async function netImageURL(url, headers = {}, key = '') {
+  const k = key || url;
+  const hit = imageCache.get(k);
+  if (hit) return hit;
+  const res = await netRequest(url, { headers, timeout: 45000 });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const type = res.headers['content-type'] || 'image/jpeg';
+  const blob = new Blob([await res.arrayBuffer()], { type });
+  const obj = URL.createObjectURL(blob);
+  imageCache.set(k, obj);
+  if (imageCache.size > IMAGE_LIMIT) {
+    const first = imageCache.entries().next().value;
+    if (first) {
+      try { URL.revokeObjectURL(first[1]); } catch (e) { /* 忽略 */ }
+      imageCache.delete(first[0]);
+    }
+  }
+  return obj;
+}
+
+export function clearImageCache() {
+  for (const url of imageCache.values()) {
+    try { URL.revokeObjectURL(url); } catch (e) { /* 忽略 */ }
+  }
+  imageCache.clear();
+}
