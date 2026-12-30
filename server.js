@@ -315,6 +315,54 @@ function airSnapshot(deviceId, hostId) {
   };
 }
 
+/* 隐藏服务的配置信箱：只存"是否开启"和一次性配置包，按目标设备投递 */
+const SECRET_TTL = 10 * 60 * 1000;
+
+function secretDir() {
+  return path.join(airRoot(), 'secret');
+}
+
+function secretAds() {
+  return readJSON(path.join(secretDir(), 'ads.json'), {});
+}
+
+function secretAdSave(deviceId, ad) {
+  const map = secretAds();
+  map[deviceId] = ad;
+  writeJSONAtomic(path.join(secretDir(), 'ads.json'), map);
+}
+
+function secretPeers(selfId) {
+  const map = secretAds();
+  const now = Date.now();
+  const out = [];
+  for (const [id, ad] of Object.entries(map)) {
+    if (!ad || id === selfId) continue;
+    if (now - (ad.at || 0) > SECRET_TTL) continue;
+    out.push({ deviceId: id, ...ad });
+  }
+  return out;
+}
+
+function secretBoxFile(deviceId) {
+  return path.join(secretDir(), `box-${deviceId}.json`);
+}
+
+function secretBoxPush(deviceId, item) {
+  const file = secretBoxFile(deviceId);
+  const list = readJSON(file, []);
+  list.push(item);
+  writeJSONAtomic(file, list.slice(-20));
+}
+
+function secretBoxTake(deviceId) {
+  const file = secretBoxFile(deviceId);
+  const list = readJSON(file, []);
+  if (!list.length) return [];
+  try { fs.unlinkSync(file); } catch (e) { /* 读走即清空 */ }
+  return list;
+}
+
 function lanAddresses() {
   const out = [];
   Object.values(os.networkInterfaces()).forEach((list) => {
@@ -440,6 +488,51 @@ async function handleAir(req, res, pathname, url) {
     if (body.toId !== undefined) manifest.to = idOk(body.toId) ? body.toId : null;
     writeJSONAtomic(file, manifest);
     sendJSON(res, 200, { ok: true });
+    return;
+  }
+
+  if (pathname === '/api/air/secret/advertise' && req.method === 'POST') {
+    const body = await readJSONBody(req, 32 * 1024);
+    if (!idOk(body.deviceId)) { sendJSON(res, 400, { error: 'bad device' }); return; }
+    secretAdSave(body.deviceId, {
+      name: String(body.name || '设备').slice(0, 64),
+      at: Date.now(),
+      features: {
+        comic: !!(body.features && body.features.comic),
+        pixiv: !!(body.features && body.features.pixiv),
+      },
+      comicBase: String(body.comicBase || '').slice(0, 200),
+      pixivReady: !!(body.pixivReady),
+    });
+    sendJSON(res, 200, { ok: true });
+    return;
+  }
+
+  if (pathname === '/api/air/secret/peers') {
+    const asked = String(url.searchParams.get('deviceId') || '');
+    sendJSON(res, 200, { peers: secretPeers(idOk(asked) ? asked : '') });
+    return;
+  }
+
+  if (pathname === '/api/air/secret/send' && req.method === 'POST') {
+    const body = await readJSONBody(req, 256 * 1024);
+    if (!idOk(body.toId) || !idOk(body.fromId)) { sendJSON(res, 400, { error: 'bad id' }); return; }
+    if (!body.payload || typeof body.payload !== 'object') { sendJSON(res, 400, { error: 'empty payload' }); return; }
+    secretBoxPush(body.toId, {
+      at: Date.now(),
+      fromId: body.fromId,
+      fromName: String(body.fromName || '设备').slice(0, 64),
+      kind: String(body.kind || '').slice(0, 32),
+      payload: body.payload,
+    });
+    sendJSON(res, 200, { ok: true });
+    return;
+  }
+
+  if (pathname === '/api/air/secret/inbox') {
+    const asked = String(url.searchParams.get('deviceId') || '');
+    if (!idOk(asked)) { sendJSON(res, 400, { error: 'bad device' }); return; }
+    sendJSON(res, 200, { items: secretBoxTake(asked), peers: secretPeers(asked) });
     return;
   }
 

@@ -6,6 +6,7 @@ const os = require('node:os');
 const http = require('node:http');
 const https = require('node:https');
 const { spawn } = require('node:child_process');
+const { createTools } = require('./secret-tools.cjs');
 
 // AI 上色的 ONNX Runtime 用多线程 WASM，需要 SharedArrayBuffer（桌面版默认放开）
 app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer');
@@ -851,8 +852,12 @@ ipcMain.on('app:hostname', (e) => {
   e.returnValue = os.hostname();
 });
 
+let secretTools = null;
+
 app.whenReady().then(() => {
   app.setAppUserModelId('com.manbox.app');
+  // 隐藏服务的本地能力（Comic 接口服务 / Pixiv 令牌工具），渲染层按需调用
+  try { secretTools = createTools({ app, ipcMain }); } catch (e) { console.error('[tools] 初始化失败：' + e.message); }
   // 老板模式的天气伪装需要读取真实位置；只放行定位，其余权限保持默认
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
     callback(permission === 'geolocation');
@@ -868,6 +873,7 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   stopCore();
   stopSyncServer();
+  if (secretTools) secretTools.stopAll();
 });
 app.on('window-all-closed', () => {
   stopCore();

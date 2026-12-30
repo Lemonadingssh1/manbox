@@ -15,6 +15,9 @@
 <meta name="apple-mobile-web-app-title" content="漫匣" />
 <link rel="stylesheet" href="./assets/css/app.css" />
 <link rel="stylesheet" href="./assets/css/remote.css" />
+<link rel="stylesheet" href="./assets/css/comic.css" />
+<link rel="stylesheet" href="./assets/css/pixiv.css" />
+<link rel="stylesheet" href="./assets/css/tour.css" />
 </head>
 <body data-theme="light" data-motion="on">
 
@@ -231,7 +234,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.6.0 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.6.1 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -433,6 +436,15 @@
           <div class="lan-tasks" id="lan-tasks"></div>
           <pre class="sync-log" id="lan-log" data-i18n="sync.leaveHint">// 等待指令</pre>
         </section>
+
+        <section class="card secret-sync" id="secret-sync-card" hidden>
+          <div class="card-head">
+            <h2>隐藏服务配置</h2>
+            <p>两台设备都开启对应服务时，可以把接口地址、密码与令牌同步过去；对面没填地址也能帮他补上。</p>
+          </div>
+          <div class="secret-sync-rows" id="secret-sync-rows"></div>
+          <p class="hint" id="secret-sync-hint"></p>
+        </section>
       </section>
 
       <!-- 备份与恢复 -->
@@ -500,6 +512,17 @@
         </header>
 
         <div class="cards" id="settings-cards">
+          <section class="card" id="tour-card">
+            <div class="card-head">
+              <h2>新手教程</h2>
+              <p>逐页高亮讲解容易忽略的操作，第一次进入每个页面会自动播放一次。</p>
+            </div>
+            <label class="row">
+              <span class="row-txt"><b>首次进入自动播放</b><i>关掉后不再自动弹出，随时可以点下面的按钮重看。</i></span>
+              <input type="checkbox" id="pref-tour-enabled" class="switch" checked />
+            </label>
+            <div class="tour-list" id="tour-list"></div>
+          </section>
           <section class="card private-only" id="private-settings" hidden>
             <div class="card-head">
               <h2 data-i18n="private.settings">隐私空间</h2>
@@ -818,7 +841,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.6.0</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.6.1</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / macOS / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>

@@ -1,36 +1,78 @@
 /* Pixiv：App API 客户端（OAuth 刷新令牌 + App API）。
-   入口默认隐藏，设置页连点标题解锁后出现。 */
+   页面结构：搜索属于最上级 hero，永远压在最上面；四个主标签（推荐 / 排行 / 最新 / 收藏）
+   排在搜索下面；「关注」做成独立药丸按钮放在标签右侧，进入后整块搜索区隐藏。
+   入口默认隐藏，设置页解锁后由 main.js 调用 initPixivView()。 */
 import { esc, toast, fmtNum } from './ui.js';
 import { getKV, setKV } from './db.js';
 import { netRequest } from './net.js';
-import { openViewer, remoteImage, remoteEmpty, remoteError } from './remote-ui.js';
+import { openViewer, remoteImage, remoteError } from './remote-ui.js';
 
 const CFG_KEY = 'pixiv.cfg';
 const AUTH_KEY = 'pixiv.auth';
+const HINT_KEY = 'pixiv.hint'; // 新手提示只自动弹一次
 const CLIENT_ID = 'MOBrBDS8blbauoSck0ZfDbtuzpyT';
 const CLIENT_SECRET = 'lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj';
 const HASH_SALT = '28c1fdd170a5204386cb1313c7077b34f83e4aaf4aa829ce78c231e05b0bae2c';
 const UA = 'PixivAndroidApp/5.0.155 (Android 10.0; Pixel C)';
 const DEFAULT_API = 'https://app-api.pixiv.net';
 const OAUTH_URL = 'https://oauth.secure.pixiv.net/auth/token';
+const PAGE = 30;
+
+/* 四个主标签：搜索不是标签，它属于最上面的 hero */
+const MAIN_TABS = [
+  ['recommend', '推荐'],
+  ['ranking', '排行'],
+  ['new', '最新'],
+  ['bookmarks', '收藏'],
+];
+
+/* 排行模式：日 / 周 / 月 / 新人为主，其余保留 App API 支持的模式 */
+const RANK_MODES = [
+  ['day', '日榜'],
+  ['week', '周榜'],
+  ['month', '月榜'],
+  ['week_rookie', '新人'],
+  ['week_original', '原创'],
+  ['day_male', '男性向'],
+  ['day_female', '女性向'],
+];
 
 const S = {
   cfg: { apiBase: DEFAULT_API, refreshToken: '', imageProxy: '' },
   auth: { accessToken: '', refreshToken: '', expiresAt: 0, user: null },
-  tab: 'recommend',
+  tab: 'recommend', // recommend | ranking | new | bookmarks | search | follow
+  followMode: 'works', // works 关注的人的最新作品 | users 画师列表
+  followRestrict: 'public', // public | private
+  bookmarkRestrict: 'public',
+  r18: false,
   ranking: 'day',
   contentType: 'illust',
   searchTarget: 'partial_match_for_tags',
   sort: 'date_desc',
   q: '',
+  searchFrom: 'recommend',
   offset: 0,
   list: [],
+  scope: null, // { kind: 'user' | 'related', id, name }
+  detail: null,
   opened: false,
-  scope: null,
+  loading: false,
+  settingsOpen: false,
+  tokenBusy: false,
+  hint: false, // 抽屉的新手自动弹出是否已经用过
 };
 
+let reqSeq = 0;
+
 const shell = () => document.getElementById('pixiv-shell');
+const qs = (sel) => {
+  const el = shell();
+  return el ? el.querySelector(sel) : null;
+};
 const apiBase = () => String(S.cfg.apiBase || DEFAULT_API).replace(/\/+$/, '');
+const myId = () => (S.auth.user && S.auth.user.id) || 0;
+const hasCredential = () => !!(S.auth.refreshToken || S.cfg.refreshToken);
+const tokenTool = () => (window.manbox && window.manbox.pixivToken) || null;
 
 /* ---------- MD5（X-Client-Hash 用） ---------- */
 function md5(input) {
@@ -182,272 +224,844 @@ function proxied(url) {
 function imageOf(item) {
   return proxied((item.image_urls && (item.image_urls.large || item.image_urls.medium)) || '');
 }
+function avatarOf(user) {
+  const urls = (user && user.profile_image_urls) || {};
+  return proxied(urls.px_170x170 || urls.medium || urls.px_16x16 || '');
+}
 
 /* ---------- 骨架 ---------- */
 function renderShell() {
   const el = shell();
   if (!el) return;
   el.innerHTML = `
-    <header class="remote-head">
-      <div class="remote-head-txt">
-        <h1>Pixiv</h1>
-        <p class="sub" id="pixiv-status">未登录</p>
+    <div class="px">
+      <section class="px-hero" id="px-hero">
+        <div class="px-hero-top">
+          <div class="px-brand">
+            <span class="px-mark" aria-hidden="true">P</span>
+            <div class="px-brand-txt">
+              <b>Pixiv</b>
+              <i id="px-account-sub">未登录</i>
+            </div>
+          </div>
+          <div class="px-hero-side">
+            <span class="px-account">
+              <span class="px-avatar"><img id="px-account-img" alt="" hidden /><i id="px-account-letter">P</i></span>
+              <span class="px-account-name" id="px-account-name">未登录</span>
+            </span>
+            <button class="px-icon-btn" type="button" data-p="settings" aria-label="接口设置" title="接口设置">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.1 14.6a1.5 1.5 0 0 0 .3 1.65l.05.06a1.8 1.8 0 1 1-2.55 2.55l-.06-.05a1.5 1.5 0 0 0-1.65-.3 1.5 1.5 0 0 0-.9 1.37V20a1.8 1.8 0 1 1-3.6 0v-.1a1.5 1.5 0 0 0-.98-1.37 1.5 1.5 0 0 0-1.65.3l-.06.05A1.8 1.8 0 1 1 4.5 16.3l.05-.06a1.5 1.5 0 0 0 .3-1.65 1.5 1.5 0 0 0-1.37-.9H3.4a1.8 1.8 0 1 1 0-3.6h.1a1.5 1.5 0 0 0 1.37-.98 1.5 1.5 0 0 0-.3-1.65L4.5 7.4A1.8 1.8 0 1 1 7.06 4.85l.05.05a1.5 1.5 0 0 0 1.65.3h.07a1.5 1.5 0 0 0 .9-1.37V3.7a1.8 1.8 0 1 1 3.6 0v.1a1.5 1.5 0 0 0 .9 1.37 1.5 1.5 0 0 0 1.65-.3l.06-.05a1.8 1.8 0 1 1 2.55 2.55l-.05.06a1.5 1.5 0 0 0-.3 1.65v.07a1.5 1.5 0 0 0 1.37.9h.1a1.8 1.8 0 1 1 0 3.6h-.1a1.5 1.5 0 0 0-1.37.9z" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <form class="px-search" id="px-search-form" autocomplete="off" role="search">
+          <svg class="px-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+            <circle cx="11" cy="11" r="6.4" /><path d="m15.8 15.8 4.2 4.2" stroke-linecap="round" />
+          </svg>
+          <input id="px-q" type="search" placeholder="搜索作品、标签或画师" spellcheck="false" autocomplete="off" />
+          <button class="px-search-btn" type="submit">搜索</button>
+        </form>
+        <div class="px-filters">
+          <div class="px-seg" data-seg="r18">
+            <button type="button" data-r18="0" class="is-on">全部</button>
+            <button type="button" data-r18="1">R18</button>
+          </div>
+          <span class="px-filters-sep" aria-hidden="true"></span>
+          <div class="px-seg" data-seg="kind">
+            <button type="button" data-kind="illust" class="is-on">插画</button>
+            <button type="button" data-kind="manga">漫画</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="px-drawer" id="px-drawer" hidden>
+        <div class="px-veil" data-p="settings-close" aria-hidden="true"></div>
+        <aside class="px-panel" id="pixiv-cfg" role="dialog" aria-modal="true" aria-label="接口设置">
+        <div class="px-panel-head">
+          <div>
+            <b>接口设置</b>
+            <span>App API 直连，桌面版与手机 App 可用</span>
+          </div>
+          <button class="px-icon-btn" type="button" data-p="settings-close" aria-label="收起设置">✕</button>
+        </div>
+
+        <div class="px-acct-card">
+          <span class="px-avatar is-lg"><img id="px-cfg-img" alt="" hidden /><i id="px-cfg-letter">P</i></span>
+          <div class="px-acct-txt">
+            <b id="px-cfg-name">未登录</b>
+            <i id="px-cfg-uid">填入 refresh_token 后开始</i>
+          </div>
+          <button class="btn sm ghost" type="button" data-p="logout">退出登录</button>
+        </div>
+
+        <div class="px-field">
+          <label for="pixiv-token">Refresh Token</label>
+          <div class="px-input">
+            <input id="pixiv-token" type="password" spellcheck="false" autocomplete="off" placeholder="Pixiv 登录后的 refresh_token" />
+            <button class="px-eye" type="button" data-p="toggle-token">显示</button>
+          </div>
+        </div>
+
+        <div class="px-field-row">
+          <div class="px-field">
+            <label for="pixiv-api">API 地址</label>
+            <input id="pixiv-api" type="url" spellcheck="false" placeholder="${DEFAULT_API}" />
+          </div>
+          <div class="px-field">
+            <label for="pixiv-imgproxy">图片代理（可选）</label>
+            <input id="pixiv-imgproxy" type="text" spellcheck="false" placeholder="https://your-proxy/?url=" />
+          </div>
+        </div>
+
+        <div class="px-tool">
+          <div class="px-tool-head">
+            <b>获取 Refresh Token</b>
+            <span class="px-tag is-off" id="px-tool-badge">检测中</span>
+          </div>
+          <ol class="px-tool-steps" id="px-tool-steps">
+            <li><b>在电脑上运行</b> pixiv-token-tool（本项目集成的本地工具）</li>
+            <li><b>浏览器登录</b> 你的 Pixiv 账号，等工具把 token 取回来</li>
+            <li><b>复制 refresh_token</b>，粘贴到上面的输入框</li>
+          </ol>
+          <div class="px-tool-actions">
+            <button class="btn sm accent" type="button" data-p="token-run" id="px-token-run" hidden>一键获取</button>
+            <span class="px-tool-state" id="px-tool-state">检测本地工具…</span>
+          </div>
+          <pre class="px-tool-log" id="px-tool-log" hidden></pre>
+        </div>
+
+        <div class="px-panel-actions">
+          <button class="btn accent" type="button" data-p="save">保存并登录</button>
+          <p class="px-hint">浏览器直接访问 pixiv 会被跨域拦住；桌面版和手机 App 可以直连。</p>
+        </div>
+        </aside>
       </div>
-      <div class="page-actions">
-        <button class="btn sm" type="button" data-p="cfg">接口设置</button>
-        <button class="btn sm" type="button" data-p="reload">刷新</button>
+
+      <div class="px-tabs">
+        <div class="px-tabs-main" role="tablist">
+          ${MAIN_TABS.map(([k, l]) => `<button type="button" data-tab="${k}">${l}</button>`).join('')}
+        </div>
+        <span class="px-tabs-sep" aria-hidden="true"></span>
+        <button class="px-follow-pill" type="button" data-p="follow" id="px-follow-pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M15 19.5v-1.7a3.5 3.5 0 0 0-3.5-3.5H6.5A3.5 3.5 0 0 0 3 17.8v1.7" /><circle cx="9" cy="7.6" r="3.4" /><path d="M18 7.6v6M21 10.6h-6" />
+          </svg>
+          <span>关注</span>
+        </button>
       </div>
-    </header>
-    <div class="remote-cfg" id="pixiv-cfg" hidden>
-      <div class="remote-cfg-grid">
-        <label class="is-wide"><span>Refresh Token</span><input id="pixiv-token" type="password" spellcheck="false" autocomplete="off" placeholder="Pixiv 登录后的 refresh_token" /></label>
-        <label><span>API 地址</span><input id="pixiv-api" type="url" spellcheck="false" placeholder="${DEFAULT_API}" /></label>
-        <label><span>图片代理（可选）</span><input id="pixiv-imgproxy" type="text" spellcheck="false" placeholder="https://your-proxy/?url=" /></label>
+
+      <div class="px-sub" id="px-sub" hidden></div>
+      <div class="px-body" id="px-body"></div>
+      <div class="px-pager" id="px-pager" hidden>
+        <button class="px-page-btn" type="button" data-p="prev" id="px-prev">上一页</button>
+        <span class="px-page-idx">第 <b id="px-idx">1</b> 页</span>
+        <button class="px-page-btn" type="button" data-p="next" id="px-next">下一页</button>
       </div>
-      <div class="remote-cfg-actions">
-        <button class="btn sm accent" type="button" data-p="save">保存并登录</button>
-        <span class="hint" id="pixiv-cfg-hint">浏览器直接访问 pixiv 会被跨域拦住；桌面版和手机 App 可以直连。</span>
-      </div>
-    </div>
-    <div class="remote-tabs" id="pixiv-tabs">
-      <button type="button" data-tab="recommend" class="is-on">推荐</button>
-      <button type="button" data-tab="ranking">排行</button>
-      <button type="button" data-tab="new">最新</button>
-      <button type="button" data-tab="search">搜索</button>
-      <button type="button" data-tab="bookmarks">收藏</button>
-      <button type="button" data-tab="follow">关注</button>
-    </div>
-    <div class="remote-toolbar" id="pixiv-toolbar"></div>
-    <div class="remote-body" id="pixiv-body"></div>
-    <div class="remote-pager" id="pixiv-pager" hidden>
-      <button class="btn sm" type="button" data-p="prev">上一页</button>
-      <span id="pixiv-page">1</span>
-      <button class="btn sm" type="button" data-p="next">下一页</button>
-    </div>
-    <div class="remote-detail" id="pixiv-detail" hidden></div>`;
+      <div class="remote-detail" id="pixiv-detail" hidden></div>
+    </div>`;
   bindShell();
   fillConfig();
+  paintAccount();
+  paintTokenTool();
 }
 
+/* 事件全部委托到 #pixiv-shell，列表 / 详情重绘后不用重新绑事件 */
 function bindShell() {
   const el = shell();
+  if (!el) return;
   el.addEventListener('click', (e) => {
-    const act = e.target.closest('[data-p]');
-    if (act) {
-      const name = act.dataset.p;
-      if (name === 'cfg') {
-        const box = document.getElementById('pixiv-cfg');
-        box.hidden = !box.hidden;
-        if (!box.hidden) document.getElementById('pixiv-token').focus();
-        return;
-      }
-      if (name === 'save') return saveConfig();
-      if (name === 'reload') return reload(true);
-      if (name === 'prev' && S.offset > 0) { S.offset = Math.max(0, S.offset - 30); return loadList(); }
-      if (name === 'next') { S.offset += 30; return loadList(); }
-      if (name === 'back') { S.scope = null; S.offset = 0; S.tab = 'recommend'; syncTabs(); renderToolbar(); return loadList(); }
-    }
-    const tab = e.target.closest('[data-tab]');
-    if (tab) {
-      S.tab = tab.dataset.tab;
-      S.scope = null;
-      S.offset = 0;
-      syncTabs();
-      renderToolbar();
-      loadList();
-      return;
-    }
-    const card = e.target.closest('.pixiv-card[data-id]');
-    if (card) return openDetail(card.dataset.id);
+    const actEl = e.target.closest('[data-p]');
+    if (actEl) { onAction(actEl.dataset.p, actEl); return; }
+    const tabEl = e.target.closest('[data-tab]');
+    if (tabEl) { switchTab(tabEl.dataset.tab); return; }
+    const r18El = e.target.closest('[data-r18]');
+    if (r18El) { setR18(r18El.dataset.r18 === '1'); return; }
+    const kindEl = e.target.closest('[data-kind]');
+    if (kindEl) { S.contentType = kindEl.dataset.kind; S.offset = 0; paintSeg(); loadList(); return; }
+    const rankEl = e.target.closest('[data-rank]');
+    if (rankEl) { S.ranking = rankEl.dataset.rank; S.offset = 0; renderSub(); loadList(); return; }
+    const fmodeEl = e.target.closest('[data-fmode]');
+    if (fmodeEl) { S.followMode = fmodeEl.dataset.fmode; S.offset = 0; renderSub(); loadList(); return; }
+    const frEl = e.target.closest('[data-frestrict]');
+    if (frEl) { S.followRestrict = frEl.dataset.frestrict; S.offset = 0; renderSub(); loadList(); return; }
+    const brEl = e.target.closest('[data-brestrict]');
+    if (brEl) { S.bookmarkRestrict = brEl.dataset.brestrict; S.offset = 0; renderSub(); loadList(); return; }
+    const userEl = e.target.closest('[data-uid]');
+    if (userEl) { openArtist(userEl.dataset.uid, userEl.dataset.uname || ''); return; }
+    const cardEl = e.target.closest('.px-card[data-id]');
+    if (cardEl) { openDetail(cardEl.dataset.id); return; }
   });
   el.addEventListener('submit', (e) => {
+    if (e.target.id !== 'px-search-form') return;
     e.preventDefault();
-    if (e.target.id === 'pixiv-search-form') {
-      S.q = document.getElementById('pixiv-q').value.trim();
-      S.offset = 0;
-      loadList();
-    }
+    submitSearch();
   });
   el.addEventListener('change', (e) => {
-    if (e.target.id === 'pixiv-ranking') { S.ranking = e.target.value; S.offset = 0; loadList(); }
-    if (e.target.id === 'pixiv-kind') { S.contentType = e.target.value; S.offset = 0; loadList(); }
-    if (e.target.id === 'pixiv-target') { S.searchTarget = e.target.value; }
-    if (e.target.id === 'pixiv-sort') { S.sort = e.target.value; }
+    if (e.target.id === 'px-target') { S.searchTarget = e.target.value; S.offset = 0; loadList(); }
+    if (e.target.id === 'px-sort') { S.sort = e.target.value; S.offset = 0; loadList(); }
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const card = e.target.closest('.px-card[data-id]');
+    if (card) {
+      e.preventDefault();
+      openDetail(card.dataset.id);
+      return;
+    }
+    const author = e.target.closest('.px-detail-author[data-uid]');
+    if (author) {
+      e.preventDefault();
+      openArtist(author.dataset.uid, author.dataset.uname || '');
+    }
   });
 }
 
+function onAction(name, el) {
+  switch (name) {
+    case 'settings': toggleSettings(); break;
+    case 'settings-close': toggleSettings(false); break;
+    case 'save': saveConfig(); break;
+    case 'logout': logout(); break;
+    case 'toggle-token': toggleTokenVisible(el); break;
+    case 'token-run': runTokenTool(el); break;
+    case 'follow': openFollow(); break;
+    case 'back': goBack(); break;
+    case 'retry': loadList(); break;
+    case 'prev': if (S.offset > 0) { S.offset = Math.max(0, S.offset - PAGE); loadList(); } break;
+    case 'next': S.offset += PAGE; loadList(); break;
+    case 'detail-close': closeDetail(); break;
+    case 'read': readDetail(); break;
+    case 'bookmark': toggleBookmark(el); break;
+    case 'related': openRelated(); break;
+    case 'author': openAuthorFromDetail(); break;
+    case 'ugoira': downloadUgoira(el); break;
+    default: break;
+  }
+}
+
+/* ---------- 头部 / 设置 ---------- */
 function fillConfig() {
-  const t = document.getElementById('pixiv-token');
-  const a = document.getElementById('pixiv-api');
-  const p = document.getElementById('pixiv-imgproxy');
+  const t = qs('#pixiv-token');
+  const a = qs('#pixiv-api');
+  const p = qs('#pixiv-imgproxy');
   if (t) t.value = S.cfg.refreshToken || S.auth.refreshToken || '';
   if (a) a.value = S.cfg.apiBase || DEFAULT_API;
   if (p) p.value = S.cfg.imageProxy || '';
 }
 
-function status(text, bad = false) {
-  const el = document.getElementById('pixiv-status');
+function paintAccount() {
+  const user = S.auth.user;
+  const name = user ? (user.name || user.account || `uid ${user.id}`) : '';
+  const letter = (name || 'P').slice(0, 1).toUpperCase();
+  const url = user ? avatarOf(user) : '';
+
+  const img = qs('#px-account-img');
+  const letterEl = qs('#px-account-letter');
+  const nameEl = qs('#px-account-name');
+  if (nameEl) nameEl.textContent = name || '未登录';
+  if (letterEl) letterEl.textContent = letter;
+  if (img) {
+    img.hidden = !url;
+    if (url) remoteImage(img, url, imageHeaders(), 'u:' + user.id);
+  }
+
+  const cimg = qs('#px-cfg-img');
+  const cletter = qs('#px-cfg-letter');
+  const cname = qs('#px-cfg-name');
+  const cuid = qs('#px-cfg-uid');
+  if (cletter) cletter.textContent = letter;
+  if (cname) cname.textContent = name || '未登录';
+  if (cuid) cuid.textContent = user ? `uid ${user.id}` : (hasCredential() ? '有刷新令牌，还没验证' : '填入 refresh_token 后开始');
+  if (cimg) {
+    cimg.hidden = !url;
+    if (url) remoteImage(cimg, url, imageHeaders(), 'u:' + user.id);
+  }
+  paintStatus();
+}
+
+function paintStatus(text, bad = false) {
+  const el = qs('#px-account-sub');
   if (!el) return;
-  el.textContent = text;
-  el.classList.toggle('is-error', bad);
+  const user = S.auth.user;
+  const fallback = user
+    ? `已登录 · ${user.name || user.account || 'uid ' + user.id}`
+    : (hasCredential() ? '待登录' : '未登录');
+  el.textContent = text || fallback;
+  el.classList.toggle('is-error', !!bad);
+  el.classList.toggle('is-on', !!user && !bad);
 }
 
-function syncTabs() {
-  shell().querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('is-on', b.dataset.tab === S.tab));
+function toggleSettings(force) {
+  const drawer = qs('#px-drawer');
+  if (!drawer) return;
+  const open = typeof force === 'boolean' ? force : drawer.hidden;
+  drawer.hidden = !open;
+  S.settingsOpen = open;
+  const btn = qs('[data-p="settings"]');
+  if (btn) {
+    btn.classList.toggle('is-on', open);
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  if (!open) return;
+  fillConfig();
+  paintTokenTool();
 }
 
-function renderToolbar() {
-  const box = document.getElementById('pixiv-toolbar');
-  if (!box) return;
+function toggleTokenVisible(btn) {
+  const input = qs('#pixiv-token');
+  if (!input) return;
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  btn.textContent = show ? '隐藏' : '显示';
+}
+
+function paintSeg() {
+  const r18 = qs('[data-seg="r18"]');
+  if (r18) r18.querySelectorAll('[data-r18]').forEach((b) => b.classList.toggle('is-on', (b.dataset.r18 === '1') === S.r18));
+  const kind = qs('[data-seg="kind"]');
+  if (kind) kind.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('is-on', b.dataset.kind === S.contentType));
+}
+
+function setR18(on) {
+  if (S.r18 === on) return;
+  S.r18 = on;
+  S.offset = 0;
+  paintSeg();
+  renderSub();
+  loadList();
+}
+
+/* ---------- 标签 / 二级栏 ---------- */
+function syncUI() {
+  const hero = qs('#px-hero');
+  if (hero) hero.hidden = S.tab === 'follow';
+  const tabs = qs('.px-tabs-main');
+  if (tabs) tabs.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('is-on', b.dataset.tab === S.tab));
+  const pill = qs('#px-follow-pill');
+  if (pill) pill.classList.toggle('is-on', S.tab === 'follow');
+  const input = qs('#px-q');
+  if (input && document.activeElement !== input) input.value = S.q;
+  paintSeg();
+  renderSub();
+}
+
+function renderSub() {
+  const sub = qs('#px-sub');
+  if (!sub) return;
+  const rows = [];
   if (S.scope) {
-    box.innerHTML = `<div class="remote-chips"><button type="button" class="remote-chip" data-p="back">← 返回</button><span class="remote-scope">${esc(S.scope.label || '')}</span></div>`;
+    const label = S.scope.name || (S.scope.kind === 'related' ? '相关作品' : '画师作品');
+    const tag = S.scope.kind === 'related' ? '相关作品' : '画师作品';
+    rows.push(`<div class="px-sub-row">
+      <button class="px-back" type="button" data-p="back">← 返回</button>
+      <span class="px-sub-title">${esc(label)}</span>
+      <span class="px-sub-tag">${tag}</span>
+    </div>`);
+  } else if (S.tab === 'follow') {
+    rows.push(`<div class="px-sub-row">
+      <div class="px-seg" data-seg="fmode">
+        <button type="button" data-fmode="works" class="${S.followMode === 'works' ? 'is-on' : ''}">最新作品</button>
+        <button type="button" data-fmode="users" class="${S.followMode === 'users' ? 'is-on' : ''}">画师</button>
+      </div>
+      <span class="px-filters-sep" aria-hidden="true"></span>
+      <div class="px-seg" data-seg="frestrict">
+        <button type="button" data-frestrict="public" class="${S.followRestrict === 'public' ? 'is-on' : ''}">公开</button>
+        <button type="button" data-frestrict="private" class="${S.followRestrict === 'private' ? 'is-on' : ''}">私密</button>
+      </div>
+      <span class="px-sub-tag">${S.followMode === 'works' ? '关注的人最近发的作品' : '关注中的画师'}</span>
+    </div>`);
+  } else if (S.tab === 'ranking') {
+    rows.push(`<div class="px-sub-row"><div class="px-chips">${
+      RANK_MODES.map(([k, l]) => `<button type="button" data-rank="${k}" class="${S.ranking === k ? 'is-on' : ''}">${l}</button>`).join('')
+    }</div></div>`);
+  } else if (S.tab === 'bookmarks') {
+    rows.push(`<div class="px-sub-row">
+      <div class="px-seg" data-seg="brestrict">
+        <button type="button" data-brestrict="public" class="${S.bookmarkRestrict === 'public' ? 'is-on' : ''}">公开</button>
+        <button type="button" data-brestrict="private" class="${S.bookmarkRestrict === 'private' ? 'is-on' : ''}">私密</button>
+      </div>
+      <span class="px-sub-tag">我的收藏夹</span>
+    </div>`);
+  } else if (S.tab === 'search') {
+    rows.push(`<div class="px-sub-row">
+      <button class="px-back" type="button" data-p="back">← 返回</button>
+      <span class="px-sub-title">搜索「${esc(S.q)}」</span>
+    </div>
+    <div class="px-sub-row">
+      <label class="px-select"><select id="px-target">${
+        [['partial_match_for_tags', '标签（部分匹配）'], ['exact_match_for_tags', '标签（精确）'], ['title_and_caption', '标题与说明']]
+          .map(([v, l]) => `<option value="${v}"${S.searchTarget === v ? ' selected' : ''}>${l}</option>`).join('')
+      }</select></label>
+      <label class="px-select"><select id="px-sort">${
+        [['date_desc', '最新发布'], ['date_asc', '最早发布'], ['popular_desc', '热门优先']]
+          .map(([v, l]) => `<option value="${v}"${S.sort === v ? ' selected' : ''}>${l}</option>`).join('')
+      }</select></label>
+    </div>`);
+  }
+  sub.innerHTML = rows.join('');
+  sub.hidden = rows.length === 0;
+}
+
+function switchTab(tab) {
+  if (S.tab === tab && !S.scope) return;
+  if (S.tab !== 'search' && S.tab !== 'follow') S.searchFrom = S.tab;
+  S.tab = tab;
+  S.scope = null;
+  S.offset = 0;
+  syncUI();
+  loadList();
+}
+
+function openFollow() {
+  if (S.tab === 'follow' && !S.scope) return;
+  if (S.tab !== 'search' && S.tab !== 'follow') S.searchFrom = S.tab;
+  S.tab = 'follow';
+  S.scope = null;
+  S.offset = 0;
+  syncUI();
+  loadList();
+}
+
+function submitSearch() {
+  const input = qs('#px-q');
+  const word = ((input && input.value) || '').trim();
+  if (!word) {
+    toast('输入关键词再搜索');
+    if (input) input.focus();
     return;
   }
-  if (S.tab === 'ranking') {
-    box.innerHTML = `<div class="remote-search"><select id="pixiv-ranking">${
-      [['day','日榜'],['week','周榜'],['month','月榜'],['day_male','男性向'],['day_female','女性向'],['week_original','原创'],['week_rookie','新人'],['day_ai','AI 日榜'],['day_r18','R-18 日榜'],['week_r18','R-18 周榜']]
-        .map(([v, l]) => `<option value="${v}"${S.ranking === v ? ' selected' : ''}>${l}</option>`).join('')}
-    </select></div>`;
-    return;
-  }
-  if (S.tab === 'new') {
-    box.innerHTML = `<div class="remote-search"><select id="pixiv-kind">
-      <option value="illust"${S.contentType === 'illust' ? ' selected' : ''}>插画</option>
-      <option value="manga"${S.contentType === 'manga' ? ' selected' : ''}>漫画</option>
-    </select></div>`;
+  if (S.tab !== 'search' && S.tab !== 'follow') S.searchFrom = S.tab;
+  S.q = word;
+  S.tab = 'search';
+  S.scope = null;
+  S.offset = 0;
+  syncUI();
+  loadList();
+}
+
+function goBack() {
+  if (S.scope) {
+    S.scope = null;
+    S.offset = 0;
+    syncUI();
+    loadList();
     return;
   }
   if (S.tab === 'search') {
-    box.innerHTML = `<form class="remote-search" id="pixiv-search-form">
-      <input id="pixiv-q" type="search" value="${esc(S.q)}" placeholder="搜索插画 / 漫画" autocomplete="off" />
-      <select id="pixiv-target">
-        <option value="partial_match_for_tags"${S.searchTarget === 'partial_match_for_tags' ? ' selected' : ''}>标签（部分匹配）</option>
-        <option value="exact_match_for_tags"${S.searchTarget === 'exact_match_for_tags' ? ' selected' : ''}>标签（精确）</option>
-        <option value="title_and_caption"${S.searchTarget === 'title_and_caption' ? ' selected' : ''}>标题与说明</option>
-      </select>
-      <select id="pixiv-sort">
-        <option value="date_desc"${S.sort === 'date_desc' ? ' selected' : ''}>最新</option>
-        <option value="date_asc"${S.sort === 'date_asc' ? ' selected' : ''}>最早</option>
-        <option value="popular_desc"${S.sort === 'popular_desc' ? ' selected' : ''}>热门</option>
-      </select>
-      <button class="btn sm accent" type="submit">搜索</button>
-    </form>`;
-    return;
-  }
-  box.innerHTML = '';
-}
-
-/* ---------- 列表 ---------- */
-async function reload(showHint = false) {
-  if (!S.auth.accessToken && !S.auth.refreshToken && !S.cfg.refreshToken) {
-    status('未登录');
-    document.getElementById('pixiv-cfg').hidden = false;
-    renderBody(remoteEmpty('填好 refresh_token 后就能浏览 Pixiv。'));
-    return;
-  }
-  try {
-    status('登录中…');
-    await ensureToken();
-    const user = S.auth.user;
-    status(user ? `已登录 · ${user.name || user.account}` : '已连接');
-    S.opened = true;
-    renderToolbar();
-    await loadList();
-    if (showHint) toast('已刷新', 1400);
-  } catch (err) {
-    status('未登录', true);
-    renderBody(remoteError(err));
-    document.getElementById('pixiv-cfg').hidden = false;
-    if (showHint) document.getElementById('pixiv-cfg-hint').textContent = err.message || String(err);
+    S.tab = S.searchFrom || 'recommend';
+    S.offset = 0;
+    syncUI();
+    loadList();
   }
 }
 
-async function saveConfig() {
-  const next = {
-    refreshToken: document.getElementById('pixiv-token').value.trim(),
-    apiBase: document.getElementById('pixiv-api').value.trim() || DEFAULT_API,
-    imageProxy: document.getElementById('pixiv-imgproxy').value.trim(),
-  };
-  if (!next.refreshToken && !S.auth.refreshToken) {
-    toast('先填 refresh_token');
-    return;
-  }
-  S.cfg = next;
-  await setKV(CFG_KEY, next);
-  if (next.refreshToken) {
-    S.auth = { ...S.auth, refreshToken: next.refreshToken, accessToken: '', expiresAt: 0 };
-    await setKV(AUTH_KEY, S.auth).catch(() => {});
-  }
-  document.getElementById('pixiv-cfg').hidden = true;
+function openArtist(id, name) {
+  if (!id) return;
+  S.scope = { kind: 'user', id: String(id), name: name || '' };
   S.offset = 0;
-  S.scope = null;
-  await reload(true);
+  syncUI();
+  loadList();
+}
+
+/* ---------- 数据 ---------- */
+function applyR18(items) {
+  if (!S.r18) return items;
+  return items.filter((it) => Number(it.x_restrict) > 0);
+}
+
+function pageInfo(data, items) {
+  if (data && Object.prototype.hasOwnProperty.call(data, 'next_url')) return !!data.next_url;
+  return items.length >= PAGE;
+}
+
+async function fetchIllustPage() {
+  if (S.scope) {
+    if (S.scope.kind === 'related') {
+      const d = await apiGet('/v2/illust/related', { illust_id: S.scope.id, filter: 'for_ios' });
+      return { items: (d && d.illusts) || [], more: false };
+    }
+    const d = await apiGet('/v1/user/illusts', { user_id: S.scope.id, type: S.contentType, filter: 'for_ios', offset: S.offset });
+    const items = (d && d.illusts) || [];
+    return { items, more: pageInfo(d, items) };
+  }
+  if (S.tab === 'recommend') {
+    const d = await apiGet('/v1/illust/recommended', { content_type: S.contentType, include_ranking_label: 'true', filter: 'for_ios', offset: S.offset });
+    const items = (d && d.illusts) || [];
+    return { items, more: pageInfo(d, items) };
+  }
+  if (S.tab === 'ranking') {
+    const d = await apiGet('/v1/illust/ranking', { mode: S.ranking, filter: 'for_ios', offset: S.offset });
+    const items = (d && d.illusts) || [];
+    return { items, more: pageInfo(d, items) };
+  }
+  if (S.tab === 'new') {
+    // 最新接口不支持 offset：翻页直接停在第一页，不再发请求
+    if (S.offset > 0) return { items: [], more: false };
+    const d = await apiGet('/v1/illust/new', { content_type: S.contentType, filter: 'for_ios' });
+    return { items: (d && d.illusts) || [], more: false };
+  }
+  if (S.tab === 'bookmarks') {
+    if (!myId()) throw new Error('登录信息里没有用户 ID，重新登录一次');
+    const d = await apiGet('/v1/user/bookmarks/illust', { user_id: myId(), restrict: S.bookmarkRestrict, filter: 'for_ios', offset: S.offset });
+    const items = (d && d.illusts) || [];
+    return { items, more: pageInfo(d, items) };
+  }
+  if (S.tab === 'search') return searchPage();
+  if (S.tab === 'follow') return followWorksPage();
+  return { items: [], more: false };
+}
+
+async function searchPage() {
+  const base = {
+    word: S.q,
+    search_target: S.searchTarget,
+    sort: S.sort,
+    filter: 'for_ios',
+    merge_plain_keyword_results: 'true',
+    offset: S.offset,
+  };
+  let d = null;
+  try {
+    d = await apiGet('/v1/search/illust', { ...base, mode: S.r18 ? 'r18' : 'safe' });
+  } catch (err) {
+    // 有的版本不认 mode 参数，退回不带 mode 的请求，R18 交给本地过滤
+    d = await apiGet('/v1/search/illust', base);
+  }
+  const items = (d && d.illusts) || [];
+  return { items, more: pageInfo(d, items) };
+}
+
+async function followWorksPage() {
+  const params = { restrict: S.followRestrict, filter: 'for_ios', offset: S.offset };
+  let d = null;
+  try {
+    d = await apiGet('/v1/illust/follow', params);
+  } catch (err) {
+    d = await apiGet('/v2/illust/follow', params);
+  }
+  const items = (d && d.illusts) || [];
+  return { items, more: pageInfo(d, items) };
+}
+
+async function followUsersPage() {
+  if (!myId()) throw new Error('登录信息里没有用户 ID，重新登录一次');
+  const d = await apiGet('/v1/user/following', { user_id: myId(), restrict: S.followRestrict, offset: S.offset });
+  const items = (d && d.users) || [];
+  return { items, more: pageInfo(d, items) };
+}
+
+/* ---------- 列表渲染 ---------- */
+function renderSkeleton(n = 12) {
+  const body = qs('#px-body');
+  if (!body) return;
+  const one = '<div class="px-card is-skeleton"><div class="px-cover"></div><span class="px-skel-line"></span><span class="px-skel-line is-short"></span></div>';
+  body.innerHTML = `<div class="px-grid">${Array.from({ length: n }, () => one).join('')}</div>`;
+}
+
+function renderCards(items) {
+  const body = qs('#px-body');
+  if (!body) return;
+  body.innerHTML = `<div class="px-grid">${items.map(cardHtml).join('')}</div>`;
+  const imgs = body.querySelectorAll('.px-card img');
+  items.forEach((item, i) => remoteImage(imgs[i], imageOf(item), imageHeaders(), 'p:' + item.id));
+}
+
+function cardHtml(item) {
+  const r18 = Number(item.x_restrict) > 0;
+  const ugoira = item.type === 'ugoira' || Number(item.illust_type) === 2;
+  return `<article class="px-card" data-id="${item.id}" tabindex="0" role="button" aria-label="${esc(item.title || '无题')}">
+    <div class="px-cover">
+      <img alt="" />
+      ${r18 ? '<span class="px-badge is-r18">R-18</span>' : ''}
+      ${ugoira ? '<span class="px-badge is-ugoira">动图</span>' : ''}
+      ${Number(item.page_count) > 1 ? `<span class="px-badge is-count">${item.page_count}P</span>` : ''}
+    </div>
+    <b class="px-card-title">${esc(item.title || '无题')}</b>
+    <div class="px-card-meta">
+      <span class="px-card-user">${esc((item.user && item.user.name) || '')}</span>
+      <span class="px-card-like">♥ ${fmtNum(item.total_bookmarks || 0)}</span>
+    </div>
+  </article>`;
+}
+
+function renderUsers(items) {
+  const body = qs('#px-body');
+  if (!body) return;
+  const badge = S.followRestrict === 'private' ? '私密关注' : '公开关注';
+  body.innerHTML = `<div class="px-users">${items.map((row) => {
+    const user = (row && row.user) || row || {};
+    const name = user.name || user.account || `uid ${user.id}`;
+    return `<button class="px-user" type="button" data-uid="${user.id}" data-uname="${esc(name)}">
+      <span class="px-avatar"><img alt="" /><i>${esc((name || 'P').slice(0, 1).toUpperCase())}</i></span>
+      <span class="px-user-txt"><b>${esc(name)}</b><i>@${esc(user.account || '')}</i></span>
+      <span class="px-tag ${S.followRestrict === 'private' ? 'is-private' : ''}">${badge}</span>
+      <span class="px-user-go" aria-hidden="true">›</span>
+    </button>`;
+  }).join('')}</div>`;
+  const imgs = body.querySelectorAll('.px-user img');
+  items.forEach((row, i) => {
+    const user = (row && row.user) || row || {};
+    const url = avatarOf(user);
+    if (url) remoteImage(imgs[i], url, imageHeaders(), 'u:' + user.id);
+  });
+}
+
+function renderEmpty(title, hint) {
+  const body = qs('#px-body');
+  if (!body) return;
+  body.innerHTML = `<div class="px-state">
+    <span class="px-state-mark" aria-hidden="true">P</span>
+    <b>${esc(title)}</b>
+    ${hint ? `<p>${esc(hint)}</p>` : ''}
+  </div>`;
+}
+
+function renderError(err) {
+  const body = qs('#px-body');
+  if (!body) return;
+  body.innerHTML = `<div class="px-state is-error">
+    <span class="px-state-mark" aria-hidden="true">!</span>
+    <b>没能拿到数据</b>
+    <p>${esc(err && err.message ? err.message : String(err))}</p>
+    <button class="px-btn" type="button" data-p="retry">重试</button>
+  </div>`;
+}
+
+function setPager(visible, more) {
+  const pager = qs('#px-pager');
+  if (!pager) return;
+  pager.hidden = !visible;
+  const idx = qs('#px-idx');
+  if (idx) idx.textContent = String(Math.floor(S.offset / PAGE) + 1);
+  const prev = qs('#px-prev');
+  const next = qs('#px-next');
+  if (prev) prev.disabled = S.offset <= 0;
+  if (next) next.disabled = !more;
+}
+
+function emptyText() {
+  if (S.scope) return S.scope.kind === 'related' ? '没有相关作品' : '这位画师这里没有作品';
+  if (S.tab === 'search') return S.r18 ? '没有匹配的 R-18 作品' : `没有搜到「${S.q}」`;
+  if (S.tab === 'follow') {
+    if (S.followMode === 'users') return S.followRestrict === 'private' ? '还没有私密关注的画师' : '还没有关注的画师';
+    return S.followRestrict === 'private' ? '私密关注的人最近没有更新' : '关注的人最近没有更新';
+  }
+  if (S.r18) return '这里没有 R18 作品';
+  if (S.tab === 'bookmarks') return S.bookmarkRestrict === 'private' ? '私密收藏夹是空的' : '公开收藏夹是空的';
+  return '暂时没有内容';
+}
+
+function emptyHint() {
+  if (S.r18) return '切到「全部」看看，或者换个关键词。';
+  if (S.tab === 'follow' && S.followRestrict === 'private') return '私密关注的画师不会出现在公开列表里，切到「公开」再试。';
+  return '';
 }
 
 async function loadList() {
   if (!S.opened) return reload();
-  const body = document.getElementById('pixiv-body');
-  body.innerHTML = '<div class="remote-loading"><i></i></div>';
-  const pager = document.getElementById('pixiv-pager');
-  pager.hidden = true;
+  const seq = ++reqSeq;
+  S.loading = true;
+  renderSub();
+  const userMode = !S.scope && S.tab === 'follow' && S.followMode === 'users';
+  renderSkeleton(userMode ? 6 : 12);
+  setPager(false, false);
   try {
-    let data = null;
-    if (S.scope) {
-      if (S.scope.kind === 'user') {
-        data = await apiGet('/v1/user/illusts', { user_id: S.scope.id, type: S.contentType, filter: 'for_android', offset: S.offset });
-      } else if (S.scope.kind === 'related') {
-        data = await apiGet('/v2/illust/related', { illust_id: S.scope.id, filter: 'for_android' });
-      }
-    } else if (S.tab === 'recommend') {
-      data = await apiGet('/v1/illust/recommended', { filter: 'for_ios', include_ranking_label: 'true', offset: S.offset });
-    } else if (S.tab === 'ranking') {
-      data = await apiGet('/v1/illust/ranking', { filter: 'for_android', mode: S.ranking, offset: S.offset });
-    } else if (S.tab === 'new') {
-      data = await apiGet('/v1/illust/new', { content_type: S.contentType, filter: 'for_android' });
-    } else if (S.tab === 'search') {
-      if (!S.q) { renderBody(remoteEmpty('输入关键词后搜索。')); return; }
-      data = await apiGet('/v1/search/illust', {
-        word: S.q, filter: 'for_android', merge_plain_keyword_results: 'true',
-        search_target: S.searchTarget, sort: S.sort, offset: S.offset,
-      });
-    } else if (S.tab === 'bookmarks') {
-      const uid = S.auth.user && S.auth.user.id;
-      if (!uid) throw new Error('登录信息里没有用户 ID，重新登录一次');
-      data = await apiGet('/v1/user/bookmarks/illust', { user_id: uid, restrict: 'public', filter: 'for_android', offset: S.offset });
-    } else if (S.tab === 'follow') {
-      data = await apiGet('/v2/illust/follow', { restrict: 'public', filter: 'for_android', offset: S.offset });
+    if (userMode) {
+      const page = await followUsersPage();
+      if (seq !== reqSeq) return;
+      S.loading = false;
+      S.list = page.items;
+      if (!page.items.length) renderEmpty(emptyText(), emptyHint());
+      else renderUsers(page.items);
+      setPager(page.more || S.offset > 0, page.more);
+      return;
     }
-    const items = (data && (data.illusts || [])) || [];
+    const page = await fetchIllustPage();
+    if (seq !== reqSeq) return;
+    S.loading = false;
+    const items = applyR18(page.items);
     S.list = items;
-    renderCards(items);
-    pager.hidden = items.length < 10 || !!S.scope;
-    document.getElementById('pixiv-page').textContent = String(Math.floor(S.offset / 30) + 1);
+    if (!items.length) renderEmpty(emptyText(), emptyHint());
+    else renderCards(items);
+    const paged = S.tab !== 'new';
+    setPager(paged && (page.more || S.offset > 0), page.more);
   } catch (err) {
-    renderBody(remoteError(err));
+    if (seq !== reqSeq) return;
+    S.loading = false;
+    renderError(err);
+    setPager(false, false);
   }
 }
 
-function renderCards(items) {
-  const body = document.getElementById('pixiv-body');
-  if (!items.length) { body.innerHTML = remoteEmpty('没有作品。'); return; }
-  body.innerHTML = `<div class="remote-grid is-pixiv">${items.map((item) => `
-    <article class="remote-card pixiv-card" data-id="${item.id}" tabindex="0">
-      <div class="remote-cover"><img alt="" />
-        <span class="remote-badge">${item.type === 'manga' ? 'MANGA' : 'ILLUST'}</span>
-        ${item.x_restrict > 0 ? '<span class="remote-badge is-r18">R-18</span>' : ''}
-        ${item.page_count > 1 ? `<span class="remote-badge is-count">${item.page_count}P</span>` : ''}
-      </div>
-      <b>${esc(item.title || '无题')}</b>
-      <span>${esc((item.user && item.user.name) || '')}</span>
-    </article>`).join('')}</div>`;
-  body.querySelectorAll('.pixiv-card').forEach((card, i) => {
-    remoteImage(card.querySelector('img'), imageOf(items[i]), imageHeaders(), 'p:' + items[i].id);
-  });
+async function reload(showHint = false) {
+  if (!hasCredential()) {
+    paintAccount();
+    // 第一次完全没有令牌：自动把抽屉推出来给新手看，之后默认收起
+    if (!S.hint) {
+      S.hint = true;
+      setKV(HINT_KEY, true).catch(() => {});
+      toggleSettings(true);
+    }
+    renderEmpty('还没有登录 Pixiv', '点右上角齿轮打开「接口设置」，填入 refresh_token，或用本地工具一键获取。');
+    return;
+  }
+  try {
+    paintStatus('登录中…');
+    await ensureToken();
+    S.opened = true;
+    paintAccount();
+    if (showHint) toast('已刷新', 1400);
+    await loadList();
+  } catch (err) {
+    S.opened = false;
+    paintAccount();
+    paintStatus(err && err.message ? err.message : '登录失败', true);
+    toggleSettings(true);
+    renderEmpty('登录失败', (err && err.message) || String(err));
+  }
 }
 
-function renderBody(html) {
-  const body = document.getElementById('pixiv-body');
-  if (body) body.innerHTML = html;
+async function saveConfig(silent) {
+  const tokenEl = qs('#pixiv-token');
+  const apiEl = qs('#pixiv-api');
+  const proxyEl = qs('#pixiv-imgproxy');
+  const token = tokenEl ? tokenEl.value.trim() : '';
+  const next = {
+    refreshToken: token || S.auth.refreshToken || S.cfg.refreshToken || '',
+    apiBase: (apiEl && apiEl.value.trim()) || DEFAULT_API,
+    imageProxy: proxyEl ? proxyEl.value.trim() : '',
+  };
+  if (!next.refreshToken) {
+    toast('先填 refresh_token');
+    if (tokenEl) tokenEl.focus();
+    return;
+  }
+  S.cfg = next;
+  await setKV(CFG_KEY, next).catch(() => {});
+  if (next.refreshToken !== S.auth.refreshToken) {
+    S.auth = { ...S.auth, refreshToken: next.refreshToken, accessToken: '', expiresAt: 0, user: null };
+    await setKV(AUTH_KEY, S.auth).catch(() => {});
+  }
+  S.offset = 0;
+  S.scope = null;
+  toggleSettings(false);
+  if (!silent) toast('正在登录…', 1400);
+  await reload(true);
+}
+
+async function logout() {
+  S.auth = { accessToken: '', refreshToken: '', expiresAt: 0, user: null };
+  S.cfg = { ...S.cfg, refreshToken: '' };
+  await setKV(AUTH_KEY, S.auth).catch(() => {});
+  await setKV(CFG_KEY, S.cfg).catch(() => {});
+  S.opened = false;
+  S.list = [];
+  S.offset = 0;
+  S.scope = null;
+  S.tab = 'recommend';
+  const input = qs('#pixiv-token');
+  if (input) input.value = '';
+  syncUI();
+  paintAccount();
+  paintStatus('已退出登录');
+  toggleSettings(true);
+  renderEmpty('已退出登录', '填入 refresh_token 后重新登录。');
+  toast('已退出登录', 1500);
+}
+
+/* ---------- 本地 token 工具 ---------- */
+async function paintTokenTool() {
+  const tool = tokenTool();
+  const supported = !!(tool && tool.status && tool.run);
+  const badge = qs('#px-tool-badge');
+  const runBtn = qs('#px-token-run');
+  const stateEl = qs('#px-tool-state');
+  const stepsEl = qs('#px-tool-steps');
+  if (badge) {
+    badge.textContent = supported ? '检测中' : '需手动';
+    badge.classList.toggle('is-off', !supported);
+  }
+  if (runBtn) runBtn.hidden = !supported;
+  if (!supported) {
+    if (stepsEl) stepsEl.hidden = false;
+    if (stateEl) stateEl.textContent = '当前环境没有本地工具，按上面三步手动获取，再粘贴到输入框。';
+    return;
+  }
+  const st = await tool.status().catch(() => null);
+  if (!st) {
+    if (stateEl) stateEl.textContent = '读不到本地工具状态，可以先手动粘贴 token。';
+    return;
+  }
+  const ready = !!(st.available && st.installed);
+  if (badge) {
+    badge.textContent = ready ? '可用' : (st.pythonMissing ? '缺 Python' : '未安装');
+    badge.classList.toggle('is-off', !ready);
+  }
+  if (runBtn && !S.tokenBusy) runBtn.disabled = !ready;
+  // 本地工具能跑就收掉手动三步，跑不了（未安装 / 缺 Python）再显示
+  if (stepsEl) stepsEl.hidden = ready;
+  if (stateEl && !S.tokenBusy) {
+    if (st.error) stateEl.textContent = st.error;
+    else if (st.token) stateEl.textContent = '已经取回 token，点「保存并登录」即可使用。';
+    else if (ready) stateEl.textContent = '本地工具就绪，点「一键获取」会打开浏览器登录。';
+    else stateEl.textContent = '本地工具还没装好，可以先手动粘贴 token。';
+  }
+  if (!S.tokenBusy && st.token) {
+    const input = qs('#pixiv-token');
+    if (input && !input.value) input.value = st.token;
+  }
+}
+
+async function runTokenTool(btn) {
+  const tool = tokenTool();
+  if (!tool || !tool.run) {
+    toast('当前环境没有本地工具');
+    return;
+  }
+  if (S.tokenBusy) return;
+  S.tokenBusy = true;
+  btn.disabled = true;
+  btn.textContent = '等待浏览器登录…';
+  const stateEl = qs('#px-tool-state');
+  const logEl = qs('#px-tool-log');
+  if (logEl) { logEl.hidden = false; logEl.textContent = ''; }
+  if (stateEl) stateEl.textContent = '正在启动本地工具…';
+  const poll = async () => {
+    const st = await tool.status().catch(() => null);
+    if (!st) return;
+    if (logEl && Array.isArray(st.logs)) {
+      logEl.textContent = st.logs.slice(-60).join('\n');
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+    if (stateEl && st.error) stateEl.textContent = st.error;
+  };
+  const timer = setInterval(poll, 1000);
+  await poll();
+  let out = null;
+  try {
+    out = await tool.run();
+  } catch (err) {
+    out = { ok: false, error: (err && err.message) || String(err) };
+  }
+  clearInterval(timer);
+  await poll();
+  S.tokenBusy = false;
+  btn.disabled = false;
+  btn.textContent = '一键获取';
+  if (out && out.ok && out.token) {
+    const input = qs('#pixiv-token');
+    if (input) input.value = out.token;
+    if (stateEl) stateEl.textContent = '已取回 token，正在登录…';
+    toast('已取回 token', 1600);
+    await saveConfig(true);
+  } else {
+    const msg = (out && out.error) || '没有拿到 token';
+    if (stateEl) stateEl.textContent = msg;
+    toast(msg);
+  }
 }
 
 /* ---------- 详情 ---------- */
@@ -459,100 +1073,146 @@ function pagesOf(illust) {
   return single ? [proxied(single)] : [imageOf(illust)];
 }
 
+function detailHtml(item) {
+  const pages = pagesOf(item);
+  const tags = (item.tags || []).map((x) => x.name).filter(Boolean);
+  const author = (item.user && (item.user.name || item.user.account)) || '';
+  const authorAttr = item.user ? ` data-uid="${item.user.id}" data-uname="${esc(author)}"` : '';
+  return `
+    <div class="remote-detail-head">
+      <button class="rv-icon" type="button" data-p="detail-close" aria-label="关闭">✕</button>
+      <div class="remote-detail-title">
+        <b>${esc(item.title || '无题')}</b>
+        <span>${esc(author)} · ${esc(item.create_date || '')}</span>
+      </div>
+    </div>
+    <div class="remote-detail-body">
+      <div class="px-detail-hero">
+        <div class="px-detail-cover"><img alt="" /></div>
+        <div class="px-detail-side">
+          <div class="px-detail-author" role="button" tabindex="0"${authorAttr}>
+            <span class="px-avatar is-sm"><img alt="" /><i>${esc((author || 'P').slice(0, 1).toUpperCase())}</i></span>
+            <span><b>${esc(author)}</b><i>查看全部作品</i></span>
+          </div>
+          <div class="remote-stats">
+            <span>♥ ${fmtNum(item.total_bookmarks || 0)}</span>
+            <span>👁 ${fmtNum(item.total_view || 0)}</span>
+            <span>${pages.length} 页</span>
+            ${Number(item.x_restrict) > 0 ? '<span class="is-r18">R-18</span>' : ''}
+            ${item.illust_ai_type === 2 ? '<span>AI</span>' : ''}
+          </div>
+          <div class="remote-tags">${tags.slice(0, 14).map((x) => `<span>${esc(x)}</span>`).join('')}</div>
+        </div>
+      </div>
+      <p class="remote-detail-desc">${esc((item.caption || '').replace(/<[^>]+>/g, '').slice(0, 500))}</p>
+      <div class="remote-detail-actions">
+        <button class="btn sm accent" type="button" data-p="read">阅读 ${pages.length} 页</button>
+        <button class="btn sm" type="button" data-p="bookmark">${item.is_bookmarked ? '取消收藏' : '收藏'}</button>
+        <button class="btn sm" type="button" data-p="related">相关作品</button>
+        <button class="btn sm" type="button" data-p="author">作者作品</button>
+        ${item.type === 'ugoira' ? '<button class="btn sm" type="button" data-p="ugoira">动图 ZIP</button>' : ''}
+      </div>
+    </div>`;
+}
+
 async function openDetail(id) {
-  const box = document.getElementById('pixiv-detail');
+  const box = qs('#pixiv-detail');
+  if (!box) return;
   box.hidden = false;
-  box.innerHTML = '<div class="remote-loading"><i></i></div>';
+  box.innerHTML = '<div class="px-detail-loading"><i></i></div>';
   try {
     const data = await apiGet('/v1/illust/detail', { illust_id: id });
     const item = (data && data.illust) || null;
     if (!item) throw new Error('作品不存在');
-    const pages = pagesOf(item);
-    const tags = (item.tags || []).map((x) => x.name).filter(Boolean);
-    box.innerHTML = `
-      <div class="remote-detail-head">
-        <button class="rv-icon" type="button" data-close-detail aria-label="关闭">✕</button>
-        <div class="remote-detail-title"><b>${esc(item.title || '无题')}</b><span>${esc((item.user && item.user.name) || '')} · ${esc(item.create_date || '')}</span></div>
-      </div>
-      <div class="remote-detail-body">
-        <div class="pixiv-preview"><img alt="" /></div>
-        <div class="remote-tags">${tags.slice(0, 14).map((x) => `<span>${esc(x)}</span>`).join('')}</div>
-        <p class="remote-detail-desc">${esc((item.caption || '').replace(/<[^>]+>/g, '').slice(0, 500))}</p>
-        <div class="remote-stats">
-          <span>♥ ${fmtNum(item.total_bookmarks || 0)}</span>
-          <span>👁 ${fmtNum(item.total_view || 0)}</span>
-          <span>${pages.length} 页</span>
-          ${item.x_restrict > 0 ? '<span class="is-r18">R-18</span>' : ''}
-          ${item.illust_ai_type === 2 ? '<span>AI</span>' : ''}
-        </div>
-        <div class="remote-detail-actions">
-          <button class="btn sm accent" type="button" data-act="read">阅读 ${pages.length} 页</button>
-          <button class="btn sm" type="button" data-act="bookmark">${item.is_bookmarked ? '取消收藏' : '收藏'}</button>
-          <button class="btn sm" type="button" data-act="related">相关作品</button>
-          <button class="btn sm" type="button" data-act="user">作者作品</button>
-          ${item.type === 'ugoira' ? '<button class="btn sm" type="button" data-act="ugoira">动图 ZIP</button>' : ''}
-        </div>
-      </div>`;
-    remoteImage(box.querySelector('.pixiv-preview img'), imageOf(item), imageHeaders(), 'p:' + item.id);
-    box.querySelector('[data-close-detail]').addEventListener('click', closeDetail);
-    box.querySelector('[data-act="read"]').addEventListener('click', () => {
-      openViewer({
-        title: item.title || '',
-        subtitle: (item.user && item.user.name) || '',
-        images: pages,
-        headers: imageHeaders(),
-      });
-    });
-    box.querySelector('[data-act="bookmark"]').addEventListener('click', async (e) => {
-      e.target.disabled = true;
-      try {
-        if (item.is_bookmarked) await apiPost('/v1/illust/bookmark/delete', { illust_id: item.id });
-        else await apiPost('/v2/illust/bookmark/add', { illust_id: item.id, restrict: 'public' });
-        toast(item.is_bookmarked ? '已取消收藏' : '已收藏', 1500);
-        openDetail(id);
-      } catch (err) { toast(err.message || String(err)); e.target.disabled = false; }
-    });
-    box.querySelector('[data-act="related"]').addEventListener('click', () => {
-      closeDetail();
-      S.scope = { kind: 'related', id: item.id, label: '相关作品 · ' + (item.title || '') };
-      S.offset = 0;
-      renderToolbar();
-      loadList();
-    });
-    box.querySelector('[data-act="user"]').addEventListener('click', () => {
-      closeDetail();
-      S.scope = { kind: 'user', id: item.user.id, label: '作者 · ' + (item.user.name || item.user.account) };
-      S.offset = 0;
-      renderToolbar();
-      loadList();
-    });
-    box.querySelector('[data-act="ugoira"]')?.addEventListener('click', async (e) => {
-      e.target.disabled = true;
-      try {
-        const meta = await apiGet('/v1/ugoira/metadata', { illust_id: item.id });
-        const zip = meta && meta.ugoira_metadata && meta.ugoira_metadata.zip_urls && meta.ugoira_metadata.zip_urls.medium;
-        if (!zip) throw new Error('没有拿到动图地址');
-        const res = await netRequest(proxied(zip), { headers: imageHeaders(), timeout: 60000 });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const blob = new Blob([await res.arrayBuffer()], { type: 'application/zip' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `pixiv-${item.id}.zip`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      } catch (err) { toast(err.message || String(err)); e.target.disabled = false; }
-    });
+    S.detail = item;
+    box.innerHTML = detailHtml(item);
+    remoteImage(box.querySelector('.px-detail-cover img'), imageOf(item), imageHeaders(), 'p:' + item.id);
+    const avatar = box.querySelector('.px-detail-author .px-avatar img');
+    const avatarUrl = avatarOf(item.user);
+    if (avatar && avatarUrl) remoteImage(avatar, avatarUrl, imageHeaders(), 'u:' + item.user.id);
   } catch (err) {
-    box.innerHTML = `<div class="remote-detail-head"><button class="rv-icon" type="button" data-close-detail>✕</button></div>` + remoteError(err);
-    box.querySelector('[data-close-detail]').addEventListener('click', closeDetail);
+    S.detail = null;
+    box.innerHTML = `<div class="remote-detail-head">
+      <button class="rv-icon" type="button" data-p="detail-close" aria-label="关闭">✕</button>
+      <div class="remote-detail-title"><b>打不开这个作品</b></div>
+    </div>` + remoteError(err);
   }
 }
 
 function closeDetail() {
-  const box = document.getElementById('pixiv-detail');
+  const box = qs('#pixiv-detail');
   if (!box) return;
   box.hidden = true;
   box.innerHTML = '';
+  S.detail = null;
+}
+
+function readDetail() {
+  const item = S.detail;
+  if (!item) return;
+  openViewer({
+    title: item.title || '',
+    subtitle: (item.user && item.user.name) || '',
+    images: pagesOf(item),
+    headers: imageHeaders(),
+  });
+}
+
+async function toggleBookmark(btn) {
+  const item = S.detail;
+  if (!item) return;
+  btn.disabled = true;
+  try {
+    if (item.is_bookmarked) await apiPost('/v1/illust/bookmark/delete', { illust_id: item.id });
+    else await apiPost('/v2/illust/bookmark/add', { illust_id: item.id, restrict: 'public' });
+    toast(item.is_bookmarked ? '已取消收藏' : '已收藏', 1500);
+    await openDetail(item.id);
+  } catch (err) {
+    toast((err && err.message) || String(err));
+    btn.disabled = false;
+  }
+}
+
+function openRelated() {
+  const item = S.detail;
+  if (!item) return;
+  closeDetail();
+  S.scope = { kind: 'related', id: String(item.id), name: item.title || '相关作品' };
+  S.offset = 0;
+  syncUI();
+  loadList();
+}
+
+function openAuthorFromDetail() {
+  const item = S.detail;
+  if (!item || !item.user) return;
+  closeDetail();
+  S.scope = { kind: 'user', id: String(item.user.id), name: item.user.name || item.user.account || '' };
+  S.offset = 0;
+  syncUI();
+  loadList();
+}
+
+async function downloadUgoira(btn) {
+  const item = S.detail;
+  if (!item) return;
+  btn.disabled = true;
+  try {
+    const meta = await apiGet('/v1/ugoira/metadata', { illust_id: item.id });
+    const zip = meta && meta.ugoira_metadata && meta.ugoira_metadata.zip_urls && meta.ugoira_metadata.zip_urls.medium;
+    if (!zip) throw new Error('没有拿到动图地址');
+    const res = await netRequest(proxied(zip), { headers: imageHeaders(), timeout: 60000 });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = new Blob([await res.arrayBuffer()], { type: 'application/zip' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `pixiv-${item.id}.zip`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  } catch (err) {
+    toast((err && err.message) || String(err));
+    btn.disabled = false;
+  }
 }
 
 /* ---------- 入口 ---------- */
@@ -560,14 +1220,18 @@ export async function initPixivView() {
   if (!shell()) return;
   S.cfg = (await getKV(CFG_KEY, S.cfg).catch(() => S.cfg)) || S.cfg;
   S.auth = (await getKV(AUTH_KEY, S.auth).catch(() => S.auth)) || S.auth;
+  S.hint = !!(await getKV(HINT_KEY, false).catch(() => false));
   renderShell();
-  const user = S.auth.user;
-  if (S.auth.accessToken && S.auth.expiresAt > Date.now() && user) {
-    status(`已登录 · ${user.name || user.account}`);
-  } else if (S.cfg.refreshToken) {
-    status('待登录');
-  }
+  paintAccount();
+  // 抽屉打开时按 Esc 收起（全屏看图器优先处理 Esc）
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !S.settingsOpen) return;
+    if (document.querySelector('.rv')) return;
+    toggleSettings(false);
+  });
   window.addEventListener('manbox:view', (e) => {
-    if (e.detail && e.detail.view === 'pixiv' && !S.opened) reload();
+    if (!e.detail || e.detail.view !== 'pixiv') return;
+    // 首次进入：已登录就刷一次账号信息并加载推荐
+    if (!S.opened) reload();
   });
 }

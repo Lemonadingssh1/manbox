@@ -1,7 +1,7 @@
 {
   "name": "manbox",
   "productName": "漫匣",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Manbox — a quiet private comic reader: ZIP import, three reading flows, page translation, cross-device sync.",
   "author": "Manbox",
   "license": "MIT",
@@ -37,6 +37,16 @@
       "output": "dist",
       "buildResources": "build"
     },
+    "extraResources": [
+      {
+        "from": "tools/comic-api",
+        "to": "tools/comic-api"
+      },
+      {
+        "from": "tools/pixiv-token",
+        "to": "tools/pixiv-token"
+      }
+    ],
     "files": [
       "index.html",
       "manifest.webmanifest",

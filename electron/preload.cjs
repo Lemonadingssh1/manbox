@@ -50,6 +50,18 @@ contextBridge.exposeInMainWorld('manbox', {
       ipcRenderer.on('core:progress', (_e, value) => cb(value));
     },
   },
+  /* 隐藏服务：Comic 接口服务一键安装 / 启停 */
+  comicService: {
+    status: () => ipcRenderer.invoke('comic:status'),
+    install: (payload) => ipcRenderer.invoke('comic:install', payload || {}),
+    start: () => ipcRenderer.invoke('comic:start'),
+    stop: () => ipcRenderer.invoke('comic:stop'),
+  },
+  /* 隐藏服务：Pixiv Refresh Token 本地工具 */
+  pixivToken: {
+    status: () => ipcRenderer.invoke('pixiv:status'),
+    run: () => ipcRenderer.invoke('pixiv:run'),
+  },
   /* 桌面版自动更新：程序内下载进度 + 拉起安装器 */
   updater: {
     download: (payload) => ipcRenderer.invoke('update:download', payload),

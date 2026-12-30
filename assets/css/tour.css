@@ -1,0 +1,272 @@
+/* ============================================================
+   漫匣 Manbox — 新手引导（guided tour）
+   4 块遮罩 + 圆角聚光框 + 跟随目标的提示卡
+   层级：12000（高于阅读器 200 / 弹窗 2000）
+   ============================================================ */
+
+.tour-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .2s var(--ease);
+}
+.tour-layer[hidden] { display: none !important; }
+.tour-layer.is-in { opacity: 1; }
+
+/* ---------- 遮罩 ---------- */
+.tour-shade {
+  position: fixed;
+  display: block;
+  background: rgba(9, 11, 16, .56);
+  -webkit-backdrop-filter: blur(1.2px) saturate(.94);
+  backdrop-filter: blur(1.2px) saturate(.94);
+  pointer-events: auto;
+  transition: left .3s var(--ease), top .3s var(--ease), width .3s var(--ease), height .3s var(--ease);
+  will-change: left, top, width, height;
+}
+
+/* ---------- 聚光框 ---------- */
+.tour-ring {
+  position: fixed;
+  display: block;
+  z-index: 2;
+  border-radius: 12px;
+  border: 2px solid var(--accent);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, .14) inset,
+    0 0 22px 2px var(--accent-soft-2),
+    0 0 46px -4px var(--accent);
+  pointer-events: none;
+  transition: left .3s var(--ease), top .3s var(--ease), width .3s var(--ease), height .3s var(--ease);
+  will-change: left, top, width, height;
+}
+.tour-ring::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 15px;
+  border: 1px solid var(--accent);
+  animation: tourPulse 2.6s var(--ease) infinite;
+}
+@keyframes tourPulse {
+  0% { transform: scale(1); opacity: .38; }
+  70% { transform: scale(1.045); opacity: 0; }
+  100% { transform: scale(1.045); opacity: 0; }
+}
+
+/* ---------- 提示卡 ---------- */
+.tour-card {
+  position: fixed;
+  z-index: 3;
+  width: min(352px, calc(100vw - 24px));
+  padding: 14px 16px 11px;
+  border-radius: var(--r-md);
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: var(--shadow-3), 0 0 0 1px var(--stroke-strong);
+  pointer-events: auto;
+  outline: none;
+  opacity: 0;
+  transition: left .3s var(--ease), top .3s var(--ease);
+  will-change: left, top;
+}
+.tour-card.is-swap { animation: tourCardIn .28s var(--ease) both; }
+@keyframes tourCardIn {
+  from { opacity: 0; transform: translateY(8px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+
+.tour-arrow {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border: 7px solid transparent;
+  pointer-events: none;
+}
+.tour-card[data-placement="bottom"] .tour-arrow {
+  border-top-width: 0;
+  border-bottom-color: var(--surface-solid);
+}
+.tour-card[data-placement="top"] .tour-arrow {
+  border-bottom-width: 0;
+  border-top-color: var(--surface-solid);
+}
+.tour-card[data-placement="right"] .tour-arrow {
+  border-left-width: 0;
+  border-right-color: var(--surface-solid);
+}
+.tour-card[data-placement="left"] .tour-arrow {
+  border-right-width: 0;
+  border-left-color: var(--surface-solid);
+}
+
+.tour-x {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--text-3);
+  transition: background .16s var(--ease), color .16s var(--ease);
+}
+.tour-x svg { width: 9px; height: 9px; display: block; }
+.tour-x:hover { background: var(--surface-hover); color: var(--text); }
+
+.tour-kicker {
+  margin: 0 0 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .07em;
+  color: var(--accent);
+}
+.tour-title {
+  margin: 0 0 5px;
+  padding-right: 22px;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.tour-text {
+  margin: 0;
+  font-size: 12.8px;
+  line-height: 1.62;
+  color: var(--text-2);
+}
+
+.tour-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+.tour-dots { display: flex; align-items: center; gap: 1px; }
+.tour-dot {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  background: none;
+}
+.tour-dot::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--text-3);
+  opacity: .42;
+  transition: opacity .2s var(--ease), transform .2s var(--ease), background-color .2s var(--ease);
+}
+.tour-dot:hover::after { opacity: .8; }
+.tour-dot.is-on::after { background: var(--accent); opacity: 1; transform: scale(1.4); }
+
+.tour-acts { display: flex; align-items: center; gap: 4px; }
+.tour-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  background: transparent;
+  transition: background .16s var(--ease), color .16s var(--ease);
+}
+.tour-btn:hover { background: var(--surface-hover); color: var(--text); }
+.tour-btn[disabled] { opacity: .34; }
+.tour-btn[disabled]:hover { background: transparent; color: var(--text-2); }
+.tour-btn.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.tour-btn.primary:hover { background: var(--accent-hover); color: var(--accent-text); }
+
+/* ---------- 目标提层 ---------- */
+.is-tour-focus {
+  z-index: 12001 !important;
+}
+
+/* 阅读器工具条闲置会自动淡出，引导期间让它保持可见，不然会高亮到一片空 */
+body.is-touring .reader.is-idle .rd-top,
+body.is-touring .reader.is-idle .rd-bottom {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+body.is-touring .reader.is-idle { cursor: default; }
+
+/* ---------- 首次落位 / 滚动跟随时关掉过渡，避免拖影 ---------- */
+.tour-layer.is-seed .tour-shade,
+.tour-layer.is-seed .tour-ring,
+.tour-layer.is-seed .tour-card,
+.tour-layer.is-tracking .tour-shade,
+.tour-layer.is-tracking .tour-ring,
+.tour-layer.is-tracking .tour-card {
+  transition: none !important;
+}
+
+/* ---------- 设置页里的教程列表 ---------- */
+#tour-list.tour-list { display: flex; flex-direction: column; }
+.tour-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--divider);
+}
+.tour-row:first-child { border-top: 0; padding-top: 2px; }
+.tour-row-txt {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.tour-row-txt b { font-size: 13px; font-weight: 600; color: var(--text); }
+.tour-row-txt i {
+  font-style: normal;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+.tour-row-state { flex: 0 0 auto; font-size: 11px; color: var(--text-3); }
+.tour-row-btn {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+  transition: background .16s var(--ease), color .16s var(--ease);
+}
+.tour-row-btn:hover { background: var(--surface-hover); color: var(--text); }
+
+/* ---------- 窄屏 ---------- */
+@media (max-width: 640px) {
+  .tour-card {
+    width: calc(100vw - 20px);
+    padding: 13px 14px 10px;
+    border-radius: 14px;
+  }
+  .tour-text { font-size: 13px; }
+  .tour-btn { height: 34px; padding: 0 12px; }
+  .tour-row-btn { height: 32px; }
+}
+
+/* ---------- 减少动效 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .tour-shade,
+  .tour-ring,
+  .tour-card { transition-duration: .01ms !important; }
+  .tour-ring::after { animation: none; }
+  .tour-card.is-swap { animation-duration: .01ms; }
+}

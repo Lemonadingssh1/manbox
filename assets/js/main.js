@@ -19,9 +19,11 @@ import { initBoss, refreshBoss, hotkeyFromEvent, hotkeyLabel } from './boss.js';
 import { initComicView } from './comicapi.js';
 import { initPixivView } from './pixiv.js';
 import { loadSecretState, bindSecretTap, secretUnlocked } from './secret.js';
+import { initTours } from './tour.js';
+import { initSecretSync } from './secretsync.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv' });
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.6.1';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;
@@ -1150,7 +1152,9 @@ async function boot() {
   try {
     await initComicView();
     await initPixivView();
+    initSecretSync();
   } catch (e) { /* 隐藏入口初始化失败不能挡住主程序启动 */ }
+  initTours().catch(() => { /* 教程失败不影响使用 */ });
   initPrivacySession(() => { if (getSpace() === 'private') exitPrivacySpace(true); });
   initPrivacyIdle();
   registerSW();

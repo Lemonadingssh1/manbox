@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0e0e12">
+  <script>
+    // Runs before first paint: apply the saved theme, and hide the browse home while a deep link is restored.
+    (()=>{
+      const root=document.documentElement;let light=null;
+      try{light=JSON.parse(localStorage.getItem('comic:light'));}catch{}
+      if(typeof light!=='boolean')light=!matchMedia('(prefers-color-scheme: dark)').matches;
+      root.classList.toggle('light',light);
+      if(light)document.querySelector('meta[name=theme-color]').content='#f7f5f1';
+      const params=new URLSearchParams(location.search),tab=params.get('tab');
+      if((params.get('q')||'').trim()||params.get('browse')||(tab&&tab!=='browse'&&tab!=='settings'))root.classList.add('booting');
+    })();
+  </script>
+  <meta name="description" content="聚合多个漫画源的一站式搜索、在线阅读与下载平台">
+  <title>Comic · 聚合漫画</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23f26d3f'/%3E%3Cpath d='M9 7h10a4 4 0 0 1 4 4v14h-2.5a4.5 4.5 0 0 0-4.5-4.5H9z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/app.css?v=30">
+  <script src="/static/modal-stack.js?v=30" defer></script>
+  <script src="/static/scroll-area.js?v=30" defer></script>
+  <script src="/static/comic-tags.js?v=30" defer></script>
+  <script src="/static/comic-authors.js?v=30" defer></script>
+  <script src="/static/tooltip.js?v=30" defer></script>
+  <script src="/static/dropdown.js?v=30" defer></script>
+  <script src="/static/number-input.js?v=30" defer></script>
+  <script src="/static/site-settings.js?v=30" defer></script>
+  <script src="/static/browsed.js?v=30" defer></script>
+  <script src="/static/app.js?v=30" defer></script>
+  <script src="/static/cron-editor.js?v=30" defer></script>
+  <script src="/static/library-sync.js?v=30" defer></script>
+  <script src="/static/jm-sync.js?v=30" defer></script>
+  <script src="/static/bika-favorites.js?v=30" defer></script>
+</head>
+<body>
+  <div id="scroll-progress" aria-hidden="true"></div>
+  <header>
+    <a class="brand" id="brand" href="/" aria-label="Comic 首页">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><path d="M9 7h10a4 4 0 0 1 4 4v14h-2.5a4.5 4.5 0 0 0-4.5-4.5H9z" fill="#fff"/></svg>
+      <span>Comic</span>
+    </a>
+    <nav class="tabs" aria-label="主导航">
+      <button data-tab="browse" class="active" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg><span>发现漫画</span></button>
+      <button data-tab="library" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg><span>我的书库</span></button>
+      <button data-tab="downloads" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>下载任务</span><i class="tab-dot" data-downloads-dot hidden></i></button>
+      <button data-tab="jm-favorites" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="m8 14 3 3 5-5"/></svg><span>JM 收藏</span></button>
+      <button data-tab="bika-favorites" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="m9 10 2 2 4-4"/></svg><span>哔咔收藏</span></button>
+    </nav>
+    <script>
+      // Highlight the deep-linked tab before first paint; app.js re-syncs it (and the panel) once sources load.
+      (()=>{
+        const tab=new URLSearchParams(location.search).get('tab'),target=tab&&document.querySelector(`.tabs [data-tab="${CSS.escape(tab)}"]`);
+        if(target)document.querySelectorAll('.tabs [data-tab]').forEach(n=>n.classList.toggle('active',n===target));
+      })();
+    </script>
+    <div class="actions">
+      <button id="theme" class="icon-btn ghost" type="button" title="切换主题" aria-label="切换主题">
+        <svg class="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+        <svg class="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+      </button>
+      <button id="settings-open" data-settings-open aria-haspopup="dialog" aria-controls="settings-dialog" aria-expanded="false" class="icon-btn ghost" type="button" title="设置" aria-label="设置">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
+      </button>
+    </div>
+  </header>
+  <main>
+    <section id="browse" class="view-home">
+      <div class="hero">
+        <h1 class="wordmark"><a id="home-link" href="/" title="返回首页">Comic<i class="dot">.</i></a></h1>
+        <p class="tagline">聚合多个漫画源 · 一站搜索 · 在线阅读与下载</p>
+        <form id="browse-form" class="searchbox" autocomplete="off" role="search">
+          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <input id="keyword" type="search" placeholder="搜索漫画、作者…" maxlength="200" autofocus autocomplete="off" enterkeyhint="search" aria-label="搜索漫画">
+          <kbd class="search-kbd" aria-hidden="true">/</kbd>
+          <button id="keyword-clear" class="clear-btn" type="button" title="清空" aria-label="清空" hidden><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+          <button class="primary" type="submit">搜索</button>
+        </form>
+        <div id="search-mode" class="search-mode"></div>
+        <div id="quick" class="quick" aria-label="快速浏览"></div>
+        <div id="recent" class="recent" hidden>
+          <span class="recent-label">最近搜索</span>
+          <div id="recent-list" class="recent-list"></div>
+          <button id="recent-clear" class="link-btn" type="button">清除</button>
+        </div>
+      </div>
+      <div id="home-feed" class="feed" hidden>
+        <section id="continue-shelf" class="shelf" hidden>
+          <div class="shelf-head">
+            <h2>继续阅读</h2>
+            <button id="history-clear" class="link-btn" type="button">清除记录</button>
+          </div>
+          <div id="continue-row" class="row"></div>
+        </section>
+        <div id="source-shelves"></div>
+      </div>
+      <div id="results-view" hidden>
+        <div class="results-head">
+          <button id="results-back" class="icon-btn ghost" type="button" title="返回首页" aria-label="返回首页"><svg viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg></button>
+          <h2 id="results-title"></h2>
+          <span id="results-meta" class="muted"></span>
+          <button id="browsed-toggle" class="chip browsed-toggle" type="button" aria-pressed="false" hidden></button>
+        </div>
+        <div id="filters" class="filters"></div>
+        <p id="browse-status" class="status" role="status"></p>
+        <div id="results" class="grid"></div>
+        <div id="results-more" class="more-row" hidden><button id="results-more-btn" type="button"></button></div>
+        <div id="pager" class="pager" hidden>
+          <button id="discover-prev" class="icon-btn" type="button" title="上一页" aria-label="上一页"><svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg></button>
+          <span id="discover-page"></span>
+          <button id="discover-next" class="icon-btn" type="button" title="下一页" aria-label="下一页"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg></button>
+          <button id="discover-again" type="button" hidden><svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>换一批</button>
+        </div>
+      </div>
+    </section>
+    <section id="library" hidden>
+      <div class="section-head">
+        <div class="section-title"><h1>我的书库</h1><span id="library-count" class="count"></span></div>
+        <div class="page-actions"><button id="library-sync-open" class="sync-trigger" data-state="idle" type="button" aria-haspopup="dialog" aria-controls="fav-sync-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8.1 8.1 0 0 0-15.5-2m-.5-4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg><span id="library-sync-open-label">本地同步</span></button><button id="library-refresh" class="icon-btn" type="button" title="刷新书库" aria-label="刷新书库"><svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button></div>
+      </div>
+      <div class="library-filters fav-toolbar">
+        <div class="input-icon">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <input id="library-filter" type="search" placeholder="按标题或作者筛选" maxlength="100" aria-label="按标题或作者筛选">
+        </div>
+        <select id="library-sort" hidden data-menu aria-label="排序方式"><option value="updated">最近更新</option><option value="read">最近阅读</option><option value="title">标题</option></select>
+        <select id="library-category" hidden data-menu aria-label="分类"><option value="*">全部分类</option></select>
+        <button id="library-filter-open" class="menu-trigger" type="button" aria-label="排序与筛选" aria-haspopup="listbox" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h10M11 9h7M11 13h4"/><path d="M3 17l3 3 3-3M6 20V4"/></svg><span>最近更新</span></button>
+      </div>
+      <div id="books" class="grid"></div>
+    </section>
+    <section id="downloads" hidden>
+      <div class="section-head">
+        <div class="section-title"><h1>下载任务</h1><span id="tasks-summary" class="muted"></span></div>
+        <button id="tasks-refresh" class="icon-btn" type="button" title="刷新任务" aria-label="刷新任务"><svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
+      </div>
+      <div id="tasks"></div>
+    </section>
+    <section id="jm-favorites" class="jm-sync-view fav-view" hidden>
+      <div class="page-head">
+        <div class="page-title"><h1>JM 收藏</h1><span id="jm-favorites-count" class="count"></span><span class="scope-picker"><select id="jm-favorites-folder" aria-label="收藏夹"><option value="0">全部收藏</option></select></span></div>
+        <div class="page-actions">
+          <button id="jm-favorites-refresh" class="icon-btn" type="button" title="刷新收藏" aria-label="刷新收藏"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></button>
+        </div>
+      </div>
+      <form id="jm-favorites-filter" class="fav-toolbar">
+        <div class="input-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><input id="jm-favorites-keyword" type="search" maxlength="200" placeholder="本页标题或作者筛选" aria-label="本页标题或作者筛选"></div>
+        <select id="jm-favorites-sort" hidden data-menu aria-label="收藏排序"><option value="mr">收藏时间</option><option value="mp">更新时间</option></select>
+        <select id="jm-favorites-local" hidden data-menu aria-label="本地下载状态"><option value="">全部状态</option><option value="downloaded">已下载</option><option value="missing">未下载</option></select>
+        <button id="jm-favorites-filter-open" class="menu-trigger" type="button" aria-label="排序与筛选" aria-haspopup="listbox" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h10M11 9h7M11 13h4"/><path d="M3 17l3 3 3-3M6 20V4"/></svg><span>收藏时间</span></button>
+        <div class="toolbar-end">
+          <button id="jm-select-page" class="icon-btn select-toggle" aria-pressed="false" type="button" title="选择本页" aria-label="选择本页"><svg class="select-on" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/></svg><svg class="select-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          <button id="jm-sync-selected" class="primary" type="button" hidden>同步所选</button>
+        </div>
+      </form>
+      <p id="jm-favorites-catalog" class="status fav-catalog" role="status"></p>
+      <p id="jm-favorites-message" class="status" role="status"></p>
+      <div id="jm-favorites-books" class="grid"></div>
+      <div id="jm-favorites-pager" class="pager" hidden><button id="jm-favorites-prev" class="icon-btn" type="button" title="上一页" aria-label="上一页"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button><span id="jm-favorites-page"></span><button id="jm-favorites-next" class="icon-btn" type="button" title="下一页" aria-label="下一页"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></button></div>
+    </section>
+    <section id="bika-favorites" class="bika-favorites-view fav-view" hidden>
+      <div class="page-head">
+        <div class="page-title"><h1>哔咔收藏</h1><span id="bika-favorites-count" class="count"></span></div>
+        <div class="page-actions">
+          <button id="bika-favorites-refresh" class="icon-btn" type="button" title="刷新收藏" aria-label="刷新收藏"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></button>
+        </div>
+      </div>
+      <form id="bika-favorites-filter" class="fav-toolbar bika-favorites-toolbar">
+        <div class="input-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><input id="bika-favorites-keyword" type="search" maxlength="200" placeholder="本页标题或作者筛选" aria-label="本页标题或作者筛选"></div>
+        <select id="bika-favorites-sort" hidden data-menu aria-label="收藏排序"><option value="dd">最新上架</option><option value="da">最旧上架</option><option value="ld">最多喜欢</option><option value="vd">最多观看</option></select>
+        <select id="bika-favorites-local" hidden data-menu aria-label="本地下载状态"><option value="">全部状态</option><option value="downloaded">已下载</option><option value="missing">未下载</option></select>
+        <button id="bika-favorites-filter-open" class="menu-trigger" type="button" aria-label="排序与筛选" aria-haspopup="listbox" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h10M11 9h7M11 13h4"/><path d="M3 17l3 3 3-3M6 20V4"/></svg><span>最新上架</span></button>
+        <div class="toolbar-end">
+          <button id="bika-select-page" class="icon-btn select-toggle" aria-pressed="false" type="button" title="选择本页" aria-label="选择本页"><svg class="select-on" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/></svg><svg class="select-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          <button id="bika-sync-selected" class="primary" type="button" hidden>同步所选</button>
+        </div>
+      </form>
+      <p id="bika-favorites-catalog" class="status fav-catalog" role="status"></p>
+      <p id="bika-favorites-message" class="status" role="status"></p>
+      <div id="bika-favorites-books" class="grid"></div>
+      <div id="bika-favorites-pager" class="pager" hidden><button id="bika-favorites-prev" class="icon-btn" type="button" title="上一页" aria-label="上一页"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button><span id="bika-favorites-page"></span><button id="bika-favorites-next" class="icon-btn" type="button" title="下一页" aria-label="下一页"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></button></div>
+    </section>
+  </main>
+  <dialog id="settings-dialog" class="modal site-settings-dialog" aria-labelledby="settings-title">
+    <div class="modal-head">
+      <div class="modal-title"><h2 id="settings-title">设置</h2><p>站点访问与图源配置保存在服务器，对所有浏览器生效；浏览偏好开关仅保存在当前浏览器</p></div>
+      <button class="icon-btn ghost" data-close="settings-dialog" type="button" title="关闭设置" aria-label="关闭设置" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+    <div class="settings-tabs" role="tablist" aria-label="设置分类">
+      <button id="settings-tab-auth" data-settings-pane="auth" role="tab" aria-selected="true" aria-controls="settings-pane-auth" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span>站点鉴权</span></button>
+      <button id="settings-tab-sources" data-settings-pane="sources" role="tab" aria-selected="false" aria-controls="settings-pane-sources" tabindex="-1" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg><span>图源管理</span></button>
+      <button id="settings-tab-browse" data-settings-pane="browse" role="tab" aria-selected="false" aria-controls="settings-pane-browse" tabindex="-1" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l2 2"/><path d="M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5"/></svg><span>浏览偏好</span></button>
+      <button id="settings-tab-about" data-settings-pane="about" role="tab" aria-selected="false" aria-controls="settings-pane-about" tabindex="-1" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M12 9h.01"/><path d="M11 12h1v4h1"/></svg><span>关于</span></button>
+    </div>
+    <div class="site-settings-body modal-body" data-scroll-area>
+      <section id="settings-pane-auth" class="settings-pane" role="tabpanel" aria-labelledby="site-auth-title">
+        <div id="site-auth-hero" class="group auth-hero">
+          <div class="group-row">
+            <span class="auth-badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></span>
+            <div class="row-text">
+              <span class="title-line"><strong id="site-auth-title">站点鉴权</strong><span class="tip" role="button" tabindex="0" data-tip="tip-auth-scope" aria-label="站点鉴权说明" aria-describedby="tip-auth-scope"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span></span>
+              <span>独立于图源账号的访问密码</span>
+            </div>
+            <button id="site-auth-toggle" class="source-toggle" type="button" role="switch" aria-checked="false" aria-label="站点鉴权" disabled>状态未读取</button>
+          </div>
+        </div>
+        <form id="site-auth-form" class="group site-auth-form">
+          <div class="card-head">
+            <strong>访问密码</strong>
+            <span class="tip" role="button" tabindex="0" data-tip="tip-auth-security" aria-label="密码与安全说明" aria-describedby="tip-auth-security"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
+            <span id="site-auth-storage-chip" class="chip" role="button" tabindex="0" data-tip="site-auth-storage" aria-describedby="site-auth-storage"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6"/><path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg><span id="site-auth-storage-label">读取中</span></span>
+          </div>
+          <fieldset id="site-auth-fields" class="site-auth-fields" disabled>
+            <div class="field">
+              <div class="field-label"><label for="site-auth-password">新密码</label><span id="site-auth-password-tip" class="tip" role="button" tabindex="0" data-tip="site-auth-password-note" aria-label="密码说明" aria-describedby="site-auth-password-note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span></div>
+              <div class="input-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 1 1 8 0v4"/></svg><input id="site-auth-password" name="password" type="password" autocomplete="new-password" maxlength="1024" aria-describedby="site-auth-password-note"></div>
+            </div>
+            <div class="field">
+              <div class="field-label"><label for="site-auth-confirm">确认新密码</label></div>
+              <div class="input-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><input id="site-auth-confirm" name="password_confirmation" type="password" autocomplete="new-password" maxlength="1024"></div>
+            </div>
+          </fieldset>
+          <div class="form-foot">
+            <p id="site-auth-message" class="status" role="status" aria-live="polite"></p>
+            <button id="site-auth-reload" class="icon-btn ghost" type="button" aria-label="重新读取" data-tip-text="重新读取服务器上的鉴权设置"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></button>
+            <button id="site-auth-logout" class="icon-btn ghost" type="button" aria-label="退出登录" data-tip-text="退出登录，结束当前浏览器的会话" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2v-2"/><path d="M9 12h12l-3-3"/><path d="m18 15 3-3"/></svg></button>
+            <button id="site-auth-save" class="primary" type="submit" disabled>保存密码</button>
+          </div>
+        </form>
+        <div class="tip-sources" hidden>
+          <div id="tip-auth-scope"><p>默认关闭。开启后，页面、API、图片和下载均需要访问密码，健康检查保持公开。</p><p>关闭鉴权会开放实例访问，已保存密码保留。</p></div>
+          <div id="tip-auth-security"><p>开关与保存按钮均提交当前表单，立即生效。设置新密码后，其他浏览器的登录会话全部失效，当前浏览器保持登录。</p><p>浏览器登录后保持 30 天；API 客户端使用 <code>Authorization: Bearer &lt;密码&gt;</code> 或 HTTP Basic（用户名任意）。密码以明文传输，公网访问必须使用 HTTPS。所有通过认证的人均可操作实例中的账号、书库和下载。</p></div>
+          <p id="site-auth-storage">鉴权配置正在读取。</p>
+          <p id="site-auth-password-note">密码不会回显。留空时保留现有密码。</p>
+        </div>
+      </section>
+      <section id="settings-pane-sources" class="settings-pane" role="tabpanel" aria-labelledby="settings-sources-title" hidden>
+        <div class="pane-intro with-actions">
+          <div><h3 class="title-line"><span id="settings-sources-title">图源管理</span><span class="tip" role="button" tabindex="0" data-tip="tip-sources" aria-label="图源管理说明" aria-describedby="tip-sources"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span></h3><p>图源开关、登录凭据与独立设置</p></div>
+          <div class="pane-actions">
+            <button id="health-recheck" type="button" class="small" title="重新检测图源连通状态"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg><span>重新检测</span></button>
+            <button id="settings-sources-refresh" type="button" class="small">刷新图源</button>
+          </div>
+        </div>
+        <p id="settings-sources-message" class="status" role="status"></p>
+        <div id="source-list" class="group source-list"></div>
+        <div class="tip-sources" hidden>
+          <div id="tip-sources"><p>每个图源独立请求，某个图源不可用时不影响其他图源。关闭图源后停止使用并取消该源下载，账号、书库和已完成文件保留。</p><p class="health-legend"><i class="health-dot ok"></i>圆点表示最近一次连通检测结果，关闭的图源不检测。</p></div>
+        </div>
+      </section>
+      <section id="settings-pane-browse" class="settings-pane" role="tabpanel" aria-labelledby="settings-browse-title" hidden>
+        <div class="pane-intro"><h3 id="settings-browse-title">浏览偏好</h3><p>偏好开关仅保存在当前浏览器，浏览记录保存在服务器</p></div>
+        <div class="group">
+          <div class="group-row">
+            <div class="row-text"><strong>最近搜索恢复页码</strong><span>点击最近搜索时回到上次浏览的位置，包括结果页中切换的图源、筛选、排序与页码；在搜索框中重新搜索从第 1 页开始</span></div>
+            <button id="recent-page-toggle" class="source-toggle" type="button" role="switch" aria-checked="true" aria-label="最近搜索恢复页码"></button>
+          </div>
+          <div class="group-row">
+            <div class="row-text"><strong>浏览记录</strong><span>搜索与发现结果中停留过的卡片记为已浏览，下次出现时封面变暗并带有标记，结果页可隐藏已浏览的漫画；记录保存在服务器，各设备共享</span><span id="browsed-count"></span></div>
+            <button id="browsed-clear" class="link-btn danger-link" type="button">清除</button>
+          </div>
+        </div>
+      </section>
+      <section id="settings-pane-about" class="settings-pane" role="tabpanel" aria-labelledby="settings-about-title" hidden>
+        <div class="group about-hero">
+          <img src="/static/logo.png?v=30" alt="" width="64" height="64">
+          <h3 id="settings-about-title">Comic API</h3>
+          <p id="about-version" class="about-version">版本 —</p>
+          <p class="about-desc">多图源漫画 WebUI，内置禁漫、哔咔、拷贝漫画、nhentai，提供聚合搜索、在线阅读、本地书库与图片同步</p>
+        </div>
+        <div class="group">
+          <a class="group-row about-link" href="https://github.com/Sor85/comic-api" target="_blank" rel="noopener noreferrer">
+            <div class="row-text"><strong>项目主页</strong><span>github.com/Sor85/comic-api</span></div>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6"/><path d="M11 13l9 -9"/><path d="M15 4h5v5"/></svg>
+          </a>
+          <a class="group-row about-link" href="https://github.com/Sor85/comic-api/releases" target="_blank" rel="noopener noreferrer">
+            <div class="row-text"><strong>版本记录</strong><span>各版本的标签与发布说明</span></div>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6"/><path d="M11 13l9 -9"/><path d="M15 4h5v5"/></svg>
+          </a>
+          <a class="group-row about-link" href="https://github.com/Sor85/comic-api/issues" target="_blank" rel="noopener noreferrer">
+            <div class="row-text"><strong>问题反馈</strong><span>在 GitHub Issues 提交问题与建议</span></div>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6"/><path d="M11 13l9 -9"/><path d="M15 4h5v5"/></svg>
+          </a>
+        </div>
+        <div class="group">
+          <a class="group-row about-link" href="https://github.com/lumia1998/comic-api" target="_blank" rel="noopener noreferrer">
+            <div class="row-text"><strong>原项目</strong><span>本项目 fork 自 lumia1998/comic-api，基于提交 7410fa6 继续开发</span></div>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6"/><path d="M11 13l9 -9"/><path d="M15 4h5v5"/></svg>
+          </a>
+          <div class="group-row">
+            <div class="row-text"><strong>开源协议</strong><span>MIT License</span></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </dialog>
+  <nav id="tabbar" class="tabbar" aria-label="主导航">
+    <button data-tab="browse" class="active" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg><span>发现</span></button>
+    <button data-tab="library" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg><span>书库</span></button>
+    <button data-tab="downloads" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>下载</span><i class="tab-dot" data-downloads-dot hidden></i></button>
+    <button data-tab="jm-favorites" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="m8 14 3 3 5-5"/></svg><span>JM 收藏</span></button>
+      <button data-tab="bika-favorites" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="m9 10 2 2 4-4"/></svg><span>哔咔收藏</span></button>
+    <button data-settings-open aria-haspopup="dialog" aria-controls="settings-dialog" aria-expanded="false" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg><span>设置</span></button>
+  </nav>
+  <dialog id="fav-sync-dialog" class="modal modal-wide sync-dialog" data-state="idle" aria-labelledby="fav-sync-panel-title">
+    <div class="modal-head">
+      <span class="sync-glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8.1 8.1 0 0 0-15.5-2m-.5-4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg></span>
+      <div class="modal-title">
+        <div class="sync-title-row">
+          <h2 id="fav-sync-panel-title">书库本地同步</h2>
+          <span class="tip" role="button" tabindex="0" data-tip="tip-fav-local-check" aria-label="本地检查说明" aria-describedby="tip-fav-local-check"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
+          <span id="fav-sync-chip" class="sync-chip" hidden><i aria-hidden="true"></i><span></span></span>
+        </div>
+        <p id="fav-sync-schedule"></p>
+      </div>
+      <button class="icon-btn ghost" type="button" data-close="fav-sync-dialog" title="关闭" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+    <div class="modal-body" data-scroll-area>
+      <div class="sync-config">
+        <dl id="fav-sync-config">
+          <div><dt>同步范围</dt><dd id="fav-sync-scope">—</dd></div>
+          <div class="sync-config-path"><dt>保存目录</dt><dd id="fav-sync-dir" class="jm-path">—</dd></div>
+        </dl>
+        <button id="library-migration-open" class="small" type="button" aria-haspopup="dialog" aria-controls="library-migration-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M10 13h6m-2-2 2 2-2 2"/></svg><span>迁移目录</span></button>
+        <button id="fav-sync-settings-open" class="small" type="button" aria-haspopup="dialog" aria-controls="fav-sync-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg><span>同步设置</span></button>
+      </div>
+      <section class="sync-section" aria-labelledby="fav-sync-latest-title">
+        <h3 id="fav-sync-latest-title">最近任务</h3>
+        <div id="fav-sync-status" class="fav-sync-status" role="status"></div>
+      </section>
+      <details id="fav-sync-history" class="jm-history" hidden><summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg><span>更早的同步记录</span><span id="fav-sync-history-count" class="history-count"></span><svg class="history-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></summary><div id="fav-sync-history-list"></div></details>
+      <div class="tip-sources" hidden><p id="tip-fav-local-check">本地检查按同步范围核对书库漫画在保存目录中的章节、页数和图片完整性，不下载图片。完整匹配的漫画登记为已下载，后续同步校验后跳过；未匹配、缺页、损坏或重名歧义不会登记。检查结果按漫画保存，书库、收藏页和漫画详情显示本地状态；标记为异常的漫画可通过「修复异常漫画」处理：标题相同、仅「第N話」序号不同的章节目录唯一时改名对上，保留有效图片、补齐缺失页，损坏或多余的图片移入保存目录下的 .comic-api-repair 备份目录。</p></div>
+    </div>
+    <div class="modal-foot sync-foot">
+      <p class="sync-foot-note">不改远端收藏，不删本地文件</p>
+      <div class="sync-foot-actions">
+        <button id="fav-sync-repair" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10h3v-3l-3.5 -3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1 -3 3l-6 -6a6 6 0 0 1 -8 -8l3.5 3.5"/></svg><span>修复异常漫画</span></button>
+        <button id="fav-sync-check-local" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="m8 12 3 3 5-6"/></svg><span>检查本地漫画</span></button>
+        <button id="fav-sync-run" class="primary" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>同步书库</span></button>
+        <button id="fav-sync-cancel" class="danger-soft" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><span>停止本次任务</span></button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="fav-sync-settings" class="modal modal-wide fav-sync-dialog" aria-labelledby="fav-sync-settings-title">
+    <div class="modal-head">
+      <div class="modal-title"><h2 id="fav-sync-settings-title">书库本地同步设置</h2><p>书库中全部图源的漫画按同一目录规则保存，每个图源一个子目录。</p></div>
+      <button class="icon-btn ghost" type="button" data-close="fav-sync-settings" title="关闭同步设置" aria-label="关闭同步设置"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+    <form id="fav-sync-form" class="modal-form settings-form">
+      <div class="modal-body" data-scroll-area>
+        <div id="fav-sync-switch-note" class="switch-guide" role="note" aria-labelledby="fav-sync-switch-title">
+          <div class="switch-guide-head">
+            <span class="switch-guide-icon" role="presentation"><svg viewBox="0 0 24 24" focusable="false"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
+            <span class="switch-guide-title"><strong id="fav-sync-switch-title">更换目录规则</strong><span>保存即同步一次，旧目录未登记时会计为冲突并重复下载。</span></span>
+          </div>
+          <ol class="switch-steps">
+            <li><span class="step-badge" aria-hidden="true">1</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h10a2 2 0 0 1 2 2v10"/><path d="M15 18H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2"/></svg><span>关闭定时同步</span></li>
+            <li><span class="step-badge" aria-hidden="true">2</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><polyline points="9 13 12 16 16 11"/></svg><span>保存新规则</span></li>
+            <li><span class="step-badge" aria-hidden="true">3</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><line x1="14.5" y1="14.5" x2="20" y2="20"/><path d="M7 10h6"/></svg><span>检查本地漫画</span></li>
+            <li><span class="step-badge" aria-hidden="true">4</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg><span>重新开启同步</span></li>
+          </ol>
+          <details class="hint-details">
+            <summary>详细说明</summary>
+            <p>定时同步开启时，每次保存设置都会立即同步一次，包括仅修改目录规则或下载目录，不会等待下一个周期。</p>
+            <p>“检查本地漫画”核对目录并登记已有图片，跳过已完成的部分。未登记的原文件不会被覆盖，但会消耗流量和时间。</p>
+            <p>运行中的任务完成或停止后才能修改设置。</p>
+          </details>
+        </div>
+        <section id="fav-sync-plan-section" class="form-section">
+          <h3>计划</h3>
+          <div class="group">
+            <label class="group-row jm-check"><span class="row-text"><strong>定时同步</strong><span id="fav-sync-plan-note">按下方计划自动同步书库图片</span></span><input type="checkbox" name="enabled"></label>
+            <div class="group-row cron-row"><span class="row-text"><strong>同步计划</strong><span id="fav-cron-summary"></span></span><input type="hidden" name="cron"><button id="fav-cron-open" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="fav-cron-pop"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg><span>编辑计划</span></button></div>
+          </div>
+        </section>
+        <section id="fav-sync-download-section" class="form-section">
+          <h3>下载与图片</h3>
+          <div class="jm-settings-grid">
+            <label>下载限速（KiB/s，0 为不限速）<input name="speed_limit_kbps" type="number" min="0" max="1048576" required></label>
+            <label>单张图片额外重试次数<input name="retries" type="number" min="0" max="5" required></label>
+            <label>图片格式<select name="image_format"><option value="original">保留图片格式</option><option value="jpeg">JPEG</option><option value="png">PNG</option><option value="webp">WebP</option></select></label>
+            <label>JPEG / WebP 质量（1–100）<input name="quality" type="number" min="1" max="100" required></label>
+          </div>
+          <p class="field-hint">限速只作用于同步任务，不影响在线阅读与 PDF。转换格式时动图仅保存首帧，PNG 不使用质量参数。</p>
+        </section>
+        <section id="fav-sync-location-section" class="form-section">
+          <h3>保存位置</h3>
+          <label>服务器下载目录
+            <span class="input-action"><input name="download_dir" maxlength="2048" required><button id="fav-directory-open" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>选择服务器目录</span></button></span>
+          </label>
+          <p class="field-hint">目录在服务器上，不是本机。可选根目录由 <span id="fav-sync-roots-env">LIBRARY_DOWNLOAD_ROOTS</span> 决定；Docker 需挂载持久化卷。</p>
+          <label>目录层级<select name="directory_rule"><option value="id">漫画 ID / 章节 ID</option><option value="title">漫画标题 [ID] / 章节序号 - 章节标题 [ID]</option><option value="title_plain">漫画标题 / 第N話 章节标题</option><option value="author">作者 / 漫画标题 [ID] / 章节序号 - 章节标题 [ID]</option><option value="custom">自定义模板</option></select></label>
+          <div id="fav-directory-template-field" class="template-field" hidden>
+            <label>目录模板<input name="directory_template" maxlength="300" spellcheck="false" autocomplete="off"></label>
+            <div id="fav-directory-template-fields" class="dir-roots" aria-label="插入变量"></div>
+            <p class="field-hint">用 / 分隔层级：最后一层为章节目录，之前各层为漫画目录。漫画目录需含 {id} 或 {title}，章节目录需含 {chapter_id} 或 {index}；{index:03} 表示补零到 3 位。</p>
+          </div>
+          <p id="fav-directory-preview" class="jm-path path-preview"></p>
+          <details class="hint-details">
+            <summary>目录规则说明</summary>
+            <ul class="rule-points">
+              <li><strong>图源子目录</strong>：每个图源保存在「保存目录/图源ID」下，例如 jm、bika、nhentai、copy。</li>
+              <li><strong>超长目录名</strong>：超过字节上限时截短，本地检查按同样规则识别。</li>
+              <li><strong>无 ID 规则</strong>：输出「漫画标题/第1話 章节标题/图片」，不附加 ID；目录已关联其他漫画时报冲突。</li>
+              <li><strong>自定义模板</strong>：按模板逐层生成目录，可使用漫画 ID、标题、作者、书库分类、图源 ID、章节标题、章节 ID 和章节序号；不含 {id} 时按无 ID 规则处理同名冲突。{category} 取漫画所属书库分类，修改分类后新下载写入新目录。</li>
+              <li><strong>已有目录</strong>：「检查本地漫画」可识别，无需补 ID；层级只影响新下载，不改名已检查的漫画。</li>
+            </ul>
+          </details>
+          <p class="field-hint">已完成图片会校验并跳过，失败图片下次重试。改目录或层级不会移动旧文件；改格式或质量可能替换同路径图片。</p>
+        </section>
+        <section id="fav-sync-scope-section" class="form-section">
+          <h3>同步范围</h3>
+          <div class="group">
+            <div class="group-row stacked">
+              <span class="row-text"><strong>书库分类</strong><span>不勾选任何分类时同步整个书库；同步本书与同步所选不受此限制。</span></span>
+              <div id="fav-sync-categories"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div class="modal-foot">
+        <p id="fav-sync-settings-message" class="status" role="status"></p>
+        <button id="fav-sync-save" class="primary" type="submit">保存设置</button>
+      </div>
+    </form>
+    <div id="fav-cron-pop" class="cron-pop" popover="manual" role="dialog" aria-labelledby="fav-cron-pop-title" tabindex="-1">
+      <div class="cron-head"><strong id="fav-cron-pop-title">同步计划</strong><span id="fav-cron-tz" class="cron-tz"></span></div>
+      <div id="fav-cron-modes" class="cron-modes" role="radiogroup" aria-label="同步频率"></div>
+      <div class="cron-body">
+        <p class="cron-sentence" data-cron="minutes">每<input class="cron-num" name="every_minutes" type="text" inputmode="numeric" maxlength="2" autocomplete="off" data-min="5" data-max="59" aria-label="间隔分钟">分钟运行一次</p>
+        <p class="cron-sentence" data-cron="hours">每<input class="cron-num" name="every_hours" type="text" inputmode="numeric" maxlength="2" autocomplete="off" data-min="1" data-max="23" aria-label="间隔小时">小时，第<input class="cron-num" name="at_minute" type="text" inputmode="numeric" maxlength="2" autocomplete="off" data-min="0" data-max="59" aria-label="运行分钟">分运行</p>
+        <div id="fav-cron-days" class="cron-days" data-cron="weekly" role="group" aria-label="运行星期"></div>
+        <p class="cron-sentence" data-cron="daily weekly monthly"><span data-cron="daily">每天</span><span data-cron="weekly">所选日期</span><span data-cron="monthly">每月<input class="cron-num" name="day" type="text" inputmode="numeric" maxlength="2" autocomplete="off" data-min="1" data-max="31" aria-label="日期">日</span><span class="cron-time"><input class="cron-num" name="hour" type="text" inputmode="numeric" maxlength="2" autocomplete="off" data-min="0" data-max="23" aria-label="小时"><span aria-hidden="true">:</span><input class="cron-num" name="minute" type="text" inputmode="numeric" maxlength="2" autocomplete="off" data-min="0" data-max="59" aria-label="分钟"></span>运行</p>
+        <div class="cron-custom" data-cron="custom">
+          <input id="fav-cron-expression" class="cron-expression" maxlength="200" spellcheck="false" autocomplete="off" placeholder="分 时 日 月 周" aria-label="Cron 表达式">
+          <span class="cron-hint">5 个字段依次为分、时、日、月、周，支持 * , - /；相邻两次至少间隔 5 分钟。</span>
+        </div>
+      </div>
+      <div id="fav-cron-summary-card" class="cron-summary" role="status">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+        <span class="cron-summary-text"><strong id="fav-cron-description"></strong><span id="fav-cron-message"></span></span>
+        <button id="fav-cron-code" class="cron-code" type="button" data-tip-text="编辑 Cron 表达式" aria-label="编辑 Cron 表达式"></button>
+      </div>
+      <div class="cron-actions"><button id="fav-cron-cancel" type="button" class="ghost">取消</button><button id="fav-cron-apply" type="button" class="primary">确定</button></div>
+    </div>
+  </dialog>
+  <dialog id="fav-directory-dialog" class="modal fav-sync-dialog" aria-labelledby="fav-directory-title">
+    <div class="modal-head">
+      <div class="modal-title"><h2 id="fav-directory-title">服务器目录</h2></div>
+      <button class="icon-btn ghost" type="button" data-close="fav-directory-dialog" title="关闭服务器目录" aria-label="关闭服务器目录"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+    <div class="modal-body" data-scroll-area>
+      <div id="fav-directory-roots" class="dir-roots"></div>
+      <div class="dir-current"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><p id="fav-directory-current" class="jm-path"></p></div>
+      <p id="fav-directory-message" class="status" role="status"></p>
+      <div id="fav-directory-list" class="dir-list"></div>
+    </div>
+    <div class="modal-foot"><button id="fav-directory-parent" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg><span>上一级</span></button><button id="fav-directory-select" type="button" class="primary">使用此目录</button></div>
+  </dialog>
+  <dialog id="library-migration-dialog" class="modal modal-wide fav-sync-dialog" aria-labelledby="library-migration-title">
+    <div class="modal-head">
+      <div class="modal-title"><h2 id="library-migration-title">迁移目录</h2><p>源目录中已有的书库漫画按当前目录规则移入书库保存目录。</p></div>
+      <button class="icon-btn ghost" type="button" data-close="library-migration-dialog" title="关闭迁移目录" aria-label="关闭迁移目录"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+    <div class="modal-body" data-scroll-area>
+      <div class="sync-config">
+        <dl id="library-migration-config">
+          <div class="sync-config-path"><dt>源目录</dt><dd id="library-migration-source" class="jm-path">—</dd></div>
+          <div class="sync-config-path"><dt>目标</dt><dd id="library-migration-target" class="jm-path">—</dd></div>
+        </dl>
+        <button id="library-migration-browse" class="small" type="button" aria-haspopup="dialog" aria-controls="fav-directory-dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>选择源目录</span></button>
+      </div>
+      <ol class="migration-flow" aria-label="迁移步骤">
+        <li class="migration-step">
+          <span class="migration-step-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 19H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v2.5"/><circle cx="18" cy="18" r="3"/><path d="M20.2 20.2 22 22"/></svg></span>
+          <strong>识别漫画</strong>
+          <p>按漫画 ID 或完整标题匹配书库中的漫画；源目录含图源子目录（如 jm/）时只查对应子目录。</p>
+          <ul class="migration-samples migration-example jm-path" aria-label="可识别的目录结构">
+            <li>123456/</li><li>标题 [123456]/</li><li>标题/第1話 章节/</li><li>作者/标题 [123456]/</li><li>【作者】原标题/</li><li>标题/00001.jpg（单章）</li>
+          </ul>
+        </li>
+        <li class="migration-link" aria-hidden="true"><svg class="migration-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M13 18l6-6"/><path d="M13 6l6 6"/></svg></li>
+        <li class="migration-step">
+          <span class="migration-step-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 8h.01"/><path d="M11.5 21H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v7"/><path d="m3 16 5-5c.93-.89 2.07-.89 3 0l4 4"/><path d="m14 14 1-1c.93-.89 2.07-.89 3 0"/><path d="m15 19 2 2 4-4"/></svg></span>
+          <strong>校验图片</strong>
+          <p>逐章核对页码并解码验证图片；损坏、多余或无法对应页码的文件保留原处。</p>
+        </li>
+        <li class="migration-link" aria-hidden="true"><svg class="migration-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M13 18l6-6"/><path d="M13 6l6 6"/></svg></li>
+        <li class="migration-step">
+          <span class="migration-step-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 19H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v4"/><path d="m15 19 2 2 4-4"/></svg></span>
+          <strong>移入书库</strong>
+          <p>按当前目录规则改名移入，登记为本地已下载；缺少的章节和页面由书库同步补齐。</p>
+          <p id="library-migration-example" class="migration-example jm-path"></p>
+        </li>
+      </ol>
+      <p class="migration-safety"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.46 20.85A12 12 0 0 1 3.5 6 12 12 0 0 0 12 3a12 12 0 0 0 8.5 3 12 12 0 0 1-.09 7.06"/><path d="m15 19 2 2 4-4"/></svg><span>不覆盖已有文件；单本迁移失败时该本已移动的图片放回原处。未识别的目录列在「未识别内容」中。</span></p>
+      <p id="library-migration-state" class="status" role="status"></p>
+      <div id="library-migration-list" class="migration-list"></div>
+      <details id="library-migration-leftovers" class="hint-details" hidden><summary>未识别内容</summary><div id="library-migration-leftover-list"></div></details>
+    </div>
+    <div class="modal-foot"><button id="library-migration-preview" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><span>生成预览</span></button><button id="library-migration-pause" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg><span>暂停预览</span></button><button id="library-migration-resume" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 4 14 8-14 8z"/></svg><span>继续预览</span></button><button id="library-migration-run" class="primary" type="button" hidden>开始迁移</button></div>
+  </dialog>
+  <button id="to-top" class="icon-btn" type="button" title="回到顶部" aria-label="回到顶部"><svg viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg></button>
+
+  <dialog id="detail-dialog" class="modal sheet detail-sheet" aria-labelledby="detail-title">
+    <div class="dialog-head floating"><h2 id="detail-title">漫画详情</h2><button class="icon-btn" data-close="detail-dialog" type="button" title="关闭" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>
+    <div id="detail-scroll" class="detail-scroll" data-scroll-area><div id="detail-body"></div></div>
+  </dialog>
+  <dialog id="source-settings-dialog" class="modal" aria-labelledby="source-settings-title">
+    <div class="modal-head"><div class="modal-title"><h2 id="source-settings-title">图源设置</h2></div><button class="icon-btn ghost" data-close="source-settings-dialog" type="button" title="关闭图源设置" aria-label="关闭图源设置"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>
+    <div class="modal-body" data-scroll-area><div id="source-settings-body"></div></div>
+  </dialog>
+  <dialog id="credentials-dialog" class="modal" aria-labelledby="credentials-title">
+    <div class="modal-head"><div class="modal-title"><h2 id="credentials-title">登录凭证</h2></div><button class="icon-btn ghost" data-close="credentials-dialog" type="button" title="关闭登录凭证" aria-label="关闭登录凭证"><svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>
+    <div class="modal-body" data-scroll-area><div id="account-state" class="callout subtle"></div><form id="login-form"></form></div>
+  </dialog>
+  <dialog id="ask-dialog" class="modal ask">
+    <form id="ask-form" method="dialog">
+      <h2 id="ask-title"></h2>
+      <p id="ask-message" class="muted"></p>
+      <input id="ask-input" list="ask-options" maxlength="100">
+      <datalist id="ask-options"></datalist>
+      <div class="ask-actions"><button id="ask-cancel" type="button">取消</button><button id="ask-ok" class="primary" type="submit">确定</button></div>
+    </form>
+  </dialog>
+  <dialog id="reader-dialog">
+    <div class="reader-toolbar">
+      <button id="reader-close" class="icon-btn ghost" type="button" title="退出阅读 (Esc)" aria-label="退出阅读"><svg viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg></button>
+      <div class="reader-heading"><strong id="reader-comic"></strong><span id="reader-title"></span></div>
+      <select id="reader-chapter" aria-label="选择章节"></select>
+      <span id="page-status" class="reader-status"></span>
+      <select id="reader-mode" aria-label="阅读模式"><option value="scroll">滚动</option><option value="page">翻页</option></select>
+      <button id="reader-download" class="icon-btn ghost" type="button" title="下载本章 PDF" aria-label="下载本章 PDF"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>
+      <button id="reader-fullscreen" class="icon-btn ghost" type="button" title="全屏" aria-label="全屏"><svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
+      <i id="reader-progress" aria-hidden="true"></i>
+    </div>
+    <div id="reader-pages" tabindex="-1"></div>
+    <div class="reader-controls">
+      <button id="chapter-prev" type="button" title="上一章"><svg viewBox="0 0 24 24"><polyline points="11 17 6 12 11 7"></polyline><polyline points="18 17 13 12 18 7"></polyline></svg><span>上一章</span></button>
+      <button id="page-prev" type="button" title="上一页"><svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg></button>
+      <input id="page-slider" type="range" min="1" max="1" value="1" aria-label="跳转页码">
+      <button id="page-next" type="button" title="下一页"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg></button>
+      <button id="chapter-next" type="button" title="下一章"><span>下一章</span><svg viewBox="0 0 24 24"><polyline points="13 17 18 12 13 7"></polyline><polyline points="6 17 11 12 6 7"></polyline></svg></button>
+    </div>
+  </dialog>
+  <div id="toast" role="status" popover="manual" hidden></div>
+  <noscript><p style="position:fixed;inset:40% 20px auto;text-align:center;color:#8f8d95">Comic 需要启用 JavaScript 才能搜索和阅读漫画。</p></noscript>
+</body>
+</html>

@@ -1,52 +1,153 @@
-/* Comic：连接自建 Comic API（多图源搜索 / 阅读 / 书库 / 收藏 / 下载）。
-   入口默认隐藏，设置页连点标题解锁后出现。 */
-import { esc, toast, debounce, download } from './ui.js';
+/* Comic：橙色主视觉漫画页（发现 / 书库 / 下载 / 双图源收藏 / 图源登录 / 一键服务）
+   数据来自自建 Comic API：桌面版走 Electron 主进程，手机走 CapacitorHttp，
+   浏览器只能依赖对方 CORS，连不上时给友好提示而不是抛错。 */
+import { esc, toast, debounce, download, fmtNum } from './ui.js';
 import { getKV, setKV } from './db.js';
 import { netJSON, netRequest } from './net.js';
-import { openViewer, closeViewer, remoteImage, remoteEmpty, remoteError } from './remote-ui.js';
+import { openViewer, closeViewer, remoteImage } from './remote-ui.js';
 
 const CFG_KEY = 'comicapi.cfg';
+const LOCAL_BASE = 'http://127.0.0.1:8699';
+const LAN_BASE = 'http://192.168.3.9:8699';
 
+const TABS = [
+  ['discover', '发现漫画'],
+  ['library', '我的书库'],
+  ['downloads', '下载任务'],
+  ['fav-jm', 'JM 收藏'],
+  ['fav-bika', '哔咔收藏'],
+];
+const MODES = [['keyword', '关键词'], ['tag', '标签'], ['author', '作者']];
+/* 图源能力在抽屉里用中文短标签，避免一屏英文 id */
+const CAP_LABEL = {
+  search: '搜索', tag_search: '标签', multi_tag_search: '多标签', author_search: '作者',
+  search_categories: '分类搜索', detail: '详情', pages: '阅读', latest: '最新',
+  category: '分类', leaderboard: '榜单', random: '随机', login: '登录',
+  favorites: '收藏', add_favorite: '收藏', remove_favorite: '取消收藏',
+};
+function capLabel(cap) {
+  return CAP_LABEL[cap] || cap;
+}
+const QUICKS = [
+  ['latest', '最新更新', '追更从这里开始', 'spark'],
+  ['category', '分类浏览', '按题材慢慢翻', 'grid'],
+  ['leaderboard', '排行榜', '最近谁最热', 'trophy'],
+  ['random', '随机推荐', '手气不错来一本', 'shuffle'],
+];
+
+/* 图标统一 24 视窗 + 1.8 描边，跟界面其它地方保持一致 */
+const ICO = {
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8h6.4M14.4 8H20M4 16h5M13 16h7"/><circle cx="12.4" cy="8" r="2.1"/><circle cx="11" cy="16" r="2.1"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4.6V10h-5.4"/></svg>',
+  spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.6 13.9 9l5.5 2-5.5 2-1.9 5.4L10.1 13 4.6 11l5.5-2 1.9-5.4Z"/></svg>',
+  grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>',
+  trophy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4Z"/><path d="M8 5.6H5.6V7A2.6 2.6 0 0 0 8.2 9.6M16 5.6h2.4V7a2.6 2.6 0 0 1-2.6 2.6"/><path d="M12 13.6V17M9.4 20h5.2"/></svg>',
+  shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h2.6l3.6 4.6 3-3.8H17"/><path d="M4 17h2.6l9-10H17"/><path d="m17 4.6 2.8 2.4L17 9.4M17 14.6l2.8 2.4L17 19.4"/></svg>',
+  book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 5.5A1.5 1.5 0 0 1 6.5 4H18v16H6.5A1.5 1.5 0 0 0 5 21.5V5.5Z"/><path d="M5 17.6h13"/></svg>',
+};
+
+/* 页面局部状态（embedded）：渲染层只读这里，避免状态散落成全局变量 */
 const S = {
   cfg: { base: '', password: '' },
   sources: [],
   source: '',
-  tab: 'search',
+  tab: 'discover',
   mode: 'keyword',
   sort: '',
   q: '',
   page: 1,
-  category: '',
-  discover: 'latest',
-  loading: false,
-  list: [],
+  items: [],
+  total: 0,
+  library: [],
   libraryCats: [],
-  opened: false,
+  downloads: [],
+  favorites: { jm: [], bika: [] },
+  detail: null,
+  quick: '',
+  category: '',
+  board: 'day',
+  sheet: '',
+  service: null,
+  inited: false,
+  timers: { dl: 0, svc: 0 },
 };
 
 const shell = () => document.getElementById('comic-shell');
 
+/* ---------- 基础工具 ---------- */
 function base() {
   return String(S.cfg.base || '').replace(/\/+$/, '');
+}
+function nativePlatform() {
+  const cap = window.Capacitor;
+  return !!(window.manbox && (window.manbox.netFetch || window.manbox.comicService))
+    || !!(cap && cap.isNativePlatform && cap.isNativePlatform());
+}
+function comicService() {
+  return (window.manbox && window.manbox.comicService) || null;
 }
 function authHeaders(extra = {}) {
   return S.cfg.password ? { Authorization: 'Bearer ' + S.cfg.password, ...extra } : { ...extra };
 }
-function apiPath(path) { return base() + path; }
 function api(path, opts = {}) {
-  return netJSON(apiPath(path), { ...opts, headers: authHeaders(opts.headers || {}) });
+  if (!base()) return Promise.reject(new Error('还没填写服务地址'));
+  return netJSON(base() + path, { ...opts, headers: authHeaders(opts.headers || {}) });
 }
 function coverSrc(source, url) {
   if (!url) return '';
-  if (url.startsWith('/api/')) return base() + url;
-  return base() + '/api/image/proxy?' + new URLSearchParams({ source, url }).toString();
+  if (/^https?:\/\//i.test(url)) return base() + '/api/image/proxy?' + new URLSearchParams({ source: source || '', url }).toString();
+  return base() + url;
 }
-function tagList(item) {
-  return (item.tags || []).map((t) => (typeof t === 'string' ? t : (t.label || t.value || ''))).filter(Boolean);
+function pickList(payload) {
+  if (!payload) return [];
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload.items)) return payload.items;
+  if (Array.isArray(payload.data)) return payload.data;
+  if (Array.isArray(payload.results)) return payload.results;
+  if (Array.isArray(payload.list)) return payload.list;
+  return [];
 }
-function sourceName(id) {
-  const hit = S.sources.find((s) => s.id === id);
-  return hit ? hit.name : id;
+function tagsOf(item) {
+  return (item && item.tags || [])
+    .map((t) => (typeof t === 'string' ? t : (t.label || t.value || t.name || '')))
+    .filter(Boolean);
+}
+function sourceOf(id) {
+  return S.sources.find((s) => s.id === id) || null;
+}
+function sourceTitle(id) {
+  const hit = sourceOf(id);
+  return (hit && hit.name) || String(id || '').toUpperCase() || '图源';
+}
+function initialOf(name) {
+  const s = String(name || '?').trim();
+  return s ? s.slice(0, 1).toUpperCase() : '?';
+}
+function hueOf(id) {
+  const s = String(id || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
+  return h;
+}
+function favSource() {
+  return S.tab === 'fav-bika' ? 'bika' : 'jm';
+}
+/* 浏览器拿不到本地服务时给一句人话，而不是 Failed to fetch */
+function errText(err) {
+  const raw = String((err && err.message) || err || '未知错误');
+  if (/failed to fetch|network|load failed|networkerror|error sending request|aborted|timeout/i.test(raw)) {
+    return nativePlatform()
+      ? '请求超时，检查服务地址和网络后重试。'
+      : '浏览器版无法直连本地服务，请用桌面版或手机 App。';
+  }
+  return raw;
+}
+function optHtml(pair, current) {
+  const value = pair.value == null ? '' : String(pair.value);
+  const label = pair.label == null ? value : String(pair.label);
+  return '<option value="' + esc(value) + '"' + (value === String(current) ? ' selected' : '') + '>' + esc(label) + '</option>';
 }
 
 /* ---------- 骨架 ---------- */
@@ -54,510 +155,642 @@ function renderShell() {
   const el = shell();
   if (!el) return;
   el.innerHTML = `
-    <header class="remote-head">
-      <div class="remote-head-txt">
-        <h1>Comic</h1>
-        <p class="sub" id="comic-status">未连接</p>
+    <div class="cx">
+      <div class="cx-tabbar">
+        <div class="cx-tabs" id="cx-tabs" role="tablist">
+          ${TABS.map(([id, label]) => '<button class="cx-tab' + (id === S.tab ? ' is-on' : '') + '" type="button" role="tab" data-act="tab" data-tab="' + id + '">' + esc(label) + '</button>').join('')}
+          <i class="cx-ink" id="cx-ink" aria-hidden="true"></i>
+        </div>
       </div>
-      <div class="page-actions">
-        <button class="btn sm" type="button" data-c="cfg">接口设置</button>
-        <button class="btn sm" type="button" data-c="reload">刷新</button>
-      </div>
-    </header>
-    <div class="remote-cfg" id="comic-cfg" hidden>
-      <div class="remote-cfg-grid">
-        <label><span>服务地址</span><input id="comic-base" type="url" spellcheck="false" placeholder="http://192.168.1.10:34587" /></label>
-        <label><span>访问密码</span><input id="comic-pass" type="password" spellcheck="false" autocomplete="off" placeholder="站点未开鉴权可留空" /></label>
-      </div>
-      <div class="remote-cfg-actions">
-        <button class="btn sm accent" type="button" data-c="save">保存</button>
-        <button class="btn sm" type="button" data-c="test">测试连接</button>
-        <span class="hint" id="comic-cfg-hint">填 Comic API 的部署地址；站点鉴权开启时再填密码。</span>
-      </div>
+
+      <section class="cx-hero" id="cx-hero">
+        <div class="cx-hero-grid" aria-hidden="true"></div>
+        <div class="cx-hero-top">
+          <span class="cx-hero-kicker">COMIC</span>
+          <button class="cx-hero-gear" type="button" data-act="service" aria-label="服务设置">${ICO.gear}</button>
+        </div>
+        <h1 class="cx-hero-title">Comic<i class="cx-hero-dot" aria-hidden="true"></i></h1>
+        <form class="cx-search" id="cx-search-form" autocomplete="off">
+          ${ICO.search}
+          <input id="cx-q" type="search" value="${esc(S.q)}" placeholder="搜漫画、作者或标签…" aria-label="搜索" />
+          <button class="cx-search-btn" type="submit">搜索</button>
+        </form>
+        <div class="cx-modes" id="cx-modes">
+          ${MODES.map(([id, label]) => '<button class="cx-mode' + (S.mode === id ? ' is-on' : '') + '" type="button" data-act="mode" data-mode="' + id + '">' + esc(label) + '</button>').join('')}
+        </div>
+      </section>
+
+      <div class="cx-strip" id="cx-strip"></div>
+      <div class="cx-page" id="cx-page"></div>
     </div>
-    <div class="remote-tabs" id="comic-tabs">
-      <button type="button" data-tab="search" class="is-on">搜索</button>
-      <button type="button" data-tab="discover">发现</button>
-      <button type="button" data-tab="library">书库</button>
-      <button type="button" data-tab="reading">继续阅读</button>
-      <button type="button" data-tab="downloads">下载</button>
+
+    <div class="cx-sheet" id="cx-sheet" hidden>
+      <div class="cx-sheet-mask" data-act="sheet-close"></div>
+      <div class="cx-sheet-body" id="cx-sheet-body"></div>
     </div>
-    <div class="remote-toolbar" id="comic-toolbar"></div>
-    <div class="remote-body" id="comic-body"></div>
-    <div class="remote-pager" id="comic-pager" hidden>
-      <button class="btn sm" type="button" data-c="prev">上一页</button>
-      <span id="comic-page">1</span>
-      <button class="btn sm" type="button" data-c="next">下一页</button>
-    </div>
-    <div class="remote-detail" id="comic-detail" hidden></div>`;
-  bindShell();
-  fillConfig();
-}
 
-function bindShell() {
-  const el = shell();
-  el.addEventListener('click', async (e) => {
-    const cfgBtn = e.target.closest('[data-c]');
-    if (cfgBtn) {
-      const act = cfgBtn.dataset.c;
-      if (act === 'cfg') {
-        const box = document.getElementById('comic-cfg');
-        box.hidden = !box.hidden;
-        if (!box.hidden) document.getElementById('comic-base').focus();
-        return;
-      }
-      if (act === 'save') return saveConfig();
-      if (act === 'test') return testConfig();
-      if (act === 'reload') return reload(true);
-      if (act === 'prev' && S.page > 1) { S.page -= 1; return loadList(); }
-      if (act === 'next') { S.page += 1; return loadList(); }
-    }
-    const tab = e.target.closest('[data-tab]');
-    if (tab) return switchTab(tab.dataset.tab);
-    const card = e.target.closest('.remote-card[data-id]');
-    if (card) return openDetail(card.dataset.source, card.dataset.id);
-    const readRow = e.target.closest('[data-open-reading]');
-    if (readRow) return openReading(readRow.dataset.source, readRow.dataset.id, readRow.dataset.chapter || '', Number(readRow.dataset.page) || 0);
-    const dl = e.target.closest('[data-dl]');
-    if (dl) return downloadAction(dl.dataset.dl, dl.dataset.id);
-    const filter = e.target.closest('[data-cat]');
-    if (filter) { S.category = filter.dataset.cat; return loadLibrary(); }
-    const disc = e.target.closest('[data-disc]');
-    if (disc) { S.discover = disc.dataset.disc; return loadDiscover(); }
-    const empty = e.target.closest('[data-empty]');
-    if (empty) return saveConfig(true);
-  });
-  el.addEventListener('submit', (e) => {
-    e.preventDefault();
-    if (e.target.id === 'comic-search-form') {
-      S.q = document.getElementById('comic-q').value.trim();
-      S.page = 1;
-      loadList();
-    }
-  });
-  el.addEventListener('change', (e) => {
-    if (e.target.id === 'comic-source') { S.source = e.target.value; S.page = 1; syncSourceUi(); loadList(); }
-    if (e.target.id === 'comic-mode') { S.mode = e.target.value; }
-    if (e.target.id === 'comic-sort') { S.sort = e.target.value; }
-    if (e.target.id === 'comic-disc-sort') { S.sort = e.target.value; }
-  });
-}
-
-function fillConfig() {
-  const b = document.getElementById('comic-base');
-  const p = document.getElementById('comic-pass');
-  if (b) b.value = S.cfg.base || '';
-  if (p) p.value = S.cfg.password || '';
-}
-
-function status(text, bad = false) {
-  const el = document.getElementById('comic-status');
-  if (!el) return;
-  el.textContent = text;
-  el.classList.toggle('is-error', bad);
-}
-
-/* ---------- 配置 ---------- */
-function readConfigInputs() {
-  return {
-    base: document.getElementById('comic-base').value.trim().replace(/\/+$/, ''),
-    password: document.getElementById('comic-pass').value,
-  };
-}
-
-async function saveConfig(forceTest = false) {
-  const next = readConfigInputs();
-  if (!/^https?:\/\//i.test(next.base)) {
-    toast('请填写 http(s) 开头的服务地址');
-    return;
-  }
-  S.cfg = next;
-  await setKV(CFG_KEY, next);
-  document.getElementById('comic-cfg').hidden = true;
-  S.sources = [];
-  S.source = '';
-  await reload(forceTest);
-}
-
-async function testConfig() {
-  const hint = document.getElementById('comic-cfg-hint');
-  hint.textContent = '正在连接…';
-  const old = S.cfg;
-  S.cfg = readConfigInputs();
-  try {
-    const data = await api('/api/sources');
-    const n = (data.sources || []).length;
-    hint.textContent = `连接成功，服务端有 ${n} 个图源`;
-  } catch (err) {
-    hint.textContent = '连接失败：' + (err.message || err);
-  } finally {
-    if (!S.cfg.base) S.cfg = old;
-  }
-}
-
-/* ---------- 加载 ---------- */
-async function reload(showHint = false) {
-  if (!S.cfg.base) {
-    status('先填接口地址');
-    document.getElementById('comic-cfg').hidden = false;
-    renderBody(remoteEmpty('填好 Comic API 的服务地址后，这里会列出图源、搜索和阅读。'));
-    return;
-  }
-  try {
-    status('连接中…');
-    const data = await api('/api/sources');
-    S.sources = (data.sources || []).filter((s) => s.enabled !== false);
-    if (!S.source || !S.sources.some((s) => s.id === S.source)) {
-      S.source = S.sources[0] ? S.sources[0].id : '';
-    }
-    status(`已连接 · ${S.sources.length} 个图源`);
-    S.opened = true;
-    if (S.tab === 'search' && !S.q) {
-      S.tab = 'discover';
-      syncTabs();
-    }
-    renderToolbar();
-    await loadList();
-    if (showHint) toast('已刷新', 1400);
-  } catch (err) {
-    status('连接失败', true);
-    renderBody(remoteError(err));
-    if (showHint) document.getElementById('comic-cfg').hidden = false;
-  }
-}
-
-function switchTab(tab) {
-  S.tab = tab;
-  S.page = 1;
-  syncTabs();
-  renderToolbar();
-  loadList();
-}
-
-function syncTabs() {
-  shell().querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('is-on', b.dataset.tab === S.tab));
-}
-
-function syncSourceUi() {
-  const sel = document.getElementById('comic-source');
-  if (sel && sel.value !== S.source) sel.value = S.source;
-  renderToolbar();
-}
-
-function sourceOptions() {
-  return S.sources.map((s) => `<option value="${esc(s.id)}"${s.id === S.source ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
-}
-
-function currentSource() {
-  return S.sources.find((s) => s.id === S.source) || null;
-}
-
-function renderToolbar() {
-  const box = document.getElementById('comic-toolbar');
-  if (!box) return;
-  if (S.tab === 'library' || S.tab === 'reading' || S.tab === 'downloads') {
-    if (S.tab === 'library' && S.libraryCats.length) {
-      box.innerHTML = `<div class="remote-chips">
-        <button type="button" class="remote-chip${S.category === '' ? ' is-on' : ''}" data-cat="">全部</button>
-        ${S.libraryCats.map((c) => `<button type="button" class="remote-chip${S.category === c ? ' is-on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
-      </div>`;
-    } else {
-      box.innerHTML = '';
-    }
-    return;
-  }
-  const src = currentSource();
-  if (S.tab === 'search') {
-    const sorts = (src && (S.mode === 'tag' ? src.tag_sorts : src.search_sorts)) || [];
-    box.innerHTML = `
-      <form class="remote-search" id="comic-search-form">
-        <input id="comic-q" type="search" placeholder="搜索漫画" value="${esc(S.q)}" autocomplete="off" />
-        <select id="comic-mode" aria-label="搜索方式">
-          <option value="keyword"${S.mode === 'keyword' ? ' selected' : ''}>关键词</option>
-          <option value="tag"${S.mode === 'tag' ? ' selected' : ''}>标签</option>
-          <option value="author"${S.mode === 'author' ? ' selected' : ''}>作者</option>
-        </select>
-        <select id="comic-sort" aria-label="排序"${sorts.length ? '' : ' disabled'}>
-          <option value="">默认排序</option>
-          ${sorts.map((x) => `<option value="${esc(x.value)}"${S.sort === x.value ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}
-        </select>
-        <select id="comic-source" aria-label="图源">
-          <option value="">全部图源</option>${sourceOptions()}
-        </select>
-        <button class="btn sm accent" type="submit">搜索</button>
-      </form>`;
-    return;
-  }
-  const acts = [['latest', '最新'], ['category', '分类'], ['leaderboard', '榜单'], ['random', '随机']];
-  const cats = (src && src.categories) || [];
-  const isCategory = S.discover === 'category';
-  box.innerHTML = `
-    <div class="remote-chips">
-      ${acts.map(([v, label]) => `<button type="button" class="remote-chip${S.discover === v ? ' is-on' : ''}" data-disc="${v}">${label}</button>`).join('')}
-    </div>
-    <div class="remote-search">
-      <select id="comic-source" aria-label="图源">${sourceOptions()}</select>
-      ${isCategory && cats.length ? `<select id="comic-cat" aria-label="分类">${cats.map((c) => `<option value="${esc(c.value || c.label)}">${esc(c.label)}</option>`).join('')}</select>` : ''}
-      <select id="comic-disc-sort" aria-label="排序"${(src && src.latest_sorts && src.latest_sorts.length) ? '' : ' disabled'}>
-        <option value="">默认排序</option>
-        ${((src && src.latest_sorts) || []).map((x) => `<option value="${esc(x.value)}"${S.sort === x.value ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}
-      </select>
-      <button class="btn sm" type="button" data-c="reload">刷新</button>
+    <div class="cx-modal" id="cx-detail" hidden>
+      <div class="cx-modal-mask" data-act="close-detail"></div>
+      <div class="cx-modal-card" id="cx-detail-card"></div>
     </div>`;
 }
 
-/* ---------- 列表 ---------- */
-async function loadList() {
-  if (!S.cfg.base || !S.opened) return;
-  const body = document.getElementById('comic-body');
-  if (!body) return;
-  if (S.tab === 'downloads') return loadDownloads();
-  if (S.tab === 'library') return loadLibrary();
-  if (S.tab === 'reading') return loadReading();
-  body.innerHTML = '<div class="remote-loading"><i></i></div>';
-  const pager = document.getElementById('comic-pager');
-  pager.hidden = true;
-  try {
-    let items = [];
-    if (S.tab === 'search') {
-      if (!S.q) { renderBody(remoteEmpty('输入关键词、标签或作者后搜索。')); return; }
-      if (!S.source) {
-        const data = await api('/api/search?' + new URLSearchParams({ keyword: S.q, page: S.page, mode: S.mode }));
-        items = data.items || [];
-      } else {
-        const params = new URLSearchParams({ keyword: S.q, source: S.source, page: S.page, mode: S.mode });
-        if (S.sort) params.set('sort', S.sort);
-        if (S.category) params.set('category', S.category);
-        const data = await api('/api/search?' + params.toString());
-        items = data.items || [];
-      }
-    } else {
-      if (!S.source) { renderBody(remoteEmpty('先选一个图源。')); return; }
-      const params = new URLSearchParams({ page: S.page });
-      if (S.sort) params.set('sort', S.sort);
-      if (S.discover === 'category') {
-        const sel = document.getElementById('comic-cat');
-        if (sel) params.set('name', sel.value);
-      }
-      if (S.discover === 'leaderboard') params.set('mode', 'day');
-      const data = await api(`/api/${encodeURIComponent(S.source)}/${S.discover}?` + params.toString());
-      items = data.items || [];
-    }
-    S.list = items;
-    renderCards(items);
-    pager.hidden = !items.length;
-    document.getElementById('comic-page').textContent = String(S.page);
-  } catch (err) {
-    renderBody(remoteError(err));
-    pager.hidden = true;
+function syncTabs() {
+  const tabs = document.getElementById('cx-tabs');
+  if (!tabs) return;
+  tabs.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('is-on', b.dataset.tab === S.tab));
+  const on = tabs.querySelector('.cx-tab.is-on');
+  if (on && tabs.scrollWidth > tabs.clientWidth + 4) {
+    const target = on.offsetLeft - (tabs.clientWidth - on.offsetWidth) / 2;
+    tabs.scrollTo({ left: Math.max(0, target), behavior: 'smooth' });
+  }
+  syncInk();
+}
+
+/* 底部指示条：跟着选中项走，长度也跟着文字变 */
+function syncInk() {
+  const tabs = document.getElementById('cx-tabs');
+  const ink = document.getElementById('cx-ink');
+  if (!tabs || !ink) return;
+  const on = tabs.querySelector('.cx-tab.is-on');
+  if (!on) { ink.style.opacity = '0'; return; }
+  ink.style.opacity = '1';
+  ink.style.left = on.offsetLeft + 'px';
+  ink.style.width = on.offsetWidth + 'px';
+}
+
+function renderHeroState() {
+  const hero = document.getElementById('cx-hero');
+  const strip = document.getElementById('cx-strip');
+  const onDiscover = S.tab === 'discover';
+  if (hero) hero.hidden = !onDiscover;
+  if (strip) strip.hidden = !onDiscover;
+  const q = document.getElementById('cx-q');
+  if (q && document.activeElement !== q) q.value = S.q;
+  const modes = document.getElementById('cx-modes');
+  if (modes) modes.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('is-on', b.dataset.mode === S.mode));
+  syncTabs();
+}
+
+/* ---------- 图源条 ---------- */
+function srcChip(src) {
+  const authed = !!(src.account && src.account.authenticated);
+  return '<button class="cx-src' + (src.id === S.source ? ' is-on' : '') + '" type="button" data-act="pick-source" data-src="' + esc(src.id) + '">'
+    + '<span class="cx-ava" style="--cx-h:' + hueOf(src.id) + '">' + esc(initialOf(src.name || src.id)) + '</span>'
+    + '<span class="cx-src-txt"><b>' + esc(src.name || src.id) + '</b><i>' + (authed ? '<em class="cx-ok-dot"></em>已登录' : '未登录') + '</i></span>'
+    + '</button>';
+}
+
+function renderStrip() {
+  const box = document.getElementById('cx-strip');
+  if (!box) return;
+  const list = S.sources.filter((s) => s.enabled !== false);
+  box.innerHTML = '<div class="cx-src-list">'
+    + (list.length ? list.map(srcChip).join('') : '<span class="cx-hint">还没有可用的图源，去「图源管理」看看。</span>')
+    + '</div><button class="cx-src-gear" type="button" data-act="sources" aria-label="图源管理">' + ICO.gear + '</button>';
+  box.hidden = S.tab !== 'discover';
+}
+
+/* ---------- 每页框架 ---------- */
+function headBar(title, sub, actions) {
+  return '<header class="cx-head"><div><h2>' + esc(title) + '</h2><p>' + esc(sub) + '</p></div>'
+    + '<div class="cx-head-act">' + (actions || '') + '</div></header>';
+}
+function refreshBtn() {
+  return '<button class="cx-btn" type="button" data-act="refresh">' + ICO.refresh + '刷新</button>';
+}
+
+function renderPage() {
+  const page = document.getElementById('cx-page');
+  if (!page) return;
+  // 重新触发一次淡入位移动画（元素复用时 CSS 动画不会自己重播）
+  page.classList.remove('cx-page-in');
+  void page.offsetWidth;
+  page.classList.add('cx-page-in');
+  if (S.tab === 'discover') {
+    page.innerHTML = '<div class="cx-quick" id="cx-quick">' + QUICKS.map(quickCard).join('') + '</div>'
+      + '<div class="cx-filters" id="cx-filters"></div>'
+      + '<div class="cx-rhead" id="cx-rhead" hidden></div>'
+      + '<div class="cx-results" id="cx-results"></div>';
+    paintFilters();
+    paintHead();
+    return;
+  }
+  if (S.tab === 'library') {
+    page.innerHTML = headBar('我的书库', '收藏在这里的书都会保留阅读进度', refreshBtn())
+      + '<div class="cx-chips" id="cx-chips" hidden></div>'
+      + '<div class="cx-results" id="cx-results"></div>';
+    return;
+  }
+  if (S.tab === 'downloads') {
+    page.innerHTML = headBar('下载任务', '离线保存的整本 PDF', refreshBtn())
+      + '<div class="cx-results" id="cx-results"></div>';
+    return;
+  }
+  const src = favSource();
+  page.innerHTML = headBar(src === 'jm' ? 'JM 收藏' : '哔咔收藏', '同步自图源账号的云端收藏', refreshBtn())
+    + '<div class="cx-results" id="cx-results"></div>';
+}
+
+function quickCard([id, title, sub, icon]) {
+  return '<button class="cx-qcard' + (S.quick === id ? ' is-on' : '') + '" type="button" data-act="quick" data-quick="' + id + '">'
+    + '<span class="cx-qicon">' + (ICO[icon] || ICO.spark) + '</span>'
+    + '<span><b>' + esc(title) + '</b><span>' + esc(sub) + '</span></span>'
+    + '</button>';
+}
+
+/* ---------- 通用状态块 ---------- */
+function emptyBox(title, text, actionHtml) {
+  return '<div class="cx-empty"><span class="cx-empty-ico">' + ICO.spark + '</span>'
+    + '<b>' + esc(title) + '</b>'
+    + (text ? '<p>' + esc(text) + '</p>' : '')
+    + (actionHtml || '') + '</div>';
+}
+function errorBox(err, act) {
+  return emptyBox('加载失败', errText(err),
+    '<button class="cx-btn" type="button" data-act="' + (act || 'refresh') + '">重试</button>');
+}
+function skeletonGrid(n = 6) {
+  let html = '<div class="cx-skel-grid">';
+  for (let i = 0; i < n; i++) html += '<div class="cx-skel"><div class="cx-skel-cover"></div><div class="cx-skel-line"></div><div class="cx-skel-line is-short"></div></div>';
+  return html + '</div>';
+}
+function spinner() {
+  return '<div class="cx-loading"><i class="cx-spin"></i></div>';
+}
+function skeletonOr(n) {
+  return n > 0 ? skeletonGrid(n) : spinner();
+}
+function needBase() {
+  const box = document.getElementById('cx-results');
+  if (!box) return;
+  box.innerHTML = emptyBox(
+    '还没有连接服务',
+    nativePlatform()
+      ? '在服务设置里一键安装并启动本机 Comic 服务，或手动填一个已经在跑的地址。'
+      : '浏览器版无法直连本地服务，请用桌面版或手机 App；也可以先手动填服务地址试试。',
+    '<button class="cx-btn is-primary" type="button" data-act="service">打开服务设置</button>',
+  );
+}
+
+/* ---------- 发现：筛选行 / 结果头 ---------- */
+function sortOptions(kind) {
+  const src = sourceOf(S.source);
+  if (!src) return [];
+  if (kind === 'search') {
+    const list = S.mode === 'tag' ? src.tag_sorts : src.search_sorts;
+    return (list && list.length ? list : src.sorts) || [];
+  }
+  if (kind === 'latest') {
+    return (src.latest_sorts && src.latest_sorts.length ? src.latest_sorts : src.sorts) || [];
+  }
+  return src.sorts || [];
+}
+
+/* 图源能力不一样：默认分类 / 榜单档位要落在当前图源真的支持的取值上 */
+function normalizeFilters() {
+  const src = sourceOf(S.source);
+  const cats = (src && src.categories) || [];
+  if (!cats.length) S.category = '';
+  else if (!cats.some((c) => String(c.value == null ? '' : c.value) === String(S.category))) {
+    S.category = String(cats[0].value == null ? '' : cats[0].value);
+  }
+  const modes = (src && src.leaderboard_modes) || [];
+  if (modes.length && !modes.some((m) => String(m.value) === String(S.board))) {
+    S.board = String(modes[0].value == null ? '' : modes[0].value);
   }
 }
 
-function renderCards(items, target = null) {
-  const body = target || document.getElementById('comic-body');
-  if (!body) return;
-  if (!items.length) { body.innerHTML = remoteEmpty('没有结果。'); return; }
-  body.innerHTML = `<div class="remote-grid">${items.map((item) => `
-    <article class="remote-card" data-id="${esc(item.id)}" data-source="${esc(item.source || S.source)}" tabindex="0">
-      <div class="remote-cover"><img alt="" /><span class="remote-badge">${esc(sourceName(item.source || S.source))}</span></div>
-      <b>${esc(item.title || '未命名')}</b>
-      <span>${esc(item.author || '')}</span>
-    </article>`).join('')}</div>`;
-  body.querySelectorAll('.remote-card').forEach((card, i) => {
+function categoryLabel(value) {
+  const src = sourceOf(S.source);
+  const hit = ((src && src.categories) || []).find((c) => String(c.value) === String(value));
+  return hit && hit.label ? hit.label : value;
+}
+
+function syncQuickCards() {
+  const box = document.getElementById('cx-quick');
+  if (!box) return;
+  box.hidden = !!S.q;
+  box.querySelectorAll('[data-quick]').forEach((b) => b.classList.toggle('is-on', b.dataset.quick === S.quick));
+}
+
+function paintFilters() {
+  const box = document.getElementById('cx-filters');
+  syncQuickCards();
+  if (!box) return;
+  if (S.q || !S.quick) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  const src = sourceOf(S.source);
+  const cats = (src && src.categories) || [];
+  const boards = (src && src.leaderboard_modes) || [];
+  let html = '';
+  if (S.quick === 'category' && cats.length) {
+    html += '<select class="cx-select" data-role="disc-cat" aria-label="分类">' + cats.map((c) => optHtml(c, S.category)).join('') + '</select>';
+  }
+  if (S.quick === 'leaderboard' && boards.length) {
+    html += '<select class="cx-select" data-role="disc-board" aria-label="榜单周期">' + boards.map((b) => optHtml(b, S.board)).join('') + '</select>';
+  }
+  if (S.quick === 'latest' || S.quick === 'category') {
+    const sorts = sortOptions(S.quick);
+    if (sorts.length) {
+      html += '<select class="cx-select" data-role="disc-sort" aria-label="排序"><option value="">默认排序</option>'
+        + sorts.map((s) => optHtml(s, S.sort)).join('') + '</select>';
+    }
+  }
+  if (S.quick === 'random') {
+    html += '<button class="cx-btn" type="button" data-act="shuffle">' + ICO.shuffle + '换一批</button>';
+  }
+  box.innerHTML = html;
+}
+
+function paintHead() {
+  const head = document.getElementById('cx-rhead');
+  if (!head) return;
+  if (S.q) {
+    const sorts = sortOptions('search');
+    head.hidden = false;
+    head.innerHTML = '<p>“' + esc(S.q) + '” 的搜索结果 <em>· ' + (S.total ? fmtNum(S.total) : S.items.length) + ' 条</em></p>'
+      + '<div class="cx-rhead-act">'
+      + (sorts.length
+        ? '<select class="cx-select" data-role="search-sort" aria-label="排序"><option value="">默认排序</option>'
+          + sorts.map((s) => optHtml(s, S.sort)).join('') + '</select>'
+        : '')
+      + '<button class="cx-btn is-sm" type="button" data-act="clear-q">' + ICO.close + '清除</button>'
+      + '</div>';
+    return;
+  }
+  if (!S.quick) { head.hidden = true; head.innerHTML = ''; return; }
+  const meta = QUICKS.find((q) => q[0] === S.quick) || ['', '浏览'];
+  const label = S.quick === 'category' && S.category ? categoryLabel(S.category) : meta[1];
+  head.hidden = false;
+  head.innerHTML = '<p>' + esc(label) + ' <em>· ' + esc(sourceTitle(S.source)) + '</em></p>'
+    + '<div class="cx-rhead-act">' + (S.quick === 'random' ? '<span class="cx-page-num">共 ' + S.items.length + ' 本</span>' : '') + '</div>';
+}
+
+/* ---------- 发现：取数 ---------- */
+async function loadDiscover() {
+  const box = document.getElementById('cx-results');
+  if (!box) return;
+  if (!base()) { needBase(); return; }
+  if (!S.q && !S.quick) {
+    S.items = [];
+    paintHead();
+    box.innerHTML = emptyBox('挑一个入口开始', '上面四张卡片任选一张，或者直接在搜索框里搜。');
+    return;
+  }
+  if (!S.q && !S.source) {
+    box.innerHTML = emptyBox('还没有选择图源', '先在「图源」那一行点一个图源。');
+    return;
+  }
+  box.innerHTML = skeletonOr(S.items.length);
+  try {
+    let payload = null;
+    if (S.q) {
+      const params = new URLSearchParams({ keyword: S.q, page: String(S.page), mode: S.mode });
+      if (S.source) params.set('source', S.source);
+      if (S.sort) params.set('sort', S.sort);
+      if (S.mode === 'tag') params.set('tag_value', S.q);
+      payload = await api('/api/search?' + params.toString());
+    } else if (S.quick === 'random') {
+      payload = await api('/api/' + encodeURIComponent(S.source) + '/random');
+    } else {
+      const params = new URLSearchParams({ page: String(S.page) });
+      if (S.quick === 'latest') {
+        if (S.sort) params.set('sort', S.sort);
+        payload = await api('/api/' + encodeURIComponent(S.source) + '/latest?' + params.toString());
+      } else if (S.quick === 'category') {
+        params.set('name', S.category);
+        if (S.sort) params.set('sort', S.sort);
+        payload = await api('/api/' + encodeURIComponent(S.source) + '/category?' + params.toString());
+      } else {
+        params.set('mode', S.board);
+        payload = await api('/api/' + encodeURIComponent(S.source) + '/leaderboard?' + params.toString());
+      }
+    }
+    const items = pickList(payload);
+    S.items = items;
+    S.total = Number(payload && (payload.upstream_count || payload.total)) || items.length;
+    paintCards(box, items, { pager: S.quick !== 'random' });
+    paintHead();
+  } catch (err) {
+    S.items = [];
+    box.innerHTML = errorBox(err);
+    paintHead();
+  }
+}
+
+/* ---------- 封面网格 ---------- */
+function cardHtml(item) {
+  const src = item.source || S.source || (S.tab.indexOf('fav-') === 0 ? favSource() : '');
+  const tags = tagsOf(item).slice(0, 3);
+  return '<article class="cx-card" role="button" tabindex="0" data-act="open" data-id="' + esc(item.id) + '" data-src="' + esc(src) + '">'
+    + '<div class="cx-cover"><img alt="" loading="lazy" /><span class="cx-badge">' + esc(sourceTitle(src)) + '</span></div>'
+    + '<div class="cx-card-txt"><b>' + esc(item.title || '未命名') + '</b>'
+    + (tags.length
+      ? '<div class="cx-tagrow">' + tags.map((t) => '<span class="cx-tag">' + esc(t) + '</span>').join('') + '</div>'
+      : (item.author ? '<span>' + esc(item.author) + '</span>' : ''))
+    + '</div></article>';
+}
+
+function pagerHtml() {
+  return '<div class="cx-pager">'
+    + '<button class="cx-btn is-sm" type="button" data-act="prev"' + (S.page <= 1 ? ' disabled' : '') + '>上一页</button>'
+    + '<span class="cx-page-num">第 <b>' + S.page + '</b> 页</span>'
+    + '<button class="cx-btn is-sm" type="button" data-act="next"' + (S.items.length ? '' : ' disabled') + '>下一页</button>'
+    + '</div>';
+}
+
+function paintCards(box, items, opts = {}) {
+  const pager = opts.pager !== false;
+  if (!items.length) {
+    box.innerHTML = emptyBox('这里还没有内容', S.q ? '换个关键词，或者切到标签 / 作者模式再试。' : '换个图源或筛选条件看看。');
+    return;
+  }
+  box.innerHTML = '<div class="cx-grid">' + items.map(cardHtml).join('') + '</div>' + (pager ? pagerHtml() : '');
+  box.querySelectorAll('.cx-cover img').forEach((img, i) => {
     const item = items[i];
-    remoteImage(card.querySelector('img'), coverSrc(item.source || S.source, item.cover), authHeaders(), `c:${item.source || S.source}:${item.id}`);
+    if (!item) return;
+    const src = item.source || S.source || favSource();
+    remoteImage(img, coverSrc(src, item.cover), authHeaders(), 'c:' + src + ':' + item.id);
   });
 }
 
-function renderBody(html) {
-  const body = document.getElementById('comic-body');
-  if (body) body.innerHTML = html;
+/* ---------- 书库 ---------- */
+function paintLibraryChips(cats) {
+  const box = document.getElementById('cx-chips');
+  if (!box) return;
+  if (!cats.length) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  box.innerHTML = '<button class="cx-chip' + (S.category ? '' : ' is-on') + '" type="button" data-act="lib-cat" data-cat="">全部</button>'
+    + cats.map((c) => '<button class="cx-chip' + (String(c) === S.category ? ' is-on' : '') + '" type="button" data-act="lib-cat" data-cat="' + esc(c) + '">' + esc(c) + '</button>').join('');
 }
 
 async function loadLibrary() {
-  renderBody('<div class="remote-loading"><i></i></div>');
+  const box = document.getElementById('cx-results');
+  if (!box) return;
+  if (!base()) { needBase(); return; }
+  box.innerHTML = skeletonOr(S.library.length);
   try {
     const data = await api('/api/library');
-    S.libraryCats = data.categories || [];
-    renderToolbar();
-    const items = (data.items || []).filter((x) => !S.category || (x.library_categories || []).includes(S.category));
-    if (!items.length) { renderBody(remoteEmpty('书库是空的，先去搜索里收藏几本。')); return; }
-    renderCards(items);
-  } catch (err) { renderBody(remoteError(err)); }
+    S.library = Array.isArray(data && data.items) ? data.items : [];
+    S.libraryCats = Array.isArray(data && data.categories) ? data.categories : [];
+    paintLibraryChips(S.libraryCats);
+    const items = S.library.filter((x) => !S.category || (x.library_categories || []).includes(S.category));
+    if (!items.length) {
+      box.innerHTML = emptyBox('书库是空的', '在漫画详情里点「加入书库」，这里就会留着它。',
+        '<button class="cx-btn is-primary" type="button" data-act="tab" data-tab="discover">去发现页</button>');
+      return;
+    }
+    S.items = items;
+    paintCards(box, items, { pager: false });
+  } catch (err) {
+    box.innerHTML = errorBox(err);
+  }
 }
 
-async function loadReading() {
-  renderBody('<div class="remote-loading"><i></i></div>');
-  try {
-    const data = await api('/api/reading');
-    const items = data.items || [];
-    if (!items.length) { renderBody(remoteEmpty('还没有阅读记录。')); return; }
-    renderBody(`<div class="remote-rows">${items.map((item) => `
-      <button class="remote-row" type="button" data-open-reading data-source="${esc(item.source)}" data-id="${esc(item.id)}" data-chapter="${esc(item.chapter_id || '')}" data-page="${Number(item.page) || 0}">
-        <span class="remote-row-cover"><img alt="" /></span>
-        <span class="remote-row-txt"><b>${esc(item.title || '未命名')}</b><i>${esc(item.chapter_name || '')} · 第 ${(Number(item.page) || 0) + 1} 页</i></span>
-        <span class="remote-row-go">继续</span>
-      </button>`).join('')}</div>`);
-    const rows = document.querySelectorAll('#comic-body .remote-row');
-    rows.forEach((row, i) => remoteImage(row.querySelector('img'), coverSrc(items[i].source, items[i].cover), authHeaders(), `c:${items[i].source}:${items[i].id}`));
-  } catch (err) { renderBody(remoteError(err)); }
+/* ---------- 下载 ---------- */
+function downloadRow(t) {
+  const status = String(t.status || '');
+  const done = status === 'completed';
+  const failed = status === 'failed' || status === 'error';
+  const pct = typeof t.progress === 'number' ? Math.max(0, Math.min(100, t.progress)) : 0;
+  const label = done ? '已完成' : failed ? '失败' : status === 'running' ? '下载中' : '排队中';
+  return '<div class="cx-row">'
+    + '<span class="cx-row-txt"><b>' + esc(t.title || t.comic_id || '未命名') + '</b>'
+    + '<i>' + esc(t.chapter || '') + ' · ' + esc(label) + (pct ? ' ' + Math.round(pct) + '%' : '') + (failed && t.error ? ' · ' + esc(t.error) : '') + '</i>'
+    + (!done && !failed ? '<span class="cx-bar"><i style="width:' + pct + '%"></i></span>' : '')
+    + '</span>'
+    + '<span class="cx-row-acts">'
+    + (done ? '<button class="cx-btn is-sm" type="button" data-act="dl" data-dl="open" data-id="' + esc(t.id) + '">保存</button>' : '')
+    + (failed ? '<button class="cx-btn is-sm" type="button" data-act="dl" data-dl="retry" data-id="' + esc(t.id) + '">重试</button>' : '')
+    + (!done && !failed ? '<button class="cx-btn is-sm" type="button" data-act="dl" data-dl="cancel" data-id="' + esc(t.id) + '">取消</button>' : '')
+    + '<button class="cx-btn is-sm is-danger" type="button" data-act="dl" data-dl="delete" data-id="' + esc(t.id) + '">删除</button>'
+    + '</span></div>';
 }
 
 async function loadDownloads() {
-  renderBody('<div class="remote-loading"><i></i></div>');
+  const box = document.getElementById('cx-results');
+  if (!box) return;
+  clearTimeout(S.timers.dl);
+  if (!base()) { needBase(); return; }
+  if (!box.querySelector('.cx-rows')) box.innerHTML = spinner();
   try {
     const data = await api('/api/downloads');
-    const tasks = data.tasks || [];
-    if (!tasks.length) { renderBody(remoteEmpty('没有下载任务。在漫画详情里点「下载 PDF」。')); return; }
-    renderBody(`<div class="remote-rows">${tasks.map((t) => {
-      const done = t.status === 'completed';
-      const failed = t.status === 'failed' || t.status === 'error';
-      return `<div class="remote-row is-static">
-        <span class="remote-row-txt"><b>${esc(t.title || t.comic_id)}</b><i>${esc(t.chapter || '')} · ${esc(t.status || '')} ${typeof t.progress === 'number' ? Math.round(t.progress) + '%' : ''} ${failed && t.error ? '· ' + esc(t.error) : ''}</i></span>
-        <span class="remote-row-actions">
-          ${done ? `<button class="btn sm" type="button" data-dl="open" data-id="${esc(t.id)}">保存</button>` : ''}
-          ${failed ? `<button class="btn sm" type="button" data-dl="retry" data-id="${esc(t.id)}">重试</button>` : ''}
-          ${!done && !failed ? `<button class="btn sm" type="button" data-dl="cancel" data-id="${esc(t.id)}">取消</button>` : ''}
-          <button class="btn sm ghost" type="button" data-dl="delete" data-id="${esc(t.id)}">删除</button>
-        </span>
-      </div>`;
-    }).join('')}</div>`);
-    setTimeout(() => { if (S.tab === 'downloads') loadDownloads(); }, 4000);
-  } catch (err) { renderBody(remoteError(err)); }
+    S.downloads = Array.isArray(data && data.tasks) ? data.tasks : [];
+    if (!S.downloads.length) {
+      box.innerHTML = emptyBox('没有下载任务', '下载任务在服务端排队，完成后可以在这里保存成 PDF。');
+      return;
+    }
+    box.innerHTML = '<div class="cx-rows">' + S.downloads.map(downloadRow).join('') + '</div>';
+    const running = S.downloads.some((t) => t.status !== 'completed' && t.status !== 'failed' && t.status !== 'error');
+    if (running && S.tab === 'downloads') {
+      S.timers.dl = setTimeout(() => { if (S.tab === 'downloads') loadDownloads(); }, 3000);
+    }
+  } catch (err) {
+    box.innerHTML = errorBox(err);
+  }
 }
 
 async function downloadAction(action, id) {
-  try {
-    if (action === 'open') {
-      const res = await netRequest(`${base()}/api/downloads/${encodeURIComponent(id)}/file`, { headers: authHeaders() });
+  if (action === 'open') {
+    try {
+      const res = await netRequest(base() + '/api/downloads/' + encodeURIComponent(id) + '/file', { headers: authHeaders() });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const blob = new Blob([await res.arrayBuffer()], { type: 'application/pdf' });
-      download(`comic-${id}.pdf`, blob);
+      download('comic-' + id + '.pdf', blob);
+    } catch (err) { toast(errText(err)); }
+    return;
+  }
+  try {
+    if (action === 'delete') await api('/api/downloads/' + encodeURIComponent(id), { method: 'DELETE' });
+    else await api('/api/downloads/' + encodeURIComponent(id) + '/' + action, { method: 'POST', body: {} });
+    toast(action === 'delete' ? '已删除任务' : '已提交', 1500);
+    loadDownloads();
+  } catch (err) { toast(errText(err)); }
+}
+
+/* ---------- 双图源收藏 ---------- */
+async function loadFavorites(src) {
+  const box = document.getElementById('cx-results');
+  if (!box) return;
+  if (!base()) { needBase(); return; }
+  const title = src === 'jm' ? 'JM 收藏' : '哔咔收藏';
+  const manifest = sourceOf(src);
+  if (!manifest) {
+    box.innerHTML = emptyBox(title + '暂不可用', '服务里没有找到这个图源，先去「图源管理」确认一下。',
+      '<button class="cx-btn" type="button" data-act="sources">打开图源管理</button>');
+    return;
+  }
+  if (manifest.enabled === false) {
+    box.innerHTML = emptyBox(title + '已停用', '在「图源管理」里重新启用它，就能看到收藏。',
+      '<button class="cx-btn" type="button" data-act="sources">打开图源管理</button>');
+    return;
+  }
+  if ((manifest.capabilities || []).indexOf('favorites') < 0) {
+    box.innerHTML = emptyBox(title + '不支持收藏', '这个图源没有提供收藏接口，换成 JM 或哔咔试试。');
+    return;
+  }
+  box.innerHTML = skeletonOr((S.favorites[src] || []).length);
+  try {
+    const params = new URLSearchParams({ page: String(S.page) });
+    if (src === 'bika' && S.sort) params.set('sort', S.sort);
+    const data = await api('/api/' + src + '/favorites?' + params.toString());
+    const items = pickList(data);
+    S.favorites[src] = items;
+    S.items = items;
+    if (!items.length) {
+      box.innerHTML = emptyBox('还没有收藏', '在漫画详情里点「收藏」，这里就会出现。');
       return;
     }
-    if (action === 'delete') {
-      await api(`/api/downloads/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    } else {
-      await api(`/api/downloads/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: {} });
-    }
-    loadDownloads();
-  } catch (err) { toast(err.message || String(err)); }
+    paintCards(box, items, { pager: true });
+  } catch (err) {
+    // 没登录、被图源挡了都算正常情况：给空状态，不弹 toast
+    box.innerHTML = emptyBox('暂时看不到收藏', errText(err),
+      '<button class="cx-btn" type="button" data-act="sources">去图源管理登录</button>');
+  }
 }
 
 /* ---------- 详情 ---------- */
+function detailCtx() {
+  const card = document.getElementById('cx-detail-card');
+  return card ? card._ctx : null;
+}
+
+function chapterBtn(ch, readMap) {
+  const pos = readMap[ch.id];
+  const label = pos ? '读至 ' + ((Number(pos.page) || 0) + 1) + ' 页' : '未读';
+  return '<button class="cx-chapter" type="button" data-act="chapter" data-chapter="' + esc(ch.id) + '">'
+    + '<b>' + esc(ch.name || ('第 ' + (ch.order || '') + ' 话')) + '</b><span>' + esc(label) + '</span></button>';
+}
+
 async function openDetail(source, id) {
   if (!source || !id) return;
-  const box = document.getElementById('comic-detail');
-  box.hidden = false;
-  box.innerHTML = '<div class="remote-loading"><i></i></div>';
+  const modal = document.getElementById('cx-detail');
+  const card = document.getElementById('cx-detail-card');
+  if (!modal || !card) return;
+  S.detail = { source: source, id: String(id) };
+  modal.hidden = false;
+  card.innerHTML = '<div class="cx-modal-scroll">' + spinner() + '</div>';
+  const manifest = sourceOf(source);
+  const caps = (manifest && manifest.capabilities) || [];
+  const canFavorite = caps.indexOf('add_favorite') >= 0 || caps.indexOf('favorites') >= 0;
   try {
-    const [comic, progress] = await Promise.all([
-      api(`/api/comic/${encodeURIComponent(source)}/${encodeURIComponent(id)}`),
-      api(`/api/reading/${encodeURIComponent(source)}/${encodeURIComponent(id)}`).catch(() => null),
-    ]);
-    S.detail = { source, comic, progress };
-    const chapters = comic.chapters || [];
+    const tasks = [
+      api('/api/comic/' + encodeURIComponent(source) + '/' + encodeURIComponent(id)),
+      api('/api/reading/' + encodeURIComponent(source) + '/' + encodeURIComponent(id)).catch(() => null),
+      api('/api/library').catch(() => null),
+    ];
+    if (canFavorite) tasks.push(api('/api/' + source + '/favorite-ids?ids=' + encodeURIComponent(id)).catch(() => null));
+    else tasks.push(Promise.resolve(null));
+    const [comic, progress, lib, favData] = await Promise.all(tasks);
+    if (!comic) throw new Error('详情返回为空');
+    const chapters = Array.isArray(comic.chapters) ? comic.chapters : [];
     const readMap = (progress && progress.chapters) || {};
-    const lastChapter = progress && progress.comic ? progress.comic.chapter_id : '';
-    const isLib = await api(`/api/library`).then((d) => (d.items || []).some((b) => b.source === source && b.id === id)).catch(() => false);
-    const canFavorite = source === 'jm' || source === 'bika';
-    const fav = canFavorite ? await api(`/api/${source}/favorites/${encodeURIComponent(id)}`).then((d) => !!(d && (d.favorite || d.favorited))).catch(() => false) : false;
-    box.innerHTML = `
-      <div class="remote-detail-head">
-        <button class="rv-icon" type="button" data-close-detail aria-label="关闭">✕</button>
-        <div class="remote-detail-title"><b>${esc(comic.title || '未命名')}</b><span>${esc(comic.author || '')} · ${esc(sourceName(source))}</span></div>
-      </div>
-      <div class="remote-detail-body">
-        <div class="remote-detail-top">
-          <div class="remote-detail-cover"><img alt="" /></div>
-          <div class="remote-detail-info">
-            <p class="remote-detail-desc">${esc(comic.description || '没有简介。')}</p>
-            <div class="remote-tags">${tagList(comic).slice(0, 12).map((x) => `<span>${esc(x)}</span>`).join('')}</div>
-            <div class="remote-detail-actions">
-              <button class="btn sm accent" type="button" data-act="read-first">开始阅读</button>
-              ${lastChapter ? '<button class="btn sm" type="button" data-act="read-last">继续阅读</button>' : ''}
-              <button class="btn sm" type="button" data-act="library">${isLib ? '移出书库' : '加入书库'}</button>
-              ${canFavorite ? `<button class="btn sm" type="button" data-act="favorite">${fav ? '取消收藏' : '云端收藏'}</button>` : ''}
-              ${isLib ? '<button class="btn sm" type="button" data-act="refresh">检查更新</button>' : ''}
-            </div>
+    const lastRead = progress && progress.comic;
+    const isLib = !!(lib && Array.isArray(lib.items)
+      && lib.items.some((b) => b.source === source && String(b.id) === String(id)));
+    const fav = !!(favData && Array.isArray(favData.ids) && favData.ids.map(String).indexOf(String(id)) >= 0);
+    const tags = tagsOf(comic);
+    const desc = String(comic.description || '').trim();
+    const longDesc = desc.length > 96;
+    const readLabel = lastRead && lastRead.chapter_name ? lastRead.chapter_name : '';
+    card._ctx = { source: source, id: String(id), comic: comic, chapters: chapters, readMap: readMap, lastRead: lastRead, isLib: isLib, fav: fav };
+    card.innerHTML = `
+      <div class="cx-modal-bg"><img alt="" /></div>
+      <button class="cx-modal-close" type="button" data-act="close-detail" aria-label="关闭">${ICO.close}</button>
+      <div class="cx-modal-scroll">
+        <div class="cx-dhead">
+          <div class="cx-dcover"><img alt="" /></div>
+          <div class="cx-dmeta">
+            <h2>${esc(comic.title || '未命名')}</h2>
+            <p class="cx-dsub">${esc(comic.author || '佚名')} · ${esc(sourceTitle(source))}${comic.page_count ? ' · ' + esc(comic.page_count) + 'P' : ''}</p>
+            ${tags.length ? '<div class="cx-dtags">' + tags.slice(0, 12).map((t) => '<span class="cx-tag">' + esc(t) + '</span>').join('') + '</div>' : ''}
+            <p class="cx-ddesc${longDesc ? ' is-clamp' : ''}" id="cx-ddesc">${esc(desc || '这一本还没有简介。')}</p>
+            ${longDesc ? '<button class="cx-link" type="button" data-act="desc">展开简介</button>' : ''}
           </div>
         </div>
-        <div class="remote-chapters">
-          <div class="remote-chapters-head"><span>章节</span><em>${chapters.length}</em></div>
-          ${chapters.length ? chapters.map((ch) => {
-            const pos = readMap[ch.id];
-            return `<button class="remote-chapter" type="button" data-chapter="${esc(ch.id)}">
-              <b>${esc(ch.name || '第 ' + (ch.order || '') + ' 话')}</b>
-              <span>${pos ? '读至 ' + ((Number(pos.page) || 0) + 1) + ' 页' : '未读'}</span>
-            </button>`;
-          }).join('') : remoteEmpty('这一本没有章节。')}
+        <div class="cx-dacts">
+          ${chapters.length ? '<button class="cx-btn is-primary" type="button" data-act="read-first">开始阅读</button>' : ''}
+          ${lastRead ? '<button class="cx-btn" type="button" data-act="read-last">继续阅读' + (readLabel ? ' · ' + esc(readLabel) : '') + '</button>' : ''}
+          <button class="cx-btn${isLib ? ' is-on' : ''}" type="button" data-act="library">${isLib ? '移出书库' : '加入书库'}</button>
+          ${canFavorite ? '<button class="cx-btn' + (fav ? ' is-on' : '') + '" type="button" data-act="favorite">' + (fav ? '已收藏' : '收藏') + '</button>' : ''}
+        </div>
+        <div class="cx-dchapters">
+          <h3>章节 <em>${chapters.length}</em></h3>
+          ${chapters.length
+            ? '<div class="cx-chapter-list">' + chapters.map((ch) => chapterBtn(ch, readMap)).join('') + '</div>'
+            : emptyBox('这一本没有章节', '接口没返回章节列表。')}
         </div>
       </div>`;
-    remoteImage(box.querySelector('.remote-detail-cover img'), coverSrc(source, comic.cover), authHeaders(), `c:${source}:${id}`);
-    box._data = { source, comic, readMap, isLib };
-    box.querySelector('[data-close-detail]').addEventListener('click', closeDetail);
-    box.querySelectorAll('[data-chapter]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const chapter = chapters.find((c) => String(c.id) === btn.dataset.chapter);
-        if (chapter) readChapter(source, comic, chapter, (readMap[chapter.id]?.page) || 0);
-      });
-    });
-    box.querySelector('[data-act="read-first"]')?.addEventListener('click', () => {
-      const first = chapters[0];
-      if (first) readChapter(source, comic, first, 0);
-    });
-    box.querySelector('[data-act="read-last"]')?.addEventListener('click', () => {
-      const chapter = chapters.find((c) => String(c.id) === String(lastChapter)) || chapters[0];
-      const page = chapter && readMap[chapter.id] ? readMap[chapter.id].page : 0;
-      if (chapter) readChapter(source, comic, chapter, page || 0);
-    });
-    box.querySelector('[data-act="library"]')?.addEventListener('click', async (e) => {
-      e.target.disabled = true;
-      try {
-        if (isLib) await api(`/api/library/${source}/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        else await api(`/api/library/${source}/${encodeURIComponent(id)}`, { method: 'PUT', body: { category: '' } });
-        toast(isLib ? '已移出书库' : '已加入书库', 1600);
-        openDetail(source, id);
-      } catch (err) { toast(err.message || String(err)); e.target.disabled = false; }
-    });
-    box.querySelector('[data-act="favorite"]')?.addEventListener('click', async (e) => {
-      e.target.disabled = true;
-      try {
-        await api(`/api/${source}/favorites/${encodeURIComponent(id)}`, { method: fav ? 'DELETE' : 'POST', body: {} });
-        toast(fav ? '已取消收藏' : '已收藏', 1600);
-        openDetail(source, id);
-      } catch (err) { toast(err.message || String(err)); e.target.disabled = false; }
-    });
-    box.querySelector('[data-act="refresh"]')?.addEventListener('click', async (e) => {
-      e.target.disabled = true;
-      try {
-        const out = await api(`/api/library/${source}/${encodeURIComponent(id)}/refresh`, { method: 'POST', body: {} });
-        toast(`检查完成，新增 ${out.new_chapters || 0} 话`, 2000);
-        openDetail(source, id);
-      } catch (err) { toast(err.message || String(err)); e.target.disabled = false; }
-    });
+    const cover = coverSrc(source, comic.cover);
+    remoteImage(card.querySelector('.cx-dcover img'), cover, authHeaders(), 'c:' + source + ':' + id);
+    remoteImage(card.querySelector('.cx-modal-bg img'), cover, authHeaders(), 'c:' + source + ':' + id);
   } catch (err) {
-    box.innerHTML = `<div class="remote-detail-head"><button class="rv-icon" type="button" data-close-detail>✕</button></div>` + remoteError(err);
-    box.querySelector('[data-close-detail]').addEventListener('click', closeDetail);
+    card._ctx = null;
+    card.innerHTML = '<button class="cx-modal-close" type="button" data-act="close-detail" aria-label="关闭">' + ICO.close + '</button>'
+      + '<div class="cx-modal-scroll">' + errorBox(err, 'retry-detail') + '</div>';
   }
 }
 
 function closeDetail() {
-  const box = document.getElementById('comic-detail');
-  if (!box) return;
-  box.hidden = true;
-  box.innerHTML = '';
+  const modal = document.getElementById('cx-detail');
+  const card = document.getElementById('cx-detail-card');
+  if (modal) modal.hidden = true;
+  if (card) { card._ctx = null; card.innerHTML = ''; }
+  S.detail = null;
+}
+
+function toggleDesc(btn) {
+  const desc = document.getElementById('cx-ddesc');
+  if (!desc) return;
+  const clamped = desc.classList.toggle('is-clamp');
+  btn.textContent = clamped ? '展开简介' : '收起简介';
+}
+
+async function toggleLibrary(btn) {
+  const ctx = detailCtx();
+  if (!ctx) return;
+  btn.disabled = true;
+  try {
+    const path = '/api/library/' + encodeURIComponent(ctx.source) + '/' + encodeURIComponent(ctx.id);
+    if (ctx.isLib) await api(path, { method: 'DELETE' });
+    else await api(path, { method: 'PUT', body: { category: '' } });
+    toast(ctx.isLib ? '已移出书库' : '已加入书库', 1600);
+    await openDetail(ctx.source, ctx.id);
+  } catch (err) {
+    toast(errText(err));
+    btn.disabled = false;
+  }
+}
+
+async function toggleFavorite(btn) {
+  const ctx = detailCtx();
+  if (!ctx) return;
+  btn.disabled = true;
+  try {
+    await api('/api/' + encodeURIComponent(ctx.source) + '/favorites/' + encodeURIComponent(ctx.id), {
+      method: ctx.fav ? 'DELETE' : 'POST',
+      body: {},
+    });
+    toast(ctx.fav ? '已取消收藏' : '已收藏', 1600);
+    await openDetail(ctx.source, ctx.id);
+  } catch (err) {
+    toast(errText(err));
+    btn.disabled = false;
+  }
 }
 
 /* ---------- 阅读 ---------- */
-async function readChapter(source, comic, chapter, page = 0) {
+async function readChapter(source, comic, chapter, page) {
+  if (!chapter) return;
   try {
-    const data = await api(`/api/chapter/${encodeURIComponent(source)}/${encodeURIComponent(comic.id)}/${encodeURIComponent(chapter.id)}`);
-    const paths = data.images || [];
+    const data = await api('/api/chapter/' + encodeURIComponent(source) + '/' + encodeURIComponent(comic.id)
+      + '/' + encodeURIComponent(chapter.id));
+    const paths = Array.isArray(data && data.images) ? data.images : [];
     if (!paths.length) { toast('这一话没有图片'); return; }
-    const images = paths.map((p) => (p.startsWith('http') ? p : base() + p));
+    const images = paths.map((p) => (/^https?:/i.test(p) ? p : base() + p));
     const save = debounce((idx, total) => {
-      api(`/api/reading/${encodeURIComponent(source)}/${encodeURIComponent(comic.id)}`, {
+      api('/api/reading/' + encodeURIComponent(source) + '/' + encodeURIComponent(comic.id), {
         method: 'PUT',
         body: {
           title: comic.title || '',
@@ -566,42 +799,621 @@ async function readChapter(source, comic, chapter, page = 0) {
           chapter_id: String(chapter.id),
           chapter_name: chapter.name || '',
           page: idx,
-          total,
+          total: total,
         },
       }).catch(() => {});
     }, 700);
     const chapters = comic.chapters || [];
     const idx = chapters.findIndex((c) => String(c.id) === String(chapter.id));
-    openViewer({
+    const viewer = openViewer({
       title: comic.title || '',
       subtitle: chapter.name || '',
-      images,
-      start: Math.max(0, Math.min(page, images.length - 1)),
+      images: images,
+      start: Math.max(0, Math.min(Number(page) || 0, images.length - 1)),
       headers: authHeaders(),
       onIndex: (i, total) => save(i, total),
       onPrev: idx > 0 ? () => { closeViewer(); readChapter(source, comic, chapters[idx - 1], 0); } : null,
       onNext: idx >= 0 && idx < chapters.length - 1 ? () => { closeViewer(); readChapter(source, comic, chapters[idx + 1], 0); } : null,
     });
-  } catch (err) { toast(err.message || String(err)); }
+    // 看图器默认 z-index 70，手机上会被底栏压住，这里单独特判
+    if (viewer && viewer.root) viewer.root.classList.add('cx-rv');
+  } catch (err) {
+    toast(errText(err));
+  }
 }
 
-async function openReading(source, id, chapterId, page) {
+/* ---------- 抽屉 ---------- */
+function openSheet(kind) {
+  const sheet = document.getElementById('cx-sheet');
+  if (!sheet) return;
+  S.sheet = kind;
+  sheet.hidden = false;
+  renderSheet();
+  if (kind === 'service') startServicePoll();
+  else stopServicePoll();
+}
+
+function closeSheet() {
+  S.sheet = '';
+  stopServicePoll();
+  const sheet = document.getElementById('cx-sheet');
+  const body = document.getElementById('cx-sheet-body');
+  if (sheet) sheet.hidden = true;
+  if (body) body.innerHTML = '';
+}
+
+function renderSheet() {
+  const body = document.getElementById('cx-sheet-body');
+  if (!body) return;
+  if (S.sheet === 'sources') renderSourcesSheet(body);
+  else if (S.sheet === 'service') renderServiceSheet(body);
+}
+
+function sourceRow(src) {
+  const authed = !!(src.account && src.account.authenticated);
+  const configured = !!(src.account && src.account.configured);
+  const enabled = src.enabled !== false;
+  const fields = Array.isArray(src.login_fields) ? src.login_fields : [];
+  const caps = (src.capabilities || []).slice(0, 8);
+  const state = authed ? '账号已登录' : configured ? '已填写账号，未验证' : fields.length ? '支持账号登录' : '无需登录';
+  return '<div class="cx-srow" data-src="' + esc(src.id) + '">'
+    + '<div class="cx-srow-top">'
+    + '<span class="cx-ava" style="--cx-h:' + hueOf(src.id) + '">' + esc(initialOf(src.name || src.id)) + '</span>'
+    + '<span class="cx-srow-name"><b>' + esc(src.name || src.id) + '</b><span>' + esc(state) + '</span></span>'
+    + '<span class="cx-pill' + (authed ? ' is-on' : '') + '">' + (authed ? '已登录' : '未登录') + '</span>'
+    + '</div>'
+    + '<div class="cx-caps">' + caps.map((c) => '<span class="cx-cap">' + esc(capLabel(c)) + '</span>').join('') + '</div>'
+    + '<div class="cx-srow-acts">'
+    + (fields.length ? '<button class="cx-btn is-sm' + (authed ? '' : ' is-primary') + '" type="button" data-act="login-open" data-src="' + esc(src.id) + '">' + (authed ? '重新登录' : '登录') + '</button>' : '')
+    + (authed ? '<button class="cx-btn is-sm" type="button" data-act="logout" data-src="' + esc(src.id) + '">退出登录</button>' : '')
+    + '<label class="cx-toggle"><input type="checkbox" data-role="src-enabled" data-src="' + esc(src.id) + '"' + (enabled ? ' checked' : '') + ' /><i></i><span>' + (enabled ? '已启用' : '已停用') + '</span></label>'
+    + '</div>'
+    + (fields.length ? loginForm(src) : '')
+    + '</div>';
+}
+
+function loginForm(src) {
+  const fields = (src.login_fields || []).map((f) => {
+    const type = f.type === 'password' ? 'password' : (f.type === 'email' ? 'email' : 'text');
+    return '<label class="cx-field"><span>' + esc(f.label || f.name) + '</span>'
+      + '<input name="' + esc(f.name) + '" type="' + type + '" autocomplete="off" spellcheck="false" placeholder="' + esc(f.label || f.name) + '" /></label>';
+  }).join('');
+  return '<form class="cx-login-form" data-src="' + esc(src.id) + '" hidden>'
+    + fields
+    + (src.login_hint ? '<p class="cx-note">' + esc(src.login_hint) + '</p>' : '')
+    + '<div class="cx-field-acts"><button class="cx-btn is-primary" type="submit">登录</button>'
+    + '<button class="cx-btn" type="button" data-act="login-cancel" data-src="' + esc(src.id) + '">取消</button></div>'
+    + '<span class="cx-login-err"></span></form>';
+}
+
+function renderSourcesSheet(body) {
+  const rows = S.sources.length
+    ? S.sources.map(sourceRow).join('')
+    : '<p class="cx-note">服务还没有返回图源，先检查服务地址是否正确。</p>';
+  body.innerHTML = '<header class="cx-sheet-head"><div><b>图源管理</b><span>登录账号、启用或停用图源</span></div>'
+    + '<button class="cx-sheet-close" type="button" data-act="sheet-close" aria-label="关闭">' + ICO.close + '</button></header>'
+    + '<div class="cx-sheet-scroll">' + rows + '<p class="cx-note">账号信息保存在服务端，退出登录会清掉对应图源的凭据。</p></div>';
+}
+
+function serviceCard(st) {
+  const installed = !!(st && st.installed);
+  const running = !!(st && st.running);
+  const logs = st && Array.isArray(st.logs) && st.logs.length ? st.logs.join('\n') : '还没有日志。';
+  return '<section class="cx-box" id="cx-svc-box"><h4>本机服务</h4>'
+    + '<div class="cx-svc-top"><i class="cx-svc-dot" id="cx-svc-dot"></i><span class="cx-svc-state" id="cx-svc-state">检查中…</span></div>'
+    + '<div class="cx-field-acts">'
+    + '<button class="cx-btn is-primary" type="button" id="cx-svc-install" data-act="svc-install"' + (installed ? ' hidden' : '') + '>一键安装并启动服务</button>'
+    + '<button class="cx-btn is-primary" type="button" id="cx-svc-start" data-act="svc-start"' + (installed && !running ? '' : ' hidden') + '>启动</button>'
+    + '<button class="cx-btn" type="button" id="cx-svc-stop" data-act="svc-stop"' + (running ? '' : ' hidden') + '>停止</button>'
+    + '<button class="cx-btn is-sm" type="button" data-act="svc-refresh">刷新状态</button>'
+    + '</div>'
+    + '<label class="cx-field is-gap" id="cx-svc-proxy-field"' + (installed ? ' hidden' : '') + '><span>安装代理（可选，例如 https://ghproxy.net/）</span>'
+    + '<input id="cx-svc-proxy" type="text" spellcheck="false" autocomplete="off" placeholder="留空则直连" /></label>'
+    + '<pre class="cx-logs" id="cx-svc-logs">' + esc(logs) + '</pre>'
+    + (st && st.pythonMissing ? '<p class="cx-note">没有找到可用的 Python，安装前请先装好 Python 3.10 以上版本。</p>' : '')
+    + '</section>';
+}
+
+function renderServiceSheet(body) {
+  const svc = comicService();
+  const st = S.service || {};
+  body.innerHTML = '<header class="cx-sheet-head"><div><b>服务设置</b><span>' + esc(base() || '还没连接服务') + '</span></div>'
+    + '<button class="cx-sheet-close" type="button" data-act="sheet-close" aria-label="关闭">' + ICO.close + '</button></header>'
+    + '<div class="cx-sheet-scroll">'
+    + (svc ? serviceCard(st) : '')
+    + '<section class="cx-box"><h4>手动连接</h4>'
+    + '<label class="cx-field"><span>服务地址</span><input id="cx-cfg-base" type="url" spellcheck="false" autocomplete="off" value="' + esc(S.cfg.base || '') + '" placeholder="' + LOCAL_BASE + '" /></label>'
+    + '<label class="cx-field"><span>访问密码（服务没开鉴权就留空）</span><input id="cx-cfg-pass" type="password" spellcheck="false" autocomplete="off" value="' + esc(S.cfg.password || '') + '" /></label>'
+    + '<div class="cx-field-acts"><button class="cx-btn is-primary" type="button" data-act="cfg-save">保存</button>'
+    + '<button class="cx-btn" type="button" data-act="cfg-test">测试连接</button>'
+    + '<span class="cx-hint" id="cx-cfg-hint"></span></div>'
+    + '<p class="cx-note">本机：' + LOCAL_BASE + ' · 局域网：' + LAN_BASE + '。'
+    + (svc ? '桌面版可以一键安装并启动服务，启动后地址会自动填好。' : '浏览器 / 手机版无法拉起本地服务，需要先在电脑上把服务跑起来。')
+    + '</p></section></div>';
+  if (svc) paintService(st);
+}
+
+function paintService(st) {
+  const dot = document.getElementById('cx-svc-dot');
+  const state = document.getElementById('cx-svc-state');
+  if (!dot || !state) return;
+  const running = !!(st && st.running);
+  const installed = !!(st && st.installed);
+  dot.className = 'cx-svc-dot' + (running ? ' is-on' : '');
+  state.textContent = running
+    ? '运行中 · ' + (st.base || LOCAL_BASE)
+    : installed ? '已安装，未运行' : '未安装';
+  const logs = document.getElementById('cx-svc-logs');
+  if (logs) {
+    const text = st && Array.isArray(st.logs) && st.logs.length ? st.logs.join('\n') : '还没有日志。';
+    const atBottom = logs.scrollTop + logs.clientHeight >= logs.scrollHeight - 24;
+    logs.textContent = text;
+    if (atBottom) logs.scrollTop = logs.scrollHeight;
+  }
+  const bi = document.getElementById('cx-svc-install');
+  const bs = document.getElementById('cx-svc-start');
+  const bp = document.getElementById('cx-svc-stop');
+  const pf = document.getElementById('cx-svc-proxy-field');
+  if (bi) bi.hidden = installed;
+  if (bs) bs.hidden = !(installed && !running);
+  if (bp) bp.hidden = !running;
+  if (pf) pf.hidden = installed;
+}
+
+function maybeApplyBase(st) {
+  if (!st || !st.running) return;
+  const target = String(st.base || LOCAL_BASE).replace(/\/+$/, '');
+  if (!target || S.cfg.base === target) return;
+  S.cfg.base = target;
+  setKV(CFG_KEY, S.cfg).catch(() => {});
+  const hint = document.getElementById('cx-cfg-hint');
+  if (hint) { hint.className = 'cx-hint is-good'; hint.textContent = '已自动填好本机服务地址'; }
+  boot();
+}
+
+function stopServicePoll() {
+  clearTimeout(S.timers.svc);
+  S.timers.svc = 0;
+}
+
+function startServicePoll() {
+  const svc = comicService();
+  if (!svc) return;
+  stopServicePoll();
+  const tick = async () => {
+    if (S.sheet !== 'service') return;
+    try {
+      const st = await svc.status();
+      S.service = st;
+      paintService(st);
+      maybeApplyBase(st);
+    } catch (err) { /* 原生状态取不到就静默，别打断用户 */ }
+    if (S.sheet === 'service') S.timers.svc = setTimeout(tick, 1000);
+  };
+  tick();
+}
+
+async function svcAction(kind, btn) {
+  const svc = comicService();
+  if (!svc) return;
+  const label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; if (kind === 'install') btn.textContent = '安装中…（看下面的日志）'; }
   try {
-    const comic = await api(`/api/comic/${encodeURIComponent(source)}/${encodeURIComponent(id)}`);
-    const chapters = comic.chapters || [];
-    const chapter = chapters.find((c) => String(c.id) === String(chapterId)) || chapters[0];
-    if (chapter) readChapter(source, comic, chapter, page || 0);
-  } catch (err) { toast(err.message || String(err)); }
+    let out = null;
+    if (kind === 'install') {
+      const proxyEl = document.getElementById('cx-svc-proxy');
+      out = await svc.install({ proxy: proxyEl ? proxyEl.value.trim() : '' });
+    } else if (kind === 'start') {
+      out = await svc.start();
+    } else {
+      out = await svc.stop();
+    }
+    if (out && out.ok === false) toast(out.error || '操作没有成功');
+    else toast(kind === 'install' ? '安装完成' : kind === 'start' ? '服务已启动' : '服务已停止', 1800);
+  } catch (err) {
+    toast(errText(err));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = label; }
+    if (kind !== 'install') startServicePoll();
+    else if (S.sheet === 'service') startServicePoll();
+  }
+}
+
+/* ---------- 配置 ---------- */
+async function autoDetectBase() {
+  try {
+    const data = await netJSON(LOCAL_BASE + '/health', { timeout: 4000 });
+    if (data && (data.status === 'ok' || data.status)) {
+      S.cfg = { base: LOCAL_BASE, password: S.cfg.password || '' };
+      await setKV(CFG_KEY, S.cfg).catch(() => {});
+      return true;
+    }
+  } catch (err) { /* 探测不到就当没配 */ }
+  return false;
+}
+
+async function saveConfig() {
+  const baseEl = document.getElementById('cx-cfg-base');
+  const passEl = document.getElementById('cx-cfg-pass');
+  const hint = document.getElementById('cx-cfg-hint');
+  if (!baseEl) return;
+  const next = {
+    base: baseEl.value.trim().replace(/\/+$/, ''),
+    password: passEl ? passEl.value : '',
+  };
+  if (!/^https?:\/\//i.test(next.base)) {
+    if (hint) { hint.className = 'cx-hint is-bad'; hint.textContent = '请填写 http(s) 开头的地址'; }
+    return;
+  }
+  S.cfg = next;
+  await setKV(CFG_KEY, next).catch(() => {});
+  if (hint) { hint.className = 'cx-hint'; hint.textContent = '已保存，正在连接…'; }
+  await boot();
+  if (hint) { hint.className = 'cx-hint is-good'; hint.textContent = '已保存'; }
+}
+
+async function testConfig() {
+  const baseEl = document.getElementById('cx-cfg-base');
+  const passEl = document.getElementById('cx-cfg-pass');
+  const hint = document.getElementById('cx-cfg-hint');
+  const target = (baseEl ? baseEl.value.trim().replace(/\/+$/, '') : '') || base();
+  if (!/^https?:\/\//i.test(target)) {
+    if (hint) { hint.className = 'cx-hint is-bad'; hint.textContent = '先填一个 http(s) 地址'; }
+    return;
+  }
+  const headers = passEl && passEl.value ? { Authorization: 'Bearer ' + passEl.value } : {};
+  if (hint) { hint.className = 'cx-hint'; hint.textContent = '正在连接…'; }
+  try {
+    await netJSON(target + '/health', { headers: headers, timeout: 6000 });
+    const data = await netJSON(target + '/api/sources', { headers: headers, timeout: 12000 });
+    const n = data && Array.isArray(data.sources) ? data.sources.length : 0;
+    if (hint) { hint.className = 'cx-hint is-good'; hint.textContent = '连接成功，服务端有 ' + n + ' 个图源'; }
+  } catch (err) {
+    if (hint) { hint.className = 'cx-hint is-bad'; hint.textContent = '连接失败：' + errText(err); }
+  }
+}
+
+/* ---------- 图源登录 / 启停 ---------- */
+/* 默认图源优先挑已经登录的那个，免得一进来就是「请先绑定图源账号」 */
+function defaultSourceId() {
+  const enabled = S.sources.filter((s) => s.enabled !== false);
+  const authed = enabled.find((s) => s.account && s.account.authenticated);
+  return (authed || enabled[0] || {}).id || '';
+}
+
+async function refreshSources() {
+  const data = await api('/api/sources');
+  S.sources = Array.isArray(data && data.sources) ? data.sources : [];
+  const enabled = S.sources.filter((s) => s.enabled !== false);
+  if (!S.source || !enabled.some((s) => s.id === S.source)) S.source = defaultSourceId();
+  normalizeFilters();
+}
+
+async function submitLogin(form) {
+  const src = form.dataset.src;
+  const btn = form.querySelector('button[type="submit"]');
+  const errEl = form.querySelector('.cx-login-err');
+  const payload = {};
+  new FormData(form).forEach((v, k) => { payload[k] = String(v); });
+  if (btn) { btn.disabled = true; btn.textContent = '登录中…'; }
+  if (errEl) errEl.textContent = '';
+  try {
+    await api('/api/sources/' + encodeURIComponent(src) + '/login', { method: 'POST', body: payload });
+    toast('登录成功', 1600);
+    await refreshSources();
+    renderStrip();
+    if (S.sheet === 'sources') renderSheet();
+    if (S.tab.indexOf('fav-') === 0) loadTab();
+  } catch (err) {
+    if (errEl) errEl.textContent = errText(err);
+    if (btn) { btn.disabled = false; btn.textContent = '登录'; }
+  }
+}
+
+async function logoutSource(src) {
+  try {
+    await api('/api/sources/' + encodeURIComponent(src) + '/account', { method: 'DELETE' });
+    toast('已退出登录', 1600);
+    await refreshSources();
+    renderStrip();
+    if (S.sheet === 'sources') renderSheet();
+  } catch (err) { toast(errText(err)); }
+}
+
+async function toggleSource(src, enabled) {
+  try {
+    await api('/api/sources/' + encodeURIComponent(src) + '/state', { method: 'PUT', body: { enabled: !!enabled } });
+    toast(enabled ? '图源已启用' : '图源已停用', 1500);
+    await refreshSources();
+    renderStrip();
+    if (S.sheet === 'sources') renderSheet();
+    if (S.tab === 'discover' || S.tab.indexOf('fav-') === 0) loadTab();
+  } catch (err) {
+    toast(errText(err));
+    if (S.sheet === 'sources') renderSheet();
+  }
+}
+
+/* ---------- 交互 ---------- */
+function switchTab(tab) {
+  if (!tab || tab === S.tab) return;
+  S.tab = tab;
+  S.page = 1;
+  S.sort = '';
+  S.category = '';
+  clearTimeout(S.timers.dl);
+  renderHeroState();
+  renderStrip();
+  renderPage();
+  loadTab();
+}
+
+function pickSource(id) {
+  if (!id || id === S.source) return;
+  S.source = id;
+  S.page = 1;
+  S.sort = '';
+  normalizeFilters();
+  renderStrip();
+  paintFilters();
+  paintHead();
+  if (S.q || S.quick) loadDiscover();
+}
+
+function pickQuick(id) {
+  S.quick = S.quick === id ? '' : id;
+  S.page = 1;
+  S.sort = '';
+  if (S.quick === 'category') normalizeFilters();
+  paintFilters();
+  paintHead();
+  loadDiscover();
+}
+
+function doSearch() {
+  const input = document.getElementById('cx-q');
+  S.q = input ? input.value.trim() : '';
+  S.page = 1;
+  S.quick = '';
+  S.sort = '';
+  paintFilters();
+  paintHead();
+  loadDiscover();
+}
+
+function clearSearch() {
+  const input = document.getElementById('cx-q');
+  if (input) input.value = '';
+  S.q = '';
+  S.page = 1;
+  paintFilters();
+  paintHead();
+  loadDiscover();
+}
+
+function onClick(e) {
+  const hit = e.target.closest('[data-act]');
+  if (!hit) return;
+  const act = hit.dataset.act;
+  if (act === 'tab') return switchTab(hit.dataset.tab);
+  if (act === 'mode') {
+    S.mode = hit.dataset.mode || 'keyword';
+    S.sort = '';
+    renderHeroState();
+    paintFilters();
+    paintHead();
+    if (S.q) { S.page = 1; loadDiscover(); }
+    return;
+  }
+  if (act === 'pick-source') return pickSource(hit.dataset.src);
+  if (act === 'quick') return pickQuick(hit.dataset.quick);
+  if (act === 'shuffle') { S.page = 1; loadDiscover(); return; }
+  if (act === 'clear-q') return clearSearch();
+  if (act === 'retry-boot') return boot();
+  if (act === 'refresh') return loadTab();
+  if (act === 'prev') { if (S.page > 1) { S.page -= 1; loadTab(); } return; }
+  if (act === 'next') { S.page += 1; loadTab(); return; }
+  if (act === 'lib-cat') {
+    S.category = hit.dataset.cat || '';
+    paintLibraryChips(S.libraryCats);
+    loadLibrary();
+    return;
+  }
+  if (act === 'open') return openDetail(hit.dataset.src, hit.dataset.id);
+  if (act === 'close-detail') return closeDetail();
+  if (act === 'retry-detail') { const ctx = S.detail; if (ctx) openDetail(ctx.source, ctx.id); return; }
+  if (act === 'desc') return toggleDesc(hit);
+  if (act === 'library') return toggleLibrary(hit);
+  if (act === 'favorite') return toggleFavorite(hit);
+  if (act === 'read-first') {
+    const ctx = detailCtx();
+    if (!ctx || !ctx.chapters.length) return;
+    closeDetail();
+    return readChapter(ctx.source, ctx.comic, ctx.chapters[0], 0);
+  }
+  if (act === 'read-last') {
+    const ctx = detailCtx();
+    if (!ctx) return;
+    const lastId = ctx.lastRead && ctx.lastRead.chapter_id;
+    const ch = ctx.chapters.find((c) => String(c.id) === String(lastId)) || ctx.chapters[0];
+    const pos = ch && ctx.readMap[ch.id] ? ctx.readMap[ch.id].page : 0;
+    closeDetail();
+    return readChapter(ctx.source, ctx.comic, ch, pos || 0);
+  }
+  if (act === 'chapter') {
+    const ctx = detailCtx();
+    if (!ctx) return;
+    const ch = ctx.chapters.find((c) => String(c.id) === String(hit.dataset.chapter));
+    if (!ch) return;
+    const pos = ctx.readMap[ch.id] ? ctx.readMap[ch.id].page : 0;
+    closeDetail();
+    return readChapter(ctx.source, ctx.comic, ch, pos || 0);
+  }
+  if (act === 'dl') {
+    if (hit.tagName === 'BUTTON') hit.disabled = true;
+    return downloadAction(hit.dataset.dl, hit.dataset.id).finally(() => { if (hit.isConnected) hit.disabled = false; });
+  }
+  if (act === 'sources') return openSheet('sources');
+  if (act === 'service') return openSheet('service');
+  if (act === 'sheet-close') return closeSheet();
+  if (act === 'login-open') {
+    const row = hit.closest('.cx-srow');
+    const form = row && row.querySelector('.cx-login-form');
+    if (!form) return;
+    form.hidden = !form.hidden;
+    const authed = !!(row.querySelector('.cx-pill.is-on'));
+    hit.textContent = form.hidden ? (authed ? '重新登录' : '登录') : '收起';
+    if (!form.hidden) {
+      const first = form.querySelector('input');
+      if (first) setTimeout(() => first.focus(), 30);
+    }
+    return;
+  }
+  if (act === 'login-cancel') {
+    const row = hit.closest('.cx-srow');
+    const form = row && row.querySelector('.cx-login-form');
+    if (form) form.hidden = true;
+    const openBtn = row && row.querySelector('[data-act="login-open"]');
+    if (openBtn) openBtn.textContent = row.querySelector('.cx-pill.is-on') ? '重新登录' : '登录';
+    return;
+  }
+  if (act === 'logout') return logoutSource(hit.dataset.src);
+  if (act === 'cfg-save') return saveConfig();
+  if (act === 'cfg-test') return testConfig();
+  if (act === 'svc-install') return svcAction('install', hit);
+  if (act === 'svc-start') return svcAction('start', hit);
+  if (act === 'svc-stop') return svcAction('stop', hit);
+  if (act === 'svc-refresh') { startServicePoll(); return; }
+}
+
+function onSubmit(e) {
+  const form = e.target;
+  if (!form || !form.classList) return;
+  if (form.id === 'cx-search-form') {
+    e.preventDefault();
+    doSearch();
+    return;
+  }
+  if (form.classList.contains('cx-login-form')) {
+    e.preventDefault();
+    submitLogin(form);
+  }
+}
+
+function onChange(e) {
+  const el = e.target;
+  const role = el && el.dataset ? el.dataset.role : '';
+  if (!role) return;
+  if (role === 'search-sort' || role === 'disc-sort') {
+    S.sort = el.value;
+    S.page = 1;
+    loadDiscover();
+  } else if (role === 'disc-cat') {
+    S.category = el.value;
+    S.page = 1;
+    loadDiscover();
+  } else if (role === 'disc-board') {
+    S.board = el.value;
+    S.page = 1;
+    loadDiscover();
+  } else if (role === 'src-enabled') {
+    toggleSource(el.dataset.src, el.checked);
+  }
+}
+
+function onKeyDown(e) {
+  if (e.key === 'Escape') {
+    const modal = document.getElementById('cx-detail');
+    if (modal && !modal.hidden) { closeDetail(); return; }
+    if (S.sheet) { closeSheet(); return; }
+    return;
+  }
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const card = e.target.closest && e.target.closest('.cx-card');
+  if (!card) return;
+  e.preventDefault();
+  openDetail(card.dataset.src, card.dataset.id);
+}
+
+function bindShell() {
+  const el = shell();
+  if (!el || el.dataset.cxBound === '1') return;
+  el.dataset.cxBound = '1';
+  el.addEventListener('click', onClick);
+  el.addEventListener('submit', onSubmit);
+  el.addEventListener('change', onChange);
+  el.addEventListener('keydown', onKeyDown);
+  document.addEventListener('keydown', onKeyDown);
+  // 页面隐藏时量不到标签宽度：可见性恢复后自动重新定位指示条
+  const tabs = document.getElementById('cx-tabs');
+  if (tabs && window.ResizeObserver) new ResizeObserver(() => syncInk()).observe(tabs);
+}
+
+/* ---------- 取数 / 启动 ---------- */
+async function loadSources() {
+  try {
+    const data = await api('/api/sources');
+    S.sources = Array.isArray(data && data.sources) ? data.sources : [];
+    const enabled = S.sources.filter((s) => s.enabled !== false);
+    if (!S.source || !enabled.some((s) => s.id === S.source)) S.source = defaultSourceId();
+    normalizeFilters();
+    return true;
+  } catch (err) {
+    S.sources = [];
+    const box = document.getElementById('cx-results');
+    if (box) box.innerHTML = errorBox(err, 'retry-boot');
+    return false;
+  }
+}
+
+function loadTab() {
+  clearTimeout(S.timers.dl);
+  if (!base()) { needBase(); return; }
+  if (S.tab === 'discover') return loadDiscover();
+  if (S.tab === 'library') return loadLibrary();
+  if (S.tab === 'downloads') return loadDownloads();
+  return loadFavorites(favSource());
+}
+
+async function boot() {
+  renderHeroState();
+  renderStrip();
+  renderPage();
+  if (!base()) { needBase(); return; }
+  const ok = await loadSources();
+  renderStrip();
+  if (!ok) return;
+  await loadTab();
+}
+
+async function onViewChange(e) {
+  if (!e.detail || e.detail.view !== 'comic') return;
+  // 视图刚变可见时才能量到标签宽度，指示条要等一帧再定位
+  requestAnimationFrame(syncInk);
+  setTimeout(syncInk, 140);
+  if (!base()) {
+    if (await autoDetectBase()) await boot();
+    return;
+  }
+  try {
+    await refreshSources();
+    renderStrip();
+    if (S.tab.indexOf('fav-') === 0) loadTab();
+  } catch (err) { /* 切页刷新失败静默处理 */ }
 }
 
 /* ---------- 入口 ---------- */
 export async function initComicView() {
-  if (!shell()) return;
-  S.cfg = (await getKV(CFG_KEY, S.cfg).catch(() => S.cfg)) || S.cfg;
+  const el = shell();
+  if (!el || S.inited) return;
+  S.inited = true;
+  S.cfg = (await getKV(CFG_KEY, null).catch(() => null)) || { base: '', password: '' };
+  if (!S.cfg.base) await autoDetectBase();
   renderShell();
-  window.addEventListener('manbox:view', (e) => {
-    if (e.detail && e.detail.view === 'comic' && !S.opened) reload();
-  });
+  bindShell();
+  window.addEventListener('manbox:view', onViewChange);
+  window.addEventListener('resize', debounce(syncInk, 140));
+  await boot();
 }
 
 
