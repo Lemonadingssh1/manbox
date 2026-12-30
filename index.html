@@ -234,7 +234,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.6.4 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.6.5 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -841,7 +841,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.6.4</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.6.5</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / macOS / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
@@ -959,7 +959,16 @@
     </div>
 
     <footer class="rd-bar rd-bottom" id="rd-bottom">
-      <div class="rd-count"><b id="rd-page">1</b><span>/</span><i id="rd-total">1</i></div>
+      <div class="rd-count">
+        <button class="rd-jump" id="rd-first" type="button" title="第一页" aria-label="第一页">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 5.5v13M18 6.2 10.5 12 18 17.8V6.2Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <input id="rd-page" class="rd-page-input" type="text" inputmode="numeric" autocomplete="off" value="1" aria-label="跳到页码" />
+        <span>/</span><i id="rd-total">1</i>
+        <button class="rd-jump" id="rd-last" type="button" title="最后一页" aria-label="最后一页">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M17 5.5v13M6 6.2 13.5 12 6 17.8V6.2Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
       <label class="rd-slider" id="rd-slider-wrap">
         <input type="range" id="rd-slider" min="1" max="1" value="1" step="1" aria-label="调整页码" data-i18n-aria="reader.slider" />
       </label>

@@ -788,13 +788,7 @@ async function followWorksPage() {
   return { items, more: pageInfo(d, items) };
 }
 
-async function followUsersPage() {
-  const uid = await ensureMyId();
-  const key = S.followRestrict + ':' + S.offset;
-  const hit = S.usersCache[key];
-  if (hit) return hit;
-  const d = await apiGet('/v1/user/following', { user_id: uid, restrict: S.followRestrict, offset: S.offset });
-  // App API 不同版本分别把结果放在 users / preview / list 里
+function pickUsers(d) {
   const raw = (d && (d.users || d.preview || d.list)) || [];
   const items = [];
   const seen = new Set();
@@ -804,10 +798,64 @@ async function followUsersPage() {
     const id = String(user.id);
     if (seen.has(id)) continue;
     seen.add(id);
-    items.push({ user, is_followed: !!(row && row.is_followed) });
+    items.push({ user, is_followed: true });
   }
-  const page = { items, more: pageInfo(d, items) };
-  S.usersCache[key] = page;
+  return items;
+}
+
+async function usersFromFollowFeed(seenIds) {
+  // 关注列表接口在某些账号 / 区域会返回 403 或空，退一步从关注动态里收集作者
+  const seen = new Set(seenIds || []);
+  const out = [];
+  for (let round = 0; round < 3; round++) {
+    const feed = await apiGet('/v1/illust/follow', { restrict: S.followRestrict, offset: round * 30 });
+    const rows = (feed && feed.illusts) || [];
+    for (const ill of rows) {
+      const u = ill && ill.user;
+      if (!u || !u.id || seen.has(String(u.id))) continue;
+      seen.add(String(u.id));
+      out.push({ user: u, is_followed: true, fromFeed: true });
+    }
+    if (!feed || !feed.next_url) break;
+  }
+  return out;
+}
+
+async function followUsersPage() {
+  const key = S.followRestrict + ':' + S.offset;
+  const hit = S.usersCache[key];
+  if (hit) return hit;
+  let lastErr = null;
+  const uid = await ensureMyId().catch((err) => { lastErr = err; return ''; });
+  const attempts = [];
+  if (uid) {
+    attempts.push(['/v1/user/following', { user_id: uid, restrict: S.followRestrict, offset: S.offset }]);
+    attempts.push(['/v2/user/following', { user_id: uid, restrict: S.followRestrict, offset: S.offset }]);
+  }
+  // 有些版本允许省略 user_id，按自己账号返回
+  attempts.push(['/v1/user/following', { restrict: S.followRestrict, offset: S.offset }]);
+
+  let d = null;
+  for (const [path, params] of attempts) {
+    try {
+      d = await apiGet(path, params);
+      if (pickUsers(d).length) break;
+    } catch (err) {
+      lastErr = err;
+      d = null;
+    }
+  }
+  let items = d ? pickUsers(d) : [];
+  let fromFeed = false;
+  if (!items.length) {
+    try {
+      const extra = await usersFromFollowFeed(items.map((it) => String(it.user.id)));
+      if (extra.length) { items = items.concat(extra); fromFeed = true; }
+    } catch (err) { lastErr = err; }
+  }
+  if (!items.length) throw lastErr || new Error('关注列表返回空，可能是接口权限或网络问题');
+  const page = { items, more: fromFeed ? false : pageInfo(d, items), fromFeed };
+  if (!fromFeed) S.usersCache[key] = page;
   return page;
 }
 
@@ -939,6 +987,7 @@ async function loadList() {
       S.list = page.items;
       if (!page.items.length) renderEmpty(emptyText(), emptyHint());
       else renderUsers(page.items);
+      if (page.fromFeed) toast('关注列表接口受限，已从关注动态里整理出画师', 2600);
       setPager(page.more || S.offset > 0, page.more);
       return;
     }

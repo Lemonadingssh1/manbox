@@ -1585,8 +1585,11 @@ async function renderMode(restore) {
 function updateHud() {
   const { seg, local } = segAt(S.index);
   const total = seg.count || S.pages;
-  el.page.textContent = local + 1;
-  el.total.textContent = total;
+  if (el.page) {
+    if ('value' in el.page) el.page.value = String(local + 1);
+    else el.page.textContent = local + 1;
+  }
+  if (el.total) el.total.textContent = total;
   if (el.slider) {
     el.slider.max = String(Math.max(1, total));
     el.slider.value = String(local + 1);
@@ -2324,6 +2327,42 @@ async function changeMode(mode) {
 }
 
 /* ---------- 页码滑条 ---------- */
+/* 直接跳卷内某一页：首/末页按钮和页码输入框都走这里 */
+function jumpToLocalPage(local) {
+  if (!S.pages) return;
+  const { seg } = segAt(S.index);
+  const idx = clamp((Number(local) - 1) + seg.offset, 0, S.pages - 1);
+  if (idx === S.index) { updateHud(); return; }
+  const prev = S.index;
+  S.index = idx;
+  if (S.mode === 'vertical') {
+    const page = el.scroll.querySelector('.rd-page[data-idx="' + idx + '"]');
+    if (page) {
+      el.scroll.scrollTop = page.offsetTop;
+      captureAnchor();
+    }
+  } else {
+    resetZoom(false);
+    renderTrack();
+  }
+  afterIndexChange(prev);
+  updateHud();
+}
+
+function commitPageInput() {
+  if (!el.page || !S.pages) return;
+  const { seg } = segAt(S.index);
+  const raw = String(el.page.value || '').replace(/\D/g, '');
+  const n = Number(raw);
+  if (!raw || !Number.isFinite(n) || n < 1 || n > seg.count) {
+    updateHud();
+    el.page.blur();
+    return;
+  }
+  jumpToLocalPage(n);
+  el.page.blur();
+}
+
 function onSliderInput() {
   if (!el.slider || !S.pages) return;
   // 滑条走的是当前这一卷的页号，换算成整条页流的全局页号
@@ -3542,6 +3581,19 @@ function bind() {
     refreshPagePixels(seg.offset + (Number(d.idx) || 0));
   });
   el.slider?.addEventListener('input', onSliderInput);
+
+  // 页码可以直接输入，首/末页一键跳
+  el.page?.addEventListener('focus', () => { try { el.page.select(); } catch (e) { /* 忽略 */ } });
+  el.page?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); commitPageInput(); }
+    if (e.key === 'Escape') { e.preventDefault(); updateHud(); el.page.blur(); }
+  });
+  el.page?.addEventListener('blur', () => commitPageInput());
+  $('#rd-first')?.addEventListener('click', () => jumpToLocalPage(1));
+  $('#rd-last')?.addEventListener('click', () => {
+    const { seg } = segAt(S.index);
+    jumpToLocalPage(seg.count);
+  });
 
   // 手机切后台 / 关掉应用前，把当前页与页内偏移记下来
   document.addEventListener('visibilitychange', () => {

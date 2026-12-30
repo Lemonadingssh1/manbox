@@ -1745,6 +1745,45 @@ select.csel-native { display: none !important; }
   background: var(--surface);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
+/* 底部页码：可直接输入页码，左右各一个首/末页按钮 */
+.rd-count { display: inline-flex; align-items: center; gap: 4px; }
+#rd-bottom input.rd-page-input,
+.rd-count input.rd-page-input {
+  width: 44px;
+  min-width: 44px;
+  height: 26px;
+  padding: 0 4px;
+  text-align: center;
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, .08);
+  color: #f2f2f2;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1;
+}
+#rd-bottom input.rd-page-input:focus,
+.rd-count input.rd-page-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, .16);
+}
+.rd-jump {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  opacity: .72;
+  cursor: pointer;
+}
+.rd-jump:hover { opacity: 1; background: rgba(255, 255, 255, .12); }
+.rd-jump svg { width: 14px; height: 14px; }
+
 /* 六格密码：一格一位，输满自动提交，错了整排变红抖动 */
 .pin-boxes {
   display: flex;

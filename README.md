@@ -10,7 +10,7 @@
 - **HarmonyOS NEXT**：`harmony/` 里的 ArkTS WebView 工程（停在 1.3.4，不再构建）
 - 各端共用同一套 IndexedDB 数据格式，配合自带的 Node 同步服务换设备接着读
 
-当前版本 **1.6.4**：在线内容保存到隐私空间这条链路继续打磨——下载过程中有实时进度条，关掉弹窗、切换页面也不会中断，右下角常驻一条下载进度；封面与阅读页在加载时都有骨架微光与转圈动画；隐私空间密码改成六格逐位输入，输满自动验证，输错整排变红抖动；年龄筛选补齐「全部 / 全年龄 / R18」三档。教程与版式沿用 1.6.x 的成果（每个页面逐项高亮引导、首次自动播放、设置里可逐条重看）；内嵌内容的详情是二级弹窗，阅读走程序原版阅读器；桌面版网络请求统一跟随系统代理。页面工作台、例图视觉查重、多卷阅读、隐私空间、老板模式等能力继续保留。四端同步更新，HarmonyOS 与 Linux 仍停在 1.3.4，源码与历史版本留在仓库。
+当前版本 **1.6.5**：阅读器底部补上了页码直达——可以看到总页数、直接输入页码跳转，左右各有第一页 / 最后一页按钮，远程内容与本地漫画一致；关注画师列表在接口受限时会自动从关注动态里整理出画师，不再误报「还没有关注的画师」。在线内容保存到隐私空间这条链路继续打磨——下载过程中有实时进度条，关掉弹窗、切换页面也不会中断，右下角常驻一条下载进度；封面与阅读页在加载时都有骨架微光与转圈动画；隐私空间密码改成六格逐位输入，输满自动验证，输错整排变红抖动；筛选条件也补齐了更细的分级选项。教程与版式沿用 1.6.x 的成果（每个页面逐项高亮引导、首次自动播放、设置里可逐条重看）；内嵌内容的详情是二级弹窗，阅读走程序原版阅读器；桌面版网络请求统一跟随系统代理。页面工作台、例图视觉查重、多卷阅读、隐私空间、老板模式等能力继续保留。四端同步更新，HarmonyOS 与 Linux 仍停在 1.3.4，源码与历史版本留在仓库。
 
 ---
 
@@ -87,11 +87,11 @@
 
 | 平台 | 产物 | 位置 |
 | --- | --- | --- |
-| Windows x64 | `Manbox-Setup-1.6.4.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
-| macOS Intel | `Manbox-1.6.4-x64.dmg` / `.zip`（未签名） | `dist/` |
-| macOS Apple Silicon | `Manbox-1.6.4-arm64.dmg` / `.zip`（未签名） | `dist/` |
-| Android / HarmonyOS 4 | `Manbox-1.6.4.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
-| iOS / iPadOS | `Manbox-1.6.4.ipa`（未签名，需自签安装） | `dist/` |
+| Windows x64 | `Manbox-Setup-1.6.5.exe`（NSIS，含内置核心，当前未签名） | `dist/` |
+| macOS Intel | `Manbox-1.6.5-x64.dmg` / `.zip`（未签名） | `dist/` |
+| macOS Apple Silicon | `Manbox-1.6.5-arm64.dmg` / `.zip`（未签名） | `dist/` |
+| Android / HarmonyOS 4 | `Manbox-1.6.5.apk`（已用 `android/app/manbox.keystore` 签名） | `dist/` |
+| iOS / iPadOS | `Manbox-1.6.5.ipa`（未签名，需自签安装） | `dist/` |
 
 Linux 与 HarmonyOS NEXT 停在 **1.3.4**：需要时从 `v1.3.4` 的 Release 下载历史产物，或直接用仓库里的 `harmony/` 工程自行编译；从 1.4.0 起不再为这两个平台构建。
 
@@ -99,7 +99,7 @@ Windows 首次运行若被 SmartScreen 拦下：更多信息 → 仍要运行（
 
 Windows 安装包现在按「所有用户」安装：双击后会直接弹 UAC 请求管理员权限，默认装到 `C:\Program Files\漫匣`。如果之前装过按用户安装的旧版，先在「设置 → 应用」里卸载旧版再装，免得出现两份。
 
-每个版本都会在 GitHub 的 **Tags / Releases** 里留档：`v1.6.4` 这类 tag 对应源码快照，Release 里附安装包，方便回看每次改了什么、直接下载对应版本。
+每个版本都会在 GitHub 的 **Tags / Releases** 里留档：`v1.6.5` 这类 tag 对应源码快照，Release 里附安装包，方便回看每次改了什么、直接下载对应版本。
 
 macOS 安装包没有代码签名，首次打开若被 Gatekeeper 拦下：右键 App → 打开，或到「系统设置 → 隐私与安全性」里点「仍要打开」。Intel 与 Apple Silicon 分开下载，Mac 上也能直接跑浏览器版。
 
@@ -109,7 +109,7 @@ macOS 安装包没有代码签名，首次打开若被 Gatekeeper 拦下：右�
 
 官网地址：<https://lemonadingssh1.github.io/manbox/>
 
-页面源码在 `site/`，纯静态 HTML / CSS / JS，不含外部字体和追踪脚本。推送 `site/` 后由 `.github/workflows/pages.yml` 自动部署到 GitHub Pages。下载按钮直接指向当前版本 Release 里的 `Manbox-Setup-1.6.4.exe`、`Manbox-1.6.4-arm64.dmg`、`Manbox-1.6.4.apk` 与 `Manbox-1.6.4.ipa`，不经过第三方网盘。
+页面源码在 `site/`，纯静态 HTML / CSS / JS，不含外部字体和追踪脚本。推送 `site/` 后由 `.github/workflows/pages.yml` 自动部署到 GitHub Pages。下载按钮直接指向当前版本 Release 里的 `Manbox-Setup-1.6.5.exe`、`Manbox-1.6.5-arm64.dmg`、`Manbox-1.6.5.apk` 与 `Manbox-1.6.5.ipa`，不经过第三方网盘。
 
 ---
 
