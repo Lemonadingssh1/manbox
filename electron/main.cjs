@@ -584,7 +584,9 @@ function updateDir() {
 
 function safeFileName(raw) {
   const name = String(raw || '').trim().replace(/[^\w.\- ]+/g, '_').slice(0, 160);
-  const base = name.replace(/\.exe$/i, '').trim() || `Manbox-Setup-${Date.now()}`;
+  const ext = path.extname(name).toLowerCase();
+  if (['.exe', '.dmg', '.zip', '.apk', '.ipa'].includes(ext)) return name;
+  const base = name.trim() || `Manbox-Setup-${Date.now()}`;
   return `${base}.exe`;
 }
 
@@ -648,9 +650,14 @@ function downloadInstaller(url, dest, onProgress) {
 }
 
 ipcMain.handle('update:download', async (event, payload = {}) => {
-  if (process.platform !== 'win32') return { ok: false, error: '当前平台不支持程序内自动安装' };
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
+    return { ok: false, error: '当前平台不支持程序内下载' };
+  }
   try {
-    const name = safeFileName(payload.name || `Manbox-Setup-${payload.version || 'latest'}.exe`);
+    const fallback = process.platform === 'darwin'
+      ? `Manbox-${payload.version || 'latest'}.dmg`
+      : `Manbox-Setup-${payload.version || 'latest'}.exe`;
+    const name = safeFileName(payload.name || fallback);
     const dir = updateDir();
     fs.mkdirSync(dir, { recursive: true });
     const dest = path.join(dir, name);
@@ -669,13 +676,25 @@ ipcMain.handle('update:download', async (event, payload = {}) => {
 
 ipcMain.handle('update:install', async (_event, rawPath) => {
   try {
-    if (process.platform !== 'win32') return { ok: false, error: '当前平台不支持自动安装' };
+    if (process.platform !== 'win32' && process.platform !== 'darwin') {
+      return { ok: false, error: '当前平台不支持程序内安装' };
+    }
     const target = path.resolve(String(rawPath || ''));
     const dir = path.resolve(updateDir());
-    if (!target.startsWith(dir + path.sep) || !/\.exe$/i.test(target)) {
+    const mac = process.platform === 'darwin';
+    const valid = mac ? /\.(dmg|zip)$/i.test(target) : /\.exe$/i.test(target);
+    if (!target.startsWith(dir + path.sep) || !valid) {
       return { ok: false, error: '安装包路径无效' };
     }
     if (!fs.existsSync(target)) return { ok: false, error: '安装包已不存在，请重新下载' };
+    if (mac) {
+      if (/\.zip$/i.test(target)) shell.showItemInFolder(target);
+      else {
+        const err = await shell.openPath(target);
+        if (err) return { ok: false, error: err };
+      }
+      return { ok: true };
+    }
     const child = spawn(target, [], { detached: true, stdio: 'ignore' });
     child.unref();
     setTimeout(() => app.quit(), 900);

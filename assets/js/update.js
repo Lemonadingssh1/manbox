@@ -50,8 +50,9 @@ function pickAsset(rel) {
 }
 
 function canAutoInstall() {
-  // 只有 Windows 安装包能在程序里直接拉起安装器，macOS 下载 dmg 手动安装
-  if (platform() !== 'windows') return false;
+  // Windows / macOS 桌面版都在程序内下载，不打开 GitHub 页面
+  const os = platform();
+  if (os !== 'windows' && os !== 'mac') return false;
   return !!(window.manbox && window.manbox.updater && typeof window.manbox.updater.download === 'function');
 }
 
@@ -135,7 +136,7 @@ function showUpdate(rel) {
   const auto = canAutoInstall();
   if (auto) {
     setActionState({ goText: t('update.go'), manual: false });
-    showHint(t('update.autoHint'));
+    showHint(t(platform() === 'mac' ? 'update.macAutoHint' : 'update.autoHint'));
   } else if (platform() === 'ios') {
     setActionState({ goText: t('update.downloadIpa'), manual: false });
     showHint(t('update.iosHint'));
@@ -143,14 +144,15 @@ function showUpdate(rel) {
     setActionState({ goText: t('update.download'), manual: true });
     showHint(t('update.browserHint'));
   } else {
-    setActionState({ goText: t('update.releasePage'), manual: false });
+    // 没有对应安装包时不再跳 GitHub 发布页
+    setActionState({ goText: t('update.noPackage'), goDisabled: true, manual: false });
     showHint(t('update.noAsset'));
   }
   const go = $('#update-go');
   if (go) go.onclick = () => startUpdate(rel);
   const manualBtn = $('#update-manual');
   if (manualBtn) {
-    manualBtn.onclick = () => openExternal(asset ? asset.browser_download_url : (rel.html_url || ''));
+    manualBtn.onclick = () => { if (asset) openExternal(asset.browser_download_url); };
   }
   scrim.hidden = false;
   dlg.hidden = false;
@@ -177,8 +179,9 @@ async function startUpdate(rel) {
   if (state.busy) return;
   const asset = pickAsset(rel);
   if (!asset) {
-    openExternal(rel.html_url || `https://github.com/${REPO}/releases/latest`);
-    hideUpdate();
+    // 不打开 GitHub：只提示当前系统暂时没有安装包
+    showHint(t('update.noAsset'));
+    setActionState({ goText: t('update.noPackage'), goDisabled: true, manual: false });
     return;
   }
   state.busy = true;
@@ -200,14 +203,22 @@ async function startUpdate(rel) {
         name: asset.name,
       });
       if (!res || !res.ok) throw new Error((res && res.error) || t('update.downloadFailShort'));
-      setProgress(100, t('update.installing'));
-      showHint(t('update.installingHint'));
+      const mac = platform() === 'mac';
+      setProgress(100, t(mac ? 'update.macInstalling' : 'update.installing'));
+      showHint(t(mac ? 'update.macInstallingHint' : 'update.installingHint'));
       const installed = await window.manbox.updater.install(res.path);
       if (!installed || !installed.ok) throw new Error((installed && installed.error) || t('update.installFail'));
+      if (mac) {
+        // dmg 已经打开，程序不退出，用户把漫匣拖进「应用程序」即可
+        state.busy = false;
+        showHint(t('update.macOpened'));
+        setActionState({ goText: t('update.downloadedShort'), goDisabled: true, laterDisabled: false, manual: false });
+      }
       return;
     }
     if (platform() === 'ios') {
-      openExternal(asset.browser_download_url || rel.html_url);
+      // 直接打开发布附件本身（IPA），不经过 GitHub 发布页
+      openExternal(asset.browser_download_url);
       showHint(t('update.iosOpened'));
       state.busy = false;
       setActionState({ goText: t('update.downloadIpa'), manual: false });
