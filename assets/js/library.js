@@ -38,8 +38,19 @@ export function getLibrarySpace() {
   return librarySpace;
 }
 
+/* 两个书架各自留一份内存快照。隐私空间来回切换时不再把两百多本漫画
+   （连同封面 Blob）重新从 IndexedDB 读一遍，切换是即时的。 */
+const spaceCache = new Map();
+
 async function loadSpaceComics() {
-  return librarySpace === 'private' ? listPrivateComics() : listComics();
+  const space = librarySpace;
+  const list = space === 'private' ? await listPrivateComics() : await listComics();
+  spaceCache.set(space, list);
+  return list;
+}
+
+export function invalidateLibraryCache() {
+  spaceCache.clear();
 }
 /* 封面 URL 缓存：同一本书只要封面没变就一直复用。
    以前每次重排都先 revoke 再新建，iOS 的 WKWebView 会把正在显示的图直接清空，
@@ -269,6 +280,10 @@ function coverKey(comic) {
    iOS 的 WKWebView 在重排书架后重新挂同一个 blob: URL 时偶尔显示空白，
    data URL 不依赖 object URL 生命周期，退出阅读器再回来也一定还在。 */
 const coverLoading = new Set();
+// iOS 的 WKWebView 对重复挂载的 blob URL 不稳定，只有它继续用 data URL；
+// 桌面和 Android 用 blob URL，书架 HTML 从几十 MB 降到几百 KB。
+const IOS_COVER = /iPad|iPhone|iPod/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 function paintCoverNodes(key, src) {
   const sel = `[data-cover-key="${key}"]`;
@@ -283,6 +298,12 @@ function coverURL(comic) {
   const key = coverKey(comic);
   const cached = coverCache.get(key);
   if (cached) return cached;
+  if (!IOS_COVER) {
+    // Chromium 系直接给 object URL，同步就能显示，不用 base64 转码
+    const src = URL.createObjectURL(comic.cover);
+    coverCache.set(key, src);
+    return src;
+  }
   if (!coverLoading.has(key)) {
     coverLoading.add(key);
     blobToDataURL(comic.cover).then((src) => {
@@ -295,33 +316,57 @@ function coverURL(comic) {
   return '';
 }
 
-/* 只保留最近用到的封面，data URL 交给 GC 回收，不需要 revoke */
+/* 只保留最近用到的封面；blob URL 释放，data URL 交给 GC */
 function pruneCovers(used) {
   if (coverCache.size <= 160) return;
   const keys = [...coverCache.keys()];
   for (const key of keys) {
     if (coverCache.size <= 120) break;
     if (used.has(key)) continue;
+    // 详情大图、弹层里正在显示的封面也不能被清掉
+    if (document.querySelector(`[data-cover-key="${key}"]`)) continue;
+    const src = coverCache.get(key);
+    if (src && src.startsWith('blob:')) {
+      try { URL.revokeObjectURL(src); } catch (e) { /* 忽略 */ }
+    }
     coverCache.delete(key);
   }
 }
 
 /* ---------- 渲染 ---------- */
-export async function refresh() {
-  comics = await loadSpaceComics();
-  // 旧数据里的站点编号（C-xxx）读到就清掉，避免继续出现在书架与筛选里
-  const dirty = comics.filter((c) => sanitizeComic(c));
-  if (dirty.length) dirty.forEach((c) => { putComic(c).catch(() => {}); });
-  ensureTitles(titleTexts());
-  await pruneMissingFilters();
+export async function refresh({ useCache = false } = {}) {
+  const cached = useCache ? spaceCache.get(librarySpace) : null;
+  comics = cached || await loadSpaceComics();
+  if (!cached) {
+    // 旧数据里的站点编号（C-xxx）读到就清掉，避免继续出现在书架与筛选里
+    const dirty = comics.filter((c) => sanitizeComic(c));
+    if (dirty.length) dirty.forEach((c) => { putComic(c).catch(() => {}); });
+    ensureTitles(titleTexts());
+    await pruneMissingFilters();
+  }
   applyFilter();
   renderNavCount();
-  renderSettingsData();
-  repairBooks().then((fixed) => {
-    if (!fixed) return;
-    applyFilter();
-    renderNavCount();
-  }).catch(() => {});
+  // 设置页没打开时不去扫整库统计，切换书架 / 退出阅读器都更快
+  if ($('#view-settings')?.classList.contains('is-active')) renderSettingsData();
+  if (!cached) scheduleRepair();
+}
+
+let repairTimer = 0;
+function scheduleRepair() {
+  clearTimeout(repairTimer);
+  const run = () => {
+    repairTimer = 0;
+    repairBooks().then((fixed) => {
+      if (!fixed) return;
+      applyFilter();
+      renderNavCount();
+    }).catch(() => {});
+  };
+  // 等第一屏画完再补封面 / 体积，不和打开书架的渲染抢主线程
+  repairTimer = setTimeout(() => {
+    if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 2500 });
+    else run();
+  }, 500);
 }
 
 /* 选中的标签 / 作者被删掉后自动清理，避免筛选项失效后书架一直空着 */
@@ -895,6 +940,11 @@ function renderEmpty() {
   const grid = $('#grid');
   const shelf = $('#shelf');
   if (!empty) return;
+  // 第一次加载还没完成时先显示骨架，不要闪一下「什么书都没有」
+  if (document.body.classList.contains('is-library-loading') && !comics.length) {
+    empty.hidden = true;
+    return;
+  }
   const none = !groups.length;
   empty.hidden = !none;
   if (none) {
@@ -1019,6 +1069,10 @@ async function renderSettingsData() {
   if (booksEl) booksEl.textContent = fmtNum(u.books);
   const pagesEl = $('#data-pages');
   if (pagesEl) pagesEl.textContent = fmtNum(u.pages);
+}
+
+export function refreshSettingsData() {
+  return renderSettingsData().catch(() => {});
 }
 
 /* ---------- 导入 ---------- */
@@ -1160,8 +1214,15 @@ export async function openDetail(id, { keepScroll = false } = {}) {
   if (!c) return;
   clearTimeout(closeTimer);
   currentDetailId = id;
-  detailCoverURL = c.cover ? (coverCache.get(coverKey(c)) || await blobToDataURL(c.cover).catch(() => '')) : null;
-  if (c.cover && detailCoverURL) coverCache.set(coverKey(c), detailCoverURL);
+  if (c.cover) {
+    const key = coverKey(c);
+    liveCovers.add(key);
+    detailCoverURL = coverCache.get(key) || coverURL(c);
+    if (!detailCoverURL) detailCoverURL = await blobToDataURL(c.cover).catch(() => '');
+    if (detailCoverURL) coverCache.set(key, detailCoverURL);
+  } else {
+    detailCoverURL = null;
+  }
 
   const sheet = $('#sheet');
   const scrim = $('#scrim');
@@ -1204,8 +1265,10 @@ async function refreshDetailCover(id) {
     const shown = currentDetailId === id ? fresh : await getComic(currentDetailId);
     if (shown) {
       if (currentDetailId === id) {
-        detailCoverURL = await blobToDataURL(shown.cover).catch(() => '');
-        if (detailCoverURL) coverCache.set(coverKey(shown), detailCoverURL);
+        const key = coverKey(shown);
+        detailCoverURL = coverCache.get(key) || coverURL(shown);
+        if (!detailCoverURL) detailCoverURL = await blobToDataURL(shown.cover).catch(() => '');
+        if (detailCoverURL) coverCache.set(key, detailCoverURL);
       }
       renderDetail(shown, await volumesOf(shown), { keepScroll: true });
     }
@@ -1234,6 +1297,8 @@ async function setComicRating(id, value) {
 function renderDetail(c, volumes = [], { keepScroll = false } = {}) {  // 详情面板自己就是滚动容器（.sheet），不是里面的 .sheet-body
   const scroller = $('#sheet');
   const prevTop = keepScroll && scroller ? scroller.scrollTop : 0;
+  const volScroller = $('.vol-rows');
+  const prevVolTop = keepScroll && volScroller ? volScroller.scrollTop : 0;
   const pct = Math.round((c.progress || 0) * 100);
   const tags = (c.tags || []).map((tag) => `<span class="tag is-filter" data-tag="${esc(tag)}" role="button" tabindex="0" title="${esc(t('filter.title'))}">${esc(tag)}</span>`).join('');
   const rating = clamp(Number(c.rating) || 0, 0, 5);
@@ -1275,7 +1340,7 @@ function renderDetail(c, volumes = [], { keepScroll = false } = {}) {  // 详情
       </button>
     </div>` : '';
   $('#sheet-body').innerHTML = `
-    ${detailCoverURL ? `<img class="dt-cover" src="${detailCoverURL}" alt="${esc(shown)}" />` : ''}
+    ${detailCoverURL ? `<img class="dt-cover" data-cover-key="${coverKey(c)}" src="${detailCoverURL}" alt="${esc(shown)}" />` : ''}
     <p class="dt-kicker">${kicker}</p>
     <h2 class="dt-title" data-tr-title="${esc(c.title || '')}">${esc(shown)}</h2>
     <p class="dt-author${c.author ? ' is-filter' : ''}"${c.author ? ` data-author="${esc(c.author)}" role="button" tabindex="0" title="${esc(t('filter.byAuthor'))}"` : ''}>${esc(c.author || t('common.anonymous'))}</p>
@@ -1309,6 +1374,15 @@ function renderDetail(c, volumes = [], { keepScroll = false } = {}) {  // 详情
     <div class="dt-sub">${esc(t('detail.danger'))}</div>
     <button class="btn danger" data-act="delete">${esc(t('detail.delete'))}</button>
   `;
+  // 选中某一卷后详情会重画，分卷列表要停在原来的位置，不要弹回顶部
+  if (keepScroll && prevVolTop) {
+    const restoreRows = () => {
+      const rows = $('.vol-rows');
+      if (rows) rows.scrollTop = prevVolTop;
+    };
+    restoreRows();
+    requestAnimationFrame(restoreRows);
+  }
   markTitleLoading();
   // 新建空白卷 / 给空白卷导入 ZIP 后只重画详情，滚动位置保持原样
   if (keepScroll && prevTop) {
@@ -1347,7 +1421,7 @@ function renderDetail(c, volumes = [], { keepScroll = false } = {}) {  // 详情
       }
       const row = e.target.closest('.vol-row[data-vol-id]');
       if (!row || row.dataset.volId === currentDetailId) return;
-      openDetail(row.dataset.volId);
+      openDetail(row.dataset.volId, { keepScroll: true });
     });
     const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
     list.addEventListener('dragstart', (e) => {
@@ -2093,7 +2167,7 @@ async function enterPrivatePicker() {
   librarySpace = 'main';
   selectMode = true;
   selectedGroups.clear();
-  await refresh();
+  await refresh({ useCache: true });
   paintSelection();
 }
 
@@ -2103,7 +2177,7 @@ async function leavePrivatePicker() {
   librarySpace = 'private';
   selectMode = false;
   selectedGroups.clear();
-  await refresh();
+  await refresh({ useCache: true });
   paintSelection();
 }
 
@@ -2125,6 +2199,7 @@ async function moveSelected() {
   }
   if (!ids.size) return;
   const now = Date.now();
+  const moved = [];
   for (const id of ids) {
     const c = await getComic(id).catch(() => null);
     if (!c) continue;
@@ -2132,6 +2207,20 @@ async function moveSelected() {
     c.privateAt = target ? now : 0;
     c.updatedAt = now;
     await putComic(c);
+    moved.push(c);
+  }
+  // 同步更新两边的内存快照，退出隐私空间时不用再读一遍主书架
+  if (target) {
+    const mainCache = spaceCache.get('main');
+    if (mainCache) spaceCache.set('main', mainCache.filter((c) => !ids.has(c.id)));
+    const privateCache = spaceCache.get('private');
+    if (privateCache) spaceCache.set('private', [...privateCache.filter((c) => !ids.has(c.id)), ...moved]);
+  } else {
+    const privateCache = spaceCache.get('private');
+    if (privateCache) spaceCache.set('private', privateCache.filter((c) => !ids.has(c.id)));
+    const mainCache = spaceCache.get('main');
+    if (mainCache) spaceCache.set('main', [...mainCache.filter((c) => !ids.has(c.id)), ...moved]);
+    else spaceCache.delete('main');
   }
   const n = ids.size;
   if (privatePicker) await leavePrivatePicker();
@@ -2542,11 +2631,20 @@ export async function initLibrary() {
   bindToolbar();
   bindBooks();
   bindSheet();
-  await loadTitleCache();
-  await refresh();
-  if (!comics.length) {
-    $('#empty').hidden = false;
+  document.body.classList.add('is-library-loading');
+  const skeleton = $('#grid');
+  if (skeleton) {
+    skeleton.innerHTML = Array.from({ length: 8 }, () => `
+      <div class="book-skeleton" aria-hidden="true"><i></i><b></b><span></span></div>`).join('');
   }
+  try {
+    await loadTitleCache();
+    await refresh();
+  } finally {
+    document.body.classList.remove('is-library-loading');
+  }
+  // 加载完成后重新判一次空状态，避免骨架和「没有漫画」同时出现
+  renderEmpty();
 
   // 切换语言：静态文案由 applyI18n 负责，这里补动态部分
   window.addEventListener('manbox:lang', async () => {

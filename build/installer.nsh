@@ -35,6 +35,14 @@
   ${EndIf}
 !macroend
 
+; 安装完成后重建快捷方式：图标改用安装目录里的独立 .ico，
+; 不再指向 exe 资源，避免 Windows 一直拿旧图标缓存画出四个白角。
+!macro customInstall
+  CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\resources\icon.ico" 0
+  CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "" "$INSTDIR\resources\icon.ico" 0
+  nsExec::ExecToLog '"$SYSDIR\ie4uinit.exe" -show'
+!macroend
+
 ; 卸载时同样先关掉应用
 !macro customUnInit
   ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $R0

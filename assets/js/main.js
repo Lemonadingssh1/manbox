@@ -1,7 +1,7 @@
 /* 应用入口：导航、主题、设置、PWA、原生窗口桥 */
 import { $, $$, toast, setSelector, confirmDialog, enhanceSelects, busyStart, busyProgress, busyEnd, fmtBytes } from './ui.js';
 import { loadPrefs, prefs, savePrefs, PREFS_DEFAULT } from './prefs.js';
-import { initLibrary, refresh, isDetailOpen, closeDetail, applyReadingProgress, refreshTitles, setLibrarySpace } from './library.js';
+import { initLibrary, refresh, isDetailOpen, closeDetail, applyReadingProgress, refreshTitles, setLibrarySpace, refreshSettingsData, invalidateLibraryCache } from './library.js';
 import { initReader, isReaderOpen, closeReader } from './reader.js';
 import { initSync } from './sync.js';
 import { clearAll, clearColorPages } from './db.js';
@@ -18,7 +18,7 @@ import {
 import { initBoss, refreshBoss, hotkeyFromEvent, hotkeyLabel } from './boss.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings') });
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.5.2';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;
@@ -80,6 +80,15 @@ function layoutSettingsCards() {
   if (!wrap) return;
   if (!settingsOrder) settingsOrder = [...wrap.querySelectorAll(':scope > .card')];
   const cards = settingsOrder.filter((card) => wrap.contains(card) || !card.isConnected);
+  // 隐私空间里只剩四张卡，两栏会一边高一边空；直接用一栏排到底
+  if (document.body.classList.contains('privacy-space')) {
+    settingsOrder.forEach((card) => wrap.appendChild(card));
+    wrap.querySelectorAll(':scope > .cards-col').forEach((col) => col.remove());
+    wrap.classList.remove('is-split');
+    wrap.style.columns = '1';
+    return;
+  }
+  wrap.style.columns = '';
   if (window.innerWidth <= 820) {
     if (!wrap.classList.contains('is-split')) return;
     cards.forEach((card) => wrap.appendChild(card));
@@ -150,7 +159,10 @@ function nav(view) {
   $$('[data-nav]').forEach((b) => b.classList.toggle('is-active', b.dataset.nav === view));
   $('#tb-page').textContent = PAGE_NAMES()[view] || '';
   if (content) content.scrollTop = view === 'library' ? libraryScroll : 0;
-  if (view === 'settings') layoutSettingsCards();
+  if (view === 'settings') {
+    layoutSettingsCards();
+    refreshSettingsData();
+  }
 }
 
 function bindNav() {
@@ -193,7 +205,7 @@ async function enterPrivacySpace() {
   if (isDetailOpen()) closeDetail();
   setPrivacySpace('private');
   setLibrarySpace('private');
-  await refresh();
+  await refresh({ useCache: true });
   nav('library');
   applyPrivacySpaceUI();
   refreshPrivacyIdle();
@@ -205,7 +217,7 @@ async function exitPrivacySpace(auto = false) {
   if (isDetailOpen()) closeDetail();
   setPrivacySpace('main');
   setLibrarySpace('main');
-  await refresh();
+  await refresh({ useCache: true });
   nav('library');
   applyPrivacySpaceUI();
   refreshPrivacyIdle();
@@ -1055,6 +1067,7 @@ function bindGlobalKeys() {
     }
   });
   window.addEventListener('manbox:sync-done', async () => {
+    invalidateLibraryCache();
     await refresh();
   });
   window.addEventListener('manbox:library-changed', async (e) => {

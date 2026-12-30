@@ -142,12 +142,18 @@ async function buildChain(comic, startLocal) {
   S.volPos = S.segIndex;
   S.trPages = new Set();
   S.colorPages = new Set();
-  for (const s of S.segments) {
-    const trs = await listTrPages(s.comic.id).catch(() => []);
-    trs.forEach((i) => S.trPages.add(s.offset + i));
-    const cols = await listColorPages(s.comic.id).catch(() => []);
-    cols.forEach((i) => S.colorPages.add(s.offset + i));
-  }
+  // 多卷无缝阅读时每卷的译文 / 上色索引并行取，别一卷一卷排队
+  const meta = await Promise.all(S.segments.map(async (s) => {
+    const [trs, cols] = await Promise.all([
+      listTrPages(s.comic.id).catch(() => []),
+      listColorPages(s.comic.id).catch(() => []),
+    ]);
+    return { offset: s.offset, trs, cols };
+  }));
+  meta.forEach(({ offset, trs, cols }) => {
+    trs.forEach((i) => S.trPages.add(offset + i));
+    cols.forEach((i) => S.colorPages.add(offset + i));
+  });
 }
 
 export async function openReader(comicId, startPage) {
@@ -207,7 +213,8 @@ export async function openReader(comicId, startPage) {
   showHint();
   startClock();
   enterReaderFullscreen();
-  updateVolumeNav().catch(() => {});
+  // 上一话 / 下一话的列表可以晚一点取，先让当前页和工具栏出来
+  setTimeout(() => updateVolumeNav().catch(() => {}), 260);
 }
 
 /* ---------- 上一话 / 下一话 ---------- */
@@ -2218,6 +2225,7 @@ async function openPageEditor() {
   const { seg } = segAt(S.index);
   E.id = seg.comic.id;
   E.count = seg.count;
+  E.offset = seg.offset || 0;
   E.sel.clear();
   E.lastIdx = null;
   E.open = true;
@@ -2359,6 +2367,57 @@ async function sameBytes(buf, blob) {
   return true;
 }
 
+/* 画面指纹：缩到 24×24 比较 RGB。重新压缩的同一张图平均色差通常
+   不到 1，构图相似但内容不同的页会明显更高，比只比字节靠谱。 */
+const imageSigCache = new Map();
+async function imageSignature(blob) {
+  if (!blob || typeof createImageBitmap !== 'function') return null;
+  let bmp = null;
+  try {
+    bmp = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = 24;
+    canvas.height = 24;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(bmp, 0, 0, 24, 24);
+    return { rgb: ctx.getImageData(0, 0, 24, 24).data, w: bmp.width, h: bmp.height };
+  } catch (e) {
+    return null;
+  } finally {
+    if (bmp && bmp.close) bmp.close();
+  }
+}
+
+function colorMAD(a, b) {
+  if (!a || !b || a.length !== b.length) return 999;
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    sum += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+    n += 3;
+  }
+  return sum / Math.max(1, n);
+}
+
+async function looksVisuallySame(comic, idx, page, sample, sampleSig) {
+  if (!page || !sampleSig) return false;
+  // 文件大小差太多的页直接跳过，避免整库都做图片解码
+  const ratio = page.size / Math.max(1, sample.blob.size);
+  if (ratio < 0.35 || ratio > 2.8) return false;
+  const key = `${comic.id}:${idx}:${page.size}`;
+  let sig = imageSigCache.get(key);
+  if (sig === undefined) {
+    sig = await imageSignature(page);
+    imageSigCache.set(key, sig);
+  }
+  if (!sig) return false;
+  const sampleAspect = sampleSig.w / Math.max(1, sampleSig.h);
+  const pageAspect = sig.w / Math.max(1, sig.h);
+  if (Math.abs(sampleAspect - pageAspect) > 0.02) return false;
+  return colorMAD(sig.rgb, sampleSig.rgb) <= 2.5;
+}
+
 async function openSampleTools() {
   if (!S.active || !E.open || E.busy) return;
   const picked = [...E.sel];
@@ -2414,6 +2473,8 @@ async function scanSampleDuplicates(sample) {
   let processed = 0;
   let total = 0;
   try {
+    const sampleSig = await imageSignature(sample.blob);
+    SMP.sampleSig = sampleSig;
     const comics = await listComics();
     if (token !== SMP.token) return;
     total = comics.reduce((sum, c) => sum + Math.max(0, c.pageCount || 0), 0);
@@ -2429,7 +2490,9 @@ async function scanSampleDuplicates(sample) {
         }
         const page = await getPage(comic.id, idx).catch(() => null);
         processed += 1;
-        if (page && page.size === sample.blob.size && await sameBytes(SMP.sampleBuf, page)) {
+        let hit = !!(page && page.size === sample.blob.size && await sameBytes(SMP.sampleBuf, page));
+        if (!hit && page) hit = await looksVisuallySame(comic, idx, page, sample, sampleSig);
+        if (hit) {
           SMP.matches.push({
             comicId: comic.id,
             comicTitle: comic.title || t('common.untitled'),
@@ -2466,9 +2529,12 @@ function sampleLabel(kind) {
 
 async function runSampleOperation(kind) {
   if (!SMP.open || SMP.scanning || E.busy || !SMP.matches.length) return;
-  const matches = SMP.matches.slice();
   const sample = SMP.sample;
   if (!sample) return;
+  // 删除时把例图本身也算进去：不能扫出别人，却把样本留在那里
+  const matches = kind === 'delete'
+    ? [{ comicId: sample.comicId, comicTitle: sample.title, idx: sample.idx }, ...SMP.matches]
+    : SMP.matches.slice();
   let strokes = null;
   if (kind === 'watermark') {
     strokes = getLastWatermarkStrokes();
@@ -2497,7 +2563,7 @@ async function runSampleOperation(kind) {
     else if (kind === 'color') result = await sampleColor(matches, paint);
     else if (kind === 'translate') result = await sampleTranslate(matches, paint);
     else if (kind === 'watermark') result = await sampleWatermark(matches, strokes, paint);
-    else if (kind === 'delete') result = await sampleDelete(matches, paint);
+    else if (kind === 'delete') result = await sampleDelete(matches, paint, sample);
     if (!result) return;
     await refreshAfterSample(matches);
     if (kind === 'delete') {
@@ -2615,7 +2681,7 @@ function sampleGroups(matches) {
   return groups;
 }
 
-async function sampleDelete(matches, paint) {
+async function sampleDelete(matches, paint, sample) {
   let deleted = 0;
   let kept = 0;
   let done = 0;
@@ -2626,9 +2692,10 @@ async function sampleDelete(matches, paint) {
     const list = [...new Set(raw)].filter((i) => i >= 0 && i < total).sort((a, b) => a - b);
     if (!list.length) continue;
     let targets = list;
-    // 一本漫画的每一页都命中时，保留第一张，避免把整本删空
+    // 整本都命中时保留一张，但不要把用户选中的例图留下来
     if (targets.length >= total) {
-      targets = targets.slice(1);
+      const keep = targets.find((i) => !(sample && sample.comicId === comicId && sample.idx === i)) ?? targets[0];
+      targets = targets.filter((i) => i !== keep);
       kept += 1;
     }
     if (!targets.length) continue;
@@ -2696,9 +2763,14 @@ async function renderEditor() {
   E.lastIdx = null;
   if (el.editSub) el.editSub.textContent = tf('edit2.pages', { n: total });
   E.cards = [];
+  const baseOffset = Number(E.offset) || 0;
   for (let i = 0; i < total; i++) {
+    // 卡片按这一页的真实长宽比撑高；条漫太长时封顶，避免一张卡占满整屏
+    const rawRatio = Number(S.aspects[baseOffset + i]) || 1.42;
+    const ratio = clamp(rawRatio, 0.6, 2.2);
+    const longPage = rawRatio > 2.2 ? ' data-long="1"' : '';
     E.cards.push(`
-      <div class="rd-card${E.sel.has(i) ? ' is-on' : ''}" data-pidx="${i}" data-thumb="${i}" draggable="true" role="checkbox" aria-checked="${E.sel.has(i)}" aria-label="${escapeHtml(tf('edit2.pageNo', { n: i + 1 }))}">
+      <div class="rd-card${E.sel.has(i) ? ' is-on' : ''}" style="--ar:${ratio.toFixed(3)}"${longPage} data-pidx="${i}" data-thumb="${i}" draggable="true" role="checkbox" aria-checked="${E.sel.has(i)}" aria-label="${escapeHtml(tf('edit2.pageNo', { n: i + 1 }))}">
         <span class="rd-card-shade"></span>
         <span class="rd-card-no">P.${String(i + 1).padStart(2, '0')}</span>
         <span class="rd-card-mark">${CHECK_SVG}</span>

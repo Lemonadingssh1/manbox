@@ -1,7 +1,7 @@
 {
   "name": "manbox",
   "productName": "漫匣",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Manbox — a quiet private comic reader: ZIP import, three reading flows, page translation, cross-device sync.",
   "author": "Manbox",
   "license": "MIT",
@@ -63,6 +63,10 @@
         {
           "from": "native/target/release/manbox-core.exe",
           "to": "core/manbox-core.exe"
+        },
+        {
+          "from": "build/icon.ico",
+          "to": "icon.ico"
         }
       ]
     },
