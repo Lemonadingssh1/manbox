@@ -1,10 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
-const os = require('node:os');
 
 contextBridge.exposeInMainWorld('manbox', {
   isElectron: true,
   arch: process.arch,
-  hostname: os.hostname(),
+  // 沙箱里的 preload 不能 require('node:os')，电脑名由主进程同步返回
+  hostname: (() => {
+    try { return ipcRenderer.sendSync('app:hostname') || ''; } catch (e) { return ''; }
+  })(),
   window: (action, value) => {
     if (action === 'minimize') return ipcRenderer.invoke('win:minimize');
     if (action === 'maximize') return ipcRenderer.invoke('win:maximize');

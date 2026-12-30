@@ -744,6 +744,10 @@ ipcMain.handle('sync:detect', async () => {
   return { port, hosts, found };
 });
 
+ipcMain.on('app:hostname', (e) => {
+  e.returnValue = os.hostname();
+});
+
 app.whenReady().then(() => {
   app.setAppUserModelId('com.manbox.app');
   // 老板模式的天气伪装需要读取真实位置；只放行定位，其余权限保持默认
