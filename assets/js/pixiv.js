@@ -46,7 +46,7 @@ const S = {
   followMode: 'works', // works 关注的人的最新作品 | users 画师列表
   followRestrict: 'public', // public | private
   bookmarkRestrict: 'public',
-  r18: false,
+  age: 'all', // all 全部 | safe 全年龄 | r18 只看 R18
   ranking: 'day',
   contentType: 'illust',
   searchTarget: 'partial_match_for_tags',
@@ -64,6 +64,7 @@ const S = {
   hint: false, // 抽屉的新手自动弹出是否已经用过
   selfId: '', // 只在本地存过 refresh_token 时，用 /v1/user/me 补回来的 uid
   usersCache: {}, // key = restrict:offset，公开 / 私密切换不重复拉取
+  dl: { key: '', title: '', done: 0, total: 0, state: 'idle', error: '' }, // 保存到隐私书架的全局任务
 };
 
 let reqSeq = 0;
@@ -290,9 +291,10 @@ function renderShell() {
           <button class="px-search-btn" type="submit">搜索</button>
         </form>
         <div class="px-filters">
-          <div class="px-seg" data-seg="r18">
-            <button type="button" data-r18="0" class="is-on">全部</button>
-            <button type="button" data-r18="1">R18</button>
+          <div class="px-seg" data-seg="age">
+            <button type="button" data-age="all" class="is-on">全部</button>
+            <button type="button" data-age="safe">全年龄</button>
+            <button type="button" data-age="r18">R18</button>
           </div>
           <span class="px-filters-sep" aria-hidden="true"></span>
           <div class="px-seg" data-seg="kind">
@@ -405,8 +407,8 @@ function bindShell() {
     if (actEl) { onAction(actEl.dataset.p, actEl); return; }
     const tabEl = e.target.closest('[data-tab]');
     if (tabEl) { switchTab(tabEl.dataset.tab); return; }
-    const r18El = e.target.closest('[data-r18]');
-    if (r18El) { setR18(r18El.dataset.r18 === '1'); return; }
+    const ageEl = e.target.closest('[data-age]');
+    if (ageEl) { setAge(ageEl.dataset.age); return; }
     const kindEl = e.target.closest('[data-kind]');
     if (kindEl) { S.contentType = kindEl.dataset.kind; S.offset = 0; paintSeg(); loadList(); return; }
     const rankEl = e.target.closest('[data-rank]');
@@ -556,15 +558,16 @@ function toggleTokenVisible(btn) {
 }
 
 function paintSeg() {
-  const r18 = qs('[data-seg="r18"]');
-  if (r18) r18.querySelectorAll('[data-r18]').forEach((b) => b.classList.toggle('is-on', (b.dataset.r18 === '1') === S.r18));
+  const age = qs('[data-seg="age"]');
+  if (age) age.querySelectorAll('[data-age]').forEach((b) => b.classList.toggle('is-on', b.dataset.age === S.age));
   const kind = qs('[data-seg="kind"]');
   if (kind) kind.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('is-on', b.dataset.kind === S.contentType));
 }
 
-function setR18(on) {
-  if (S.r18 === on) return;
-  S.r18 = on;
+function setAge(v) {
+  const next = v === 'safe' || v === 'r18' ? v : 'all';
+  if (S.age === next) return;
+  S.age = next;
   S.offset = 0;
   paintSeg();
   renderSub();
@@ -704,8 +707,10 @@ function openArtist(id, name) {
 }
 
 /* ---------- 数据 ---------- */
-function applyR18(items) {
-  if (!S.r18) return items;
+/* 全部不过滤；全年龄只要 x_restrict === 0；R18 只要 x_restrict > 0 */
+function applyAge(items) {
+  if (S.age === 'all') return items;
+  if (S.age === 'safe') return items.filter((it) => Number(it.x_restrict) === 0);
   return items.filter((it) => Number(it.x_restrict) > 0);
 }
 
@@ -762,9 +767,9 @@ async function searchPage() {
   };
   let d = null;
   try {
-    d = await apiGet('/v1/search/illust', { ...base, mode: S.r18 ? 'r18' : 'safe' });
+    d = await apiGet('/v1/search/illust', { ...base, mode: S.age });
   } catch (err) {
-    // 有的版本不认 mode 参数，退回不带 mode 的请求，R18 交给本地过滤
+    // 有的版本不认 mode（例如 all），退回不带 mode 的请求，年龄分级交给本地过滤
     d = await apiGet('/v1/search/illust', base);
   }
   const items = (d && d.illusts) || [];
@@ -897,18 +902,23 @@ function setPager(visible, more) {
 
 function emptyText() {
   if (S.scope) return S.scope.kind === 'related' ? '没有相关作品' : '这位画师这里没有作品';
-  if (S.tab === 'search') return S.r18 ? '没有匹配的 R-18 作品' : `没有搜到「${S.q}」`;
+  if (S.tab === 'search') {
+    if (S.age === 'safe') return '没有匹配的全年龄作品';
+    if (S.age === 'r18') return '没有匹配的 R-18 作品';
+    return `没有搜到「${S.q}」`;
+  }
   if (S.tab === 'follow') {
     if (S.followMode === 'users') return S.followRestrict === 'private' ? '还没有私密关注的画师' : '还没有关注的画师';
     return S.followRestrict === 'private' ? '私密关注的人最近没有更新' : '关注的人最近没有更新';
   }
-  if (S.r18) return '这里没有 R18 作品';
+  if (S.age === 'safe') return '这里没有全年龄作品';
+  if (S.age === 'r18') return '这里没有 R18 作品';
   if (S.tab === 'bookmarks') return S.bookmarkRestrict === 'private' ? '私密收藏夹是空的' : '公开收藏夹是空的';
   return '暂时没有内容';
 }
 
 function emptyHint() {
-  if (S.r18) return '切到「全部」看看，或者换个关键词。';
+  if (S.age !== 'all') return '切到「全部」看看，或者换个关键词。';
   if (S.tab === 'follow' && S.followRestrict === 'private') return '私密关注的画师不会出现在公开列表里，切到「公开」再试。';
   return '';
 }
@@ -935,7 +945,7 @@ async function loadList() {
     const page = await fetchIllustPage();
     if (seq !== reqSeq) return;
     S.loading = false;
-    const items = applyR18(page.items);
+    const items = applyAge(page.items);
     S.list = items;
     if (!items.length) renderEmpty(emptyText(), emptyHint());
     else renderCards(items);
@@ -1152,7 +1162,6 @@ function detailHtml(item) {
   const authorAttr = item.user ? ` data-uid="${item.user.id}" data-uname="${esc(author)}"` : '';
   const desc = (item.caption || '').replace(/<[^>]+>/g, '').trim();
   const longDesc = desc.length > 120;
-  const saved = savedIds.has(String(item.id));
   return `
     <div class="px-modal-bg"><img alt="" /></div>
     <button class="px-modal-close" type="button" data-p="detail-close" aria-label="关闭">✕</button>
@@ -1181,7 +1190,13 @@ function detailHtml(item) {
       <div class="px-dacts">
         <button class="px-btn is-primary" type="button" data-p="read">开始阅读</button>
         <button class="px-btn${item.is_bookmarked ? ' is-on' : ''}" type="button" data-p="bookmark">${item.is_bookmarked ? '已收藏' : '收藏'}</button>
-        <button class="px-btn${saved ? ' is-on' : ''}" type="button" data-p="save"${saved ? ' disabled' : ''}>${saved ? '已保存到隐私书架' : '保存到隐私书架'}</button>
+        <div class="px-dsave" id="px-dsave">
+          <button class="px-btn" type="button" data-p="save">保存到隐私书架</button>
+          <div class="px-dsave-bar" hidden>
+            <span class="px-dsave-track"><i></i></span>
+            <em class="px-dsave-num"></em>
+          </div>
+        </div>
         <button class="px-btn" type="button" data-p="related">相关作品</button>
         ${item.type === 'ugoira' ? '<button class="px-btn" type="button" data-p="ugoira">动图 ZIP</button>' : ''}
       </div>
@@ -1207,6 +1222,7 @@ async function openDetail(id) {
     if (!item) throw new Error('作品不存在');
     S.detail = item;
     card.innerHTML = detailHtml(item);
+    syncSaveUI(); // 同一作品的任务还在跑时，直接接着显示进度
     const cover = imageOf(item);
     remoteImage(card.querySelector('.px-modal-bg img'), cover, imageHeaders(), 'p:' + item.id);
     remoteImage(card.querySelector('.px-dcover img'), cover, imageHeaders(), 'p:' + item.id);
@@ -1254,29 +1270,141 @@ function readDetail(start = 0) {
   });
 }
 
-/* 下载原图并写进隐私书架 */
+/* ---------- 保存到隐私书架：模块级任务，关弹窗 / 切页都不丢进度 ---------- */
 const MAX_SAVE_PAGES = 120;
+let dlSeq = 0; // 取消时自增，下载循环对不上就直接退出
 
-async function saveToLibrary(btn) {
+const dlKeyOf = (item) => (item ? 'pixiv:' + item.id : '');
+const dlRunning = () => S.dl.state === 'running' || S.dl.state === 'saving';
+
+function dlPercent() {
+  if (!S.dl.total) return 0;
+  return Math.max(0, Math.min(100, Math.round((S.dl.done / S.dl.total) * 100)));
+}
+
+/* 右下角浮条：只建一次挂在 body 上，切标签、关弹窗都看得到 */
+function ensureFloat() {
+  let el = document.getElementById('px-dl-float');
+  if (el) return el;
+  el = document.createElement('div');
+  el.id = 'px-dl-float';
+  el.className = 'px-dl-float';
+  el.hidden = true;
+  el.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-dl]');
+    if (!act) return;
+    if (act.dataset.dl === 'cancel') cancelDownload();
+    else if (act.dataset.dl === 'close') dismissFloat();
+  });
+  document.body.appendChild(el);
+  return el;
+}
+
+function dlStateText() {
+  if (S.dl.state === 'done') return '已保存到隐私书架';
+  if (S.dl.state === 'error') return S.dl.error || '保存失败';
+  const prefix = S.dl.state === 'saving' ? '写入书架 ' : '下载中 ';
+  return prefix + S.dl.done + '/' + S.dl.total + ' · ' + dlPercent() + '%';
+}
+
+function renderFloat() {
+  const el = ensureFloat();
+  if (S.dl.state === 'idle') { el.hidden = true; return; }
+  const pct = dlPercent();
+  const icon = S.dl.state === 'done' ? '✓' : (S.dl.state === 'error' ? '!' : '↓');
+  el.hidden = false;
+  el.dataset.state = S.dl.state;
+  el.innerHTML =
+    '<div class="px-dl-head">'
+    + '<span class="px-dl-ico">' + icon + '</span>'
+    + '<span class="px-dl-title">' + esc(S.dl.title || 'Pixiv 作品') + '</span>'
+    + (S.dl.state === 'running'
+      ? '<button class="px-dl-x" type="button" data-dl="cancel">取消</button>'
+      : '<button class="px-dl-x" type="button" data-dl="close" aria-label="关闭">✕</button>')
+    + '</div>'
+    + '<div class="px-dl-state">' + esc(dlStateText()) + '</div>'
+    + (S.dl.state === 'done' ? '' : '<div class="px-dl-bar"><i style="width:' + pct + '%"></i></div>');
+}
+
+/* 详情里的按钮 + 细进度条 */
+function syncSaveUI() {
+  const box = qs('#px-dsave');
+  if (!box) return;
+  const btn = box.querySelector('[data-p="save"]');
+  const bar = box.querySelector('.px-dsave-bar');
+  if (!btn) return;
   const item = S.detail;
-  if (!item || btn.dataset.busy === '1') return;
-  btn.dataset.busy = '1';
-  btn.disabled = true;
-  const label = btn.textContent;
+  const same = !!item && S.dl.key === dlKeyOf(item);
+  const running = same && dlRunning();
+  const done = !!item && (savedIds.has(String(item.id)) || (same && S.dl.state === 'done'));
+  btn.classList.toggle('is-done', done);
+  btn.classList.toggle('is-loading', running);
+  btn.disabled = done || running;
+  if (done) btn.textContent = '✓ 已存到隐私书架';
+  else if (running) btn.textContent = S.dl.state === 'saving' ? '写入书架…' : '保存中…';
+  else btn.textContent = '保存到隐私书架';
+  if (bar) {
+    bar.hidden = !running;
+    if (running) {
+      const pct = dlPercent();
+      const fill = bar.querySelector('i');
+      const num = bar.querySelector('.px-dsave-num');
+      if (fill) fill.style.width = pct + '%';
+      if (num) num.textContent = S.dl.done + '/' + S.dl.total + ' · ' + pct + '%';
+    }
+  }
+}
+
+function renderDl() {
+  renderFloat();
+  syncSaveUI();
+}
+
+function dismissFloat() {
+  S.dl.state = 'idle';
+  S.dl.key = '';
+  S.dl.done = 0;
+  S.dl.total = 0;
+  renderDl();
+}
+
+/* 只有浮条上的取消会中止任务，已下载的页直接丢弃 */
+function cancelDownload() {
+  if (S.dl.state !== 'running') return;
+  dlSeq++;
+  dismissFloat();
+  toast('已取消保存，本次下载的内容已丢弃', 1800);
+}
+
+async function startDownload(item) {
+  if (!item) return;
+  const key = dlKeyOf(item);
+  if (dlRunning()) {
+    if (S.dl.key === key) return; // 同一作品：沿用当前进度，不重开
+    toast('还有一个作品在保存，先等它完成或取消');
+    return;
+  }
   const urls = pagesOf(item);
+  if (!urls.length) { toast('这个作品没有可下载的页面'); return; }
+  const total = Math.min(urls.length, MAX_SAVE_PAGES);
+  S.dl = { key, title: item.title || 'Pixiv 作品', done: 0, total, state: 'running', error: '' };
+  const seq = ++dlSeq;
+  renderDl();
+  if (urls.length > MAX_SAVE_PAGES) toast(`最多保存 ${MAX_SAVE_PAGES} 页，本次只存前 ${MAX_SAVE_PAGES} 页`, 2600);
   try {
-    if (!urls.length) throw new Error('这个作品没有可下载的页面');
-    const limit = Math.min(urls.length, MAX_SAVE_PAGES);
-    if (urls.length > MAX_SAVE_PAGES) toast(`最多保存 ${MAX_SAVE_PAGES} 页，本次只存前 ${MAX_SAVE_PAGES} 页`, 2600);
     const blobs = [];
-    for (let i = 0; i < limit; i++) {
-      btn.textContent = `下载中 ${i + 1}/${limit}`;
+    for (let i = 0; i < total; i++) {
+      if (seq !== dlSeq) return;
       const res = await netRequest(urls[i], { headers: imageHeaders(), timeout: 60000 });
+      if (seq !== dlSeq) return;
       if (!res.ok) throw new Error('第 ' + (i + 1) + ' 页下载失败：HTTP ' + res.status);
       const type = res.headers['content-type'] || 'image/jpeg';
       blobs.push(new Blob([await res.arrayBuffer()], { type }));
+      S.dl.done = i + 1;
+      renderDl();
     }
-    btn.textContent = '写入书架…';
+    S.dl.state = 'saving';
+    renderDl();
     await importRemoteComic({
       title: item.title || '',
       author: (item.user && item.user.name) || '',
@@ -1285,20 +1413,34 @@ async function saveToLibrary(btn) {
       publishedAt: (item.create_date || '').slice(0, 10),
       images: blobs,
       cover: blobs[0],
-      onProgress: (i, n) => { btn.textContent = `写入书架 ${i}/${n}`; },
+      onProgress: (i, n) => {
+        if (seq !== dlSeq) return;
+        S.dl.done = i;
+        S.dl.total = n;
+        renderDl();
+      },
     });
     await refresh();
     savedIds.add(String(item.id));
-    item.saved = true;
-    btn.classList.add('is-on');
-    btn.textContent = '已保存到隐私书架';
+    S.dl.state = 'done';
+    S.dl.done = S.dl.total;
+    renderDl();
     toast('已保存到隐私书架', 2000);
   } catch (err) {
-    btn.disabled = false;
-    btn.dataset.busy = '';
-    btn.textContent = label;
-    toast((err && err.message) || String(err));
+    if (seq !== dlSeq) return;
+    S.dl.state = 'error';
+    S.dl.error = (err && err.message) || String(err);
+    renderDl();
+    toast(S.dl.error);
   }
+}
+
+function saveToLibrary(btn) {
+  const item = S.detail;
+  if (!item) return;
+  if (dlRunning() && S.dl.key === dlKeyOf(item)) return;
+  if (btn) btn.disabled = true;
+  startDownload(item);
 }
 
 async function toggleBookmark(btn) {

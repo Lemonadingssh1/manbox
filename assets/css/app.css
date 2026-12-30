@@ -1745,6 +1745,49 @@ select.csel-native { display: none !important; }
   background: var(--surface);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
+/* 六格密码：一格一位，输满自动提交，错了整排变红抖动 */
+.pin-boxes {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 14px;
+}
+#privacy-pass-dlg .pin-box,
+#privacy-pass-dlg input.pin-box {
+  width: 46px;
+  min-width: 46px;
+  height: 56px;
+  padding: 0;
+  text-align: center;
+  border: 1px solid var(--stroke-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1;
+  caret-color: var(--accent);
+  transition: border-color .18s var(--ease), box-shadow .18s var(--ease), background-color .18s var(--ease);
+}
+#privacy-pass-dlg .pin-box:focus,
+#privacy-pass-dlg input.pin-box:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+#privacy-pass-dlg .pin-boxes.is-error .pin-box {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px rgba(196, 43, 28, .14);
+  animation: pin-shake .42s var(--ease);
+}
+.pin-confirm { margin-top: 10px; }
+@media (max-width: 460px) {
+  .pin-boxes { gap: 6px; }
+  #privacy-pass-dlg .pin-box,
+  #privacy-pass-dlg input.pin-box { width: 40px; min-width: 40px; height: 50px; font-size: 21px; }
+}
 .pin-field input.is-shake { animation: pin-shake .4s var(--ease); }
 @keyframes pin-shake {
   0%, 100% { transform: translateX(0); }

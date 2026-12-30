@@ -67,6 +67,7 @@ const S = {
   downloads: [],
   favorites: { jm: [], bika: [] },
   detail: null,
+  dl: null,
   quick: '',
   category: '',
   board: 'day',
@@ -528,7 +529,7 @@ function cardHtml(item) {
   const src = item.source || S.source || (S.tab.indexOf('fav-') === 0 ? favSource() : '');
   const tags = tagsOf(item).slice(0, 3);
   return '<article class="cx-card" role="button" tabindex="0" data-act="open" data-id="' + esc(item.id) + '" data-src="' + esc(src) + '">'
-    + '<div class="cx-cover"><img alt="" loading="lazy" /><span class="cx-badge">' + esc(sourceTitle(src)) + '</span></div>'
+    + '<div class="cx-cover"><img alt="" loading="lazy" /><span class="cx-cover-spin" aria-hidden="true"></span><span class="cx-badge">' + esc(sourceTitle(src)) + '</span></div>'
     + '<div class="cx-card-txt"><b>' + esc(item.title || '未命名') + '</b>'
     + (tags.length
       ? '<div class="cx-tagrow">' + tags.map((t) => '<span class="cx-tag">' + esc(t) + '</span>').join('') + '</div>'
@@ -756,7 +757,7 @@ async function openDetail(source, id) {
         <div class="cx-dacts">
           ${chapters.length ? '<button class="cx-btn is-primary" type="button" data-act="read-first">开始阅读</button>' : ''}
           ${lastRead ? '<button class="cx-btn" type="button" data-act="read-last">继续阅读' + (readLabel ? ' · ' + esc(readLabel) : '') + '</button>' : ''}
-          ${chapters.length ? '<button class="cx-btn" type="button" data-act="save-private">保存到隐私书架</button>' : ''}
+          ${chapters.length ? '<span class="cx-save"><button class="cx-btn" type="button" data-act="save-private">保存到隐私书架</button><span class="cx-save-bar" hidden><span class="cx-save-track"><i></i></span><em class="cx-save-txt"></em></span></span>' : ''}
           <button class="cx-btn${isLib ? ' is-on' : ''}" type="button" data-act="library">${isLib ? '移出书库' : '加入书库'}</button>
           ${canFavorite ? '<button class="cx-btn' + (fav ? ' is-on' : '') + '" type="button" data-act="favorite">' + (fav ? '已收藏' : '收藏') + '</button>' : ''}
         </div>
@@ -770,6 +771,7 @@ async function openDetail(source, id) {
     const cover = coverSrc(source, comic.cover);
     remoteImage(card.querySelector('.cx-dcover img'), cover, authHeaders(), 'c:' + source + ':' + id);
     remoteImage(card.querySelector('.cx-modal-bg img'), cover, authHeaders(), 'c:' + source + ':' + id);
+    paintShelfTask();
   } catch (err) {
     card._ctx = null;
     card.innerHTML = '<button class="cx-modal-close" type="button" data-act="close-detail" aria-label="关闭">' + ICO.close + '</button>'
@@ -783,6 +785,7 @@ function closeDetail() {
   if (modal) modal.hidden = true;
   if (card) { card._ctx = null; card.innerHTML = ''; }
   S.detail = null;
+  paintShelfTask();
 }
 
 function toggleDesc(btn) {
@@ -825,8 +828,9 @@ async function toggleFavorite(btn) {
   }
 }
 
-/* ---------- 保存到隐私书架 ---------- */
+/* ---------- 保存到隐私书架（模块级任务：关弹窗 / 切标签都不中断） ---------- */
 const SAVE_PAGE_LIMIT = 200;
+const DL_CANCELED = { canceled: true };
 
 /* 各图源的时间字段叫法不一样，取到哪个用哪个 */
 function publishedAtOf(comic) {
@@ -835,67 +839,217 @@ function publishedAtOf(comic) {
   return raw ? String(raw).slice(0, 32) : '';
 }
 
-/* 逐章取图 → 逐张下载成 Blob → library.js 统一清洗标题 / 标签并存进隐私空间 */
-async function saveToPrivateShelf(btn) {
+/* 任务视图：详情按钮、行内细进度条、浮条共用这一份计算 */
+function shelfView(task) {
+  if (!task) return { btn: '保存到隐私书架', disabled: false, bar: false, pct: 0, floatText: '' };
+  const total = task.total || 0;
+  const done = task.done || 0;
+  const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  if (task.state === 'done') return { btn: '已存到隐私书架', disabled: true, bar: true, done: true, pct: 100, floatText: '已完成' };
+  if (task.state === 'error') return { btn: '保存到隐私书架', disabled: false, bar: false, pct: 0, floatText: '失败：' + (task.error || '') };
+  if (task.state === 'canceled') return { btn: '保存到隐私书架', disabled: false, bar: false, pct: 0, floatText: '已取消' };
+  if (task.state === 'preparing') return { btn: '准备中…', disabled: true, bar: true, prep: true, pct: 0, floatText: '正在读取章节…' };
+  if (task.state === 'writing') return { btn: '写入书架…', disabled: true, bar: true, pct: 100, floatText: '写入书架…' };
+  return { btn: '下载中 ' + done + '/' + total, disabled: true, bar: true, pct: pct, floatText: done + '/' + total + ' · ' + pct + '%' };
+}
+
+function taskRunning(task) {
+  return !!task && (task.state === 'preparing' || task.state === 'running' || task.state === 'writing');
+}
+
+/* 详情里的按钮 + 细进度条：只改文案和宽度，结构不动 */
+function paintShelfInline() {
+  const btn = document.querySelector('#cx-detail [data-act="save-private"]');
+  if (!btn) return;
+  const ctx = detailCtx();
+  const key = ctx ? ctx.source + ':' + String(ctx.id) : '';
+  const task = S.dl && S.dl.key === key ? S.dl : null;
+  const view = shelfView(task);
+  const bar = btn.parentNode ? btn.parentNode.querySelector('.cx-save-bar') : null;
+  btn.disabled = !!view.disabled;
+  btn.textContent = view.btn;
+  btn.classList.toggle('is-on', !!view.done);
+  if (!bar) return;
+  bar.hidden = !view.bar;
+  bar.classList.toggle('is-done', !!view.done);
+  bar.classList.toggle('is-prep', !!view.prep);
+  const fill = bar.querySelector('i');
+  const txt = bar.querySelector('.cx-save-txt');
+  if (fill) fill.style.width = (view.pct || 0) + '%';
+  if (txt) txt.textContent = view.done ? '✓ 已保存' : (view.prep ? '准备中…' : view.floatText);
+}
+
+/* 全局浮条：挂在 body 上，切标签 / 关弹窗都还在 */
+function ensureDlFloat() {
+  let el = document.getElementById('cx-dl-float');
+  if (el) return el;
+  el = document.createElement('div');
+  el.id = 'cx-dl-float';
+  el.className = 'cx-dl-float';
+  el.hidden = true;
+  el.addEventListener('click', (e) => {
+    const hit = e.target.closest('[data-cx-dl]');
+    if (!hit) return;
+    if (hit.dataset.cxDl === 'cancel') cancelShelfTask();
+    else if (hit.dataset.cxDl === 'close') {
+      if (S.dl) S.dl.dismissed = true;
+      paintDlFloat();
+    }
+  });
+  document.body.appendChild(el);
+  return el;
+}
+
+function paintDlFloat() {
+  const task = S.dl;
+  const existing = document.getElementById('cx-dl-float');
+  const modal = document.getElementById('cx-detail');
+  // 详情开着时用弹窗里的行内进度条，浮条让位，免得压在弹窗上
+  if (!task || task.dismissed || (modal && !modal.hidden)) {
+    if (existing) existing.hidden = true;
+    return;
+  }
+  const el = existing || ensureDlFloat();
+  const view = shelfView(task);
+  const running = taskRunning(task);
+  const mode = running ? 'run' : 'end';
+  el.hidden = false;
+  if (el.dataset.mode !== mode || !el.firstChild) {
+    el.dataset.mode = mode;
+    el.innerHTML = '<div class="cx-dl-head"><b></b></div>'
+      + '<div class="cx-dl-track"><i></i></div>'
+      + '<div class="cx-dl-foot"><em></em>'
+      + (running
+        ? '<button class="cx-dl-btn" type="button" data-cx-dl="cancel">取消</button>'
+        : '<button class="cx-dl-btn is-quiet" type="button" data-cx-dl="close" aria-label="关闭"></button>')
+      + '</div>';
+    const closeBtn = el.querySelector('[data-cx-dl="close"]');
+    if (closeBtn) closeBtn.innerHTML = ICO.close;
+  }
+  el.querySelector('.cx-dl-head b').textContent = task.title || '未命名漫画';
+  const track = el.querySelector('.cx-dl-track');
+  track.classList.toggle('is-done', !!view.done);
+  track.querySelector('i').style.width = (view.pct || 0) + '%';
+  el.querySelector('.cx-dl-foot em').textContent = view.floatText;
+}
+
+function paintShelfTask() {
+  paintShelfInline();
+  paintDlFloat();
+}
+
+function cancelShelfTask() {
+  const task = S.dl;
+  if (!task || !taskRunning(task)) return;
+  task.aborted = true;
+  task.state = 'canceled';
+  task.done = 0;
+  paintShelfTask();
+  toast('已取消保存', 2000);
+}
+
+function handleSaveClick() {
   const ctx = detailCtx();
   if (!ctx) return;
-  if (btn.dataset.busy === '1' || btn.dataset.done === '1') return;
-  const chapters = ctx.chapters || [];
-  if (!chapters.length) { toast('这一本还没有章节'); return; }
-  btn.dataset.busy = '1';
-  btn.disabled = true;
-  const blobs = [];
-  let limitHit = false;
-  let failed = 0;
+  const key = ctx.source + ':' + String(ctx.id);
+  const task = S.dl;
+  if (task && task.key === key && taskRunning(task)) { paintShelfTask(); return; }
+  if (task && taskRunning(task)) { toast('已有保存任务在进行，先等它完成或取消', 2400); return; }
+  if (!ctx.chapters || !ctx.chapters.length) { toast('这一本还没有章节'); return; }
+  startShelfSave(ctx.source, ctx.comic, ctx.chapters);
+}
+
+function startShelfSave(source, comic, chapters) {
+  S.dl = {
+    key: source + ':' + String(comic.id),
+    title: comic.title || '',
+    done: 0,
+    total: 0,
+    state: 'preparing',
+    aborted: false,
+    failed: 0,
+    dismissed: false,
+    source: source,
+    comic: comic,
+    chapters: chapters,
+  };
+  paintShelfTask();
+  runShelfSave(S.dl);
+}
+
+async function runShelfSave(task) {
   try {
-    for (let i = 0; i < chapters.length; i++) {
-      if (blobs.length >= SAVE_PAGE_LIMIT) { limitHit = true; break; }
-      btn.textContent = '下载中 ' + (i + 1) + '/' + chapters.length;
-      const data = await api('/api/chapter/' + encodeURIComponent(ctx.source) + '/' + encodeURIComponent(ctx.id)
-        + '/' + encodeURIComponent(chapters[i].id));
+    /* 1) 先收齐各章图片地址，顺便算出总页数（200 页上限） */
+    const urls = [];
+    let limitHit = false;
+    for (let i = 0; i < task.chapters.length; i++) {
+      if (task.aborted) throw DL_CANCELED;
+      const data = await api('/api/chapter/' + encodeURIComponent(task.source) + '/' + encodeURIComponent(task.comic.id)
+        + '/' + encodeURIComponent(task.chapters[i].id));
       const paths = Array.isArray(data && data.images) ? data.images : [];
       for (let j = 0; j < paths.length; j++) {
-        if (blobs.length >= SAVE_PAGE_LIMIT) { limitHit = true; break; }
-        const url = /^https?:/i.test(paths[j]) ? paths[j] : base() + paths[j];
-        try {
-          const res = await netRequest(url, { headers: authHeaders(), timeout: 45000 });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          const type = (res.headers && res.headers['content-type']) || 'image/jpeg';
-          blobs.push(new Blob([await res.arrayBuffer()], { type: type }));
-        } catch (err) {
-          failed += 1; // 单页失败先跳过，最后一起提示
-        }
+        if (urls.length >= SAVE_PAGE_LIMIT) { limitHit = true; break; }
+        urls.push(/^https?:/i.test(paths[j]) ? paths[j] : base() + paths[j]);
       }
+      if (limitHit) break;
     }
+    if (!urls.length) throw new Error('没有拿到章节图片');
+    task.total = urls.length;
+    task.state = 'running';
+    paintShelfTask();
+    /* 2) 逐张下载；单页失败跳过，取消就立刻中断 */
+    const blobs = [];
+    for (let i = 0; i < urls.length; i++) {
+      if (task.aborted) throw DL_CANCELED;
+      try {
+        const res = await netRequest(urls[i], { headers: authHeaders(), timeout: 45000 });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const type = (res.headers && res.headers['content-type']) || 'image/jpeg';
+        blobs.push(new Blob([await res.arrayBuffer()], { type: type }));
+      } catch (err) {
+        if (task.aborted) throw DL_CANCELED;
+        task.failed += 1;
+      }
+      task.done = i + 1;
+      paintShelfTask();
+    }
+    if (task.aborted) throw DL_CANCELED;
     if (!blobs.length) throw new Error('没有下载到图片');
-    btn.textContent = '写入书架…';
+    /* 3) 交给 library.js 清洗元数据并写进隐私空间 */
+    task.state = 'writing';
+    paintShelfTask();
     await importRemoteComic({
-      title: ctx.comic.title || '',
-      author: ctx.comic.author || '',
-      tags: tagsOf(ctx.comic),
-      desc: ctx.comic.description || '',
-      publishedAt: publishedAtOf(ctx.comic),
+      title: task.comic.title || '',
+      author: task.comic.author || '',
+      tags: tagsOf(task.comic),
+      desc: task.comic.description || '',
+      publishedAt: publishedAtOf(task.comic),
       images: blobs,
       cover: blobs[0],
-      onProgress: (i, n) => { btn.textContent = '写入书架 ' + i + '/' + n; },
+      onProgress: (i, n) => { task.total = n; task.done = i; paintShelfTask(); },
     });
     await refresh();
-    btn.dataset.busy = '';
-    btn.dataset.done = '1';
-    btn.textContent = '已存到隐私书架';
-    btn.classList.add('is-on');
+    task.state = 'done';
+    task.done = task.total;
+    paintShelfTask();
     let msg = '已保存到隐私书架';
     if (limitHit) msg += '（超过 ' + SAVE_PAGE_LIMIT + ' 页，只存了前 ' + SAVE_PAGE_LIMIT + ' 页）';
-    else if (failed) msg += '（' + failed + ' 页下载失败已跳过）';
+    else if (task.failed) msg += '（' + task.failed + ' 页下载失败已跳过）';
     toast(msg, 3200);
     if (!document.body.classList.contains('privacy-space')) {
       setTimeout(() => toast('已放进隐私空间书架，退出后去隐私空间查看', 3600), 1600);
     }
   } catch (err) {
-    btn.dataset.busy = '';
-    btn.disabled = false;
-    btn.textContent = '保存到隐私书架';
-    toast(errText(err), 3000);
+    if (err === DL_CANCELED || task.state === 'canceled') {
+      task.state = 'canceled';
+      task.done = 0;
+      paintShelfTask();
+      return;
+    }
+    task.state = 'error';
+    task.error = errText(err);
+    paintShelfTask();
+    toast(task.error, 3000);
   }
 }
 
@@ -1358,7 +1512,7 @@ function onClick(e) {
   if (act === 'desc') return toggleDesc(hit);
   if (act === 'library') return toggleLibrary(hit);
   if (act === 'favorite') return toggleFavorite(hit);
-  if (act === 'save-private') return saveToPrivateShelf(hit);
+  if (act === 'save-private') return handleSaveClick(hit);
   if (act === 'read-first') {
     const ctx = detailCtx();
     if (!ctx || !ctx.chapters.length) return;

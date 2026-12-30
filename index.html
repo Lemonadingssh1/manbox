@@ -234,7 +234,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.6.3 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.6.4 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -841,7 +841,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.6.3</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.6.4</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / macOS / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
@@ -1243,11 +1243,9 @@
       <span class="confirm-kicker">PRIVATE SPACE</span>
       <h3 id="privacy-pass-title">隐私空间</h3>
       <p id="privacy-pass-sub">输入六位数字密码。</p>
-      <div class="pin-field">
-        <input id="privacy-pass-1" type="password" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" aria-label="六位密码" placeholder="输入六位数字" data-i18n-ph="private.pinPh" />
-      </div>
-      <div class="pin-field" id="privacy-pass-confirm-wrap" hidden>
-        <input id="privacy-pass-2" type="password" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" aria-label="再输一次密码" placeholder="再输一次" data-i18n-ph="private.pinAgain" />
+      <div class="pin-boxes" id="privacy-pass-1" role="group" aria-label="六位密码" data-len="6"></div>
+      <div class="pin-field pin-confirm" id="privacy-pass-confirm-wrap" hidden>
+        <div class="pin-boxes" id="privacy-pass-2" role="group" aria-label="再输一次密码" data-len="6"></div>
       </div>
       <p class="hint" id="privacy-pass-hint"></p>
       <div class="confirm-actions">

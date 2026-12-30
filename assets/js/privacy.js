@@ -107,25 +107,142 @@ function setPassVisible(open) {
   }
 }
 
+/* ---------- 六格密码 ---------- */
+const PIN_LEN = 6;
+const pinGroups = { 1: [], 2: [] };
+let pinSubmitting = false;
+
+function buildPin(groupId, slot) {
+  const host = passNode(groupId);
+  if (!host) return [];
+  if (pinGroups[slot].length === 6) return pinGroups[slot];
+  host.innerHTML = '';
+  const inputs = [];
+  for (let i = 0; i < PIN_LEN; i++) {
+    const el = document.createElement('input');
+    el.type = 'password';
+    el.inputMode = 'numeric';
+    el.autocomplete = 'off';
+    el.maxLength = 1;
+    el.className = 'pin-box';
+    el.setAttribute('aria-label', '第 ' + (i + 1) + ' 位数字');
+    host.appendChild(el);
+    inputs.push(el);
+  }
+  pinGroups[slot] = inputs;
+  inputs.forEach((el, i) => bindPinInput(host, inputs, el, i));
+  return inputs;
+}
+
+function pinValue(slot) {
+  return (pinGroups[slot] || []).map((el) => el.value).join('');
+}
+
+function clearPin(slot) {
+  (pinGroups[slot] || []).forEach((el) => { el.value = ''; });
+}
+
+function focusPin(slot, index = 0) {
+  const list = pinGroups[slot] || [];
+  const el = list[Math.max(0, Math.min(index, list.length - 1))];
+  if (el) { try { el.focus(); } catch (e) { /* 忽略 */ } }
+}
+
+function setPinError(on) {
+  ['privacy-pass-1', 'privacy-pass-2'].forEach((id) => {
+    const host = passNode(id);
+    if (!host) return;
+    host.classList.toggle('is-error', !!on);
+  });
+}
+
+function fillPin(slot, digits) {
+  const list = pinGroups[slot] || [];
+  const chars = String(digits || '').replace(/\D/g, '').slice(0, PIN_LEN).split('');
+  chars.forEach((c, i) => { if (list[i]) list[i].value = c; });
+  if (chars.length) focusPin(slot, Math.min(chars.length, PIN_LEN - 1));
+}
+
+function bindPinInput(host, list, el, index) {
+  el.addEventListener('input', () => {
+    const raw = el.value.replace(/\D/g, '');
+    if (!raw) { el.value = ''; updatePinButton(); return; }
+    // 一次贴进多位：往后铺开
+    if (raw.length > 1) {
+      fillPin(host.id === 'privacy-pass-2' ? 2 : 1, raw);
+      updatePinButton();
+      maybeAutoSubmit();
+      return;
+    }
+    el.value = raw.slice(-1);
+    if (index < PIN_LEN - 1) focusPin(host.id === 'privacy-pass-2' ? 2 : 1, index + 1);
+    updatePinButton();
+    maybeAutoSubmit();
+  });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Backspace' && !el.value && index > 0) {
+      e.preventDefault();
+      const prev = list[index - 1];
+      if (prev) { prev.value = ''; prev.focus(); }
+    }
+    if (e.key === 'ArrowLeft' && index > 0) { e.preventDefault(); list[index - 1].focus(); }
+    if (e.key === 'ArrowRight' && index < PIN_LEN - 1) { e.preventDefault(); list[index + 1].focus(); }
+    if (e.key === 'Enter') { e.preventDefault(); submitPin(); }
+  });
+  el.addEventListener('paste', (e) => {
+    const text = (e.clipboardData || window.clipboardData).getData('text');
+    if (!text) return;
+    e.preventDefault();
+    fillPin(host.id === 'privacy-pass-2' ? 2 : 1, text);
+    updatePinButton();
+    maybeAutoSubmit();
+  });
+  el.addEventListener('focus', () => { try { el.select(); } catch (e) { /* 忽略 */ } });
+}
+
+function updatePinButton() {
+  const btn = passNode('privacy-pass-ok');
+  if (!btn) return;
+  const one = pinValue(1).length === PIN_LEN;
+  const two = passMode !== 'setup' || pinValue(2).length === PIN_LEN;
+  btn.disabled = !(one && two) || pinSubmitting;
+}
+
+let autoTimer = 0;
+function maybeAutoSubmit() {
+  clearTimeout(autoTimer);
+  const one = pinValue(1).length === PIN_LEN;
+  const two = pinValue(2).length === PIN_LEN;
+  if (passMode === 'setup') {
+    // 第一排输满就跳到确认排，两排都满再自动提交
+    if (one && !two) { setTimeout(() => focusPin(2, 0), 40); return; }
+    if (!(one && two)) return;
+  } else if (!one) {
+    return;
+  }
+  autoTimer = setTimeout(() => submitPin(), 140);
+}
+
 function finishPass(value) {
   const resolve = passResolve;
   passResolve = null;
   setPassVisible(false);
-  passNode('privacy-pass-1').value = '';
-  passNode('privacy-pass-2').value = '';
+  clearPin(1);
+  clearPin(2);
+  setPinError(false);
+  pinSubmitting = false;
   if (resolve) resolve(value);
 }
 
 function passError(text) {
   const hint = passNode('privacy-pass-hint');
   if (hint) hint.textContent = text || '';
-  const first = passNode('privacy-pass-1');
-  if (first) {
-    first.classList.add('is-shake');
-    setTimeout(() => first.classList.remove('is-shake'), 420);
-    first.focus();
-    first.select();
-  }
+  setPinError(true);
+  clearPin(1);
+  clearPin(2);
+  focusPin(1, 0);
+  setTimeout(() => setPinError(false), 520);
+  updatePinButton();
 }
 
 function openPin({ mode = 'verify', title = '', sub = '' }) {
@@ -140,62 +257,61 @@ function openPin({ mode = 'verify', title = '', sub = '' }) {
     passNode('privacy-pass-sub').textContent = passSub === passTitle ? '' : passSub;
     passNode('privacy-pass-sub').hidden = !passSub || passSub === passTitle;
     passNode('privacy-pass-hint').textContent = '';
-    passNode('privacy-pass-1').value = '';
-    passNode('privacy-pass-2').value = '';
-    passNode('privacy-pass-1').classList.remove('is-shake');
+    buildPin('privacy-pass-1', 1);
+    buildPin('privacy-pass-2', 2);
+    clearPin(1);
+    clearPin(2);
+    setPinError(false);
+    pinSubmitting = false;
     passNode('privacy-pass-confirm-wrap').hidden = mode !== 'setup';
     passNode('privacy-pass-ok').textContent = t(mode === 'setup' ? 'private.setup' : 'private.continue');
+    updatePinButton();
     setPassVisible(true);
-    setTimeout(() => passNode('privacy-pass-1')?.focus(), 60);
+    setTimeout(() => focusPin(1, 0), 60);
   });
 }
 
 async function submitPin() {
-  const one = passNode('privacy-pass-1').value.replace(/\D/g, '').slice(0, 6);
-  const two = passNode('privacy-pass-2').value.replace(/\D/g, '').slice(0, 6);
+  if (pinSubmitting) return;
+  const one = pinValue(1);
   if (!/^\d{6}$/.test(one)) {
     passError(t('private.pinSix'));
     return;
   }
-  if (passMode === 'setup') {
-    if (one !== two) {
-      passError(t('private.pinDiff'));
+  const two = pinValue(2);
+  if (passMode === 'setup' && !/^\d{6}$/.test(two)) {
+    passError(t('private.pinSix'));
+    return;
+  }
+  pinSubmitting = true;
+  updatePinButton();
+  try {
+    if (passMode === 'setup') {
+      if (one !== two) {
+        passError(t('private.pinDiff'));
+        return;
+      }
+      await savePassword(one);
+      finishPass(true);
       return;
     }
-    await savePassword(one);
+    const ok = await verifyPasswordValue(one);
+    if (!ok) {
+      passError(t('private.pinWrong'));
+      return;
+    }
     finishPass(true);
-    return;
+  } finally {
+    pinSubmitting = false;
+    if (passResolve) updatePinButton();
   }
-  const ok = await verifyPasswordValue(one);
-  if (!ok) {
-    passError(t('private.pinWrong'));
-    return;
-  }
-  finishPass(true);
 }
 
 export function bindPrivacyPass() {
   if (bindPrivacyPass.bound) return;
   bindPrivacyPass.bound = true;
-  const clean = (e) => {
-    const input = e.target;
-    if (!input || !input.id || !input.id.startsWith('privacy-pass-')) return;
-    const pos = input.selectionStart;
-    input.value = input.value.replace(/\D/g, '').slice(0, 6);
-    try { input.setSelectionRange(pos, pos); } catch (err) { /* 部分输入法不支持 */ }
-  };
-  passNode('privacy-pass-1')?.addEventListener('input', clean);
-  passNode('privacy-pass-2')?.addEventListener('input', clean);
-  passNode('privacy-pass-1')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      if (passMode === 'setup') passNode('privacy-pass-2')?.focus();
-      else submitPin();
-    }
-  });
-  passNode('privacy-pass-2')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); submitPin(); }
-  });
+  buildPin('privacy-pass-1', 1);
+  buildPin('privacy-pass-2', 2);
   passNode('privacy-pass-ok')?.addEventListener('click', submitPin);
   passNode('privacy-pass-cancel')?.addEventListener('click', () => finishPass(null));
   passNode('privacy-pass-scrim')?.addEventListener('click', () => finishPass(null));
