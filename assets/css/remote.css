@@ -1,7 +1,6 @@
-/* 隐藏入口（Comic / Pixiv）与远程看图 */
+/* 隐藏入口（Comic / Pixiv）与远程看图：只在隐私空间解锁后出现 */
 .secret-only { display: none !important; }
-body.secret-on .secret-only { display: inline-flex !important; }
-body.secret-on .nav-item.secret-only { display: flex !important; }
+body.secret-on.privacy-space .nav-item.secret-only { display: flex !important; }
 .nav-letter {
   width: 18px; height: 18px; flex: 0 0 auto;
   display: grid; place-items: center;
@@ -9,16 +8,6 @@ body.secret-on .nav-item.secret-only { display: flex !important; }
   font-size: 10px; font-weight: 700; font-style: normal;
   background: var(--accent-soft); color: var(--accent);
 }
-body.secret-on .page-actions.secret-only { display: flex !important; }
-.secret-pill {
-  padding: 7px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--stroke-strong);
-  color: var(--text-2);
-  font-size: 12px;
-  background: var(--surface);
-}
-.secret-pill:hover { color: var(--text); border-color: var(--accent); }
 #settings-title { cursor: default; user-select: none; }
 #settings-title.is-secret-tap { transform: translateY(1px); }
 

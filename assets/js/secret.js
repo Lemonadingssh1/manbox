@@ -32,6 +32,8 @@ export function bindSecretTap(el) {
   let count = 0;
   let timer = 0;
   el.addEventListener('click', () => {
+    // 只在隐私空间的设置里计数，普通书架里点多少下都不会有反应
+    if (!document.body.classList.contains('privacy-space')) { count = 0; return; }
     count += 1;
     clearTimeout(timer);
     timer = setTimeout(() => { count = 0; }, 800);

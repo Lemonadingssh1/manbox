@@ -155,7 +155,8 @@ function layoutSettingsCards() {
 
 function nav(view) {
   const content = $('.content');
-  if ((view === 'comic' || view === 'pixiv') && !secretUnlocked()) view = 'settings';
+  if ((view === 'comic' || view === 'pixiv')
+    && (!secretUnlocked() || !document.body.classList.contains('privacy-space'))) view = 'library';
   // 离开书架时记住位置，回来还停在原处
   if (currentView === 'library' && view !== 'library' && content) libraryScroll = content.scrollTop;
   currentView = view;
@@ -1146,9 +1147,6 @@ async function boot() {
   initBoss();
   await loadSecretState();
   bindSecretTap($('#settings-title'));
-  for (const [id, view] of [['open-comic', 'comic'], ['open-comic-settings', 'comic'], ['open-pixiv', 'pixiv'], ['open-pixiv-settings', 'pixiv']]) {
-    $(`#${id}`)?.addEventListener('click', () => nav(view));
-  }
   try {
     await initComicView();
     await initPixivView();
