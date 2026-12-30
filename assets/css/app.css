@@ -707,6 +707,12 @@ html[data-theme="dark"] .ic-moon { display: block; }
   gap: 1px;
   scrollbar-width: thin;
 }
+.tag-mode-legend {
+  margin: -2px 7px 5px;
+  font-size: 10px;
+  letter-spacing: .02em;
+  color: var(--text-3);
+}
 .tag-opt {
   display: flex;
   align-items: center;
@@ -730,12 +736,57 @@ html[data-theme="dark"] .ic-moon { display: block; }
   border: 1px solid var(--stroke-strong);
   background: transparent;
   color: transparent;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
 }
-.tag-box svg { width: 9px; height: 9px; }
 .tag-opt.is-on .tag-box {
   border-color: var(--accent);
   background: var(--accent);
   color: #fff;
+}
+.tag-opt.is-require .tag-box {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tag-opt.is-exclude .tag-box {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #fff;
+}
+.tag-opt.is-require { color: var(--text-1); }
+.tag-opt.is-exclude { color: var(--text-1); }
+
+/* 模糊筛选开关：贴在标签 / 作者筛选右边 */
+.fuzzy-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px 0 7px;
+  border: 1px solid var(--stroke);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 11.5px;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.fuzzy-toggle input.switch {
+  width: 28px;
+  height: 16px;
+}
+.fuzzy-toggle input.switch::after {
+  left: 3px;
+  width: 10px;
+  height: 10px;
+}
+.fuzzy-toggle input.switch:checked::after { transform: translate(12px, -50%); }
+.fuzzy-toggle:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--stroke));
+  color: var(--text-1);
 }
 .tag-name {
   flex: 1;
@@ -3601,11 +3652,15 @@ body.privacy-tags .dt-tags {
   .searchbox { flex: 1 1 140px; width: auto; }
   .btn-import { display: none; }
   .hero { margin: 0 0 18px; }
-  .lib-tools { gap: 6px; margin-bottom: 12px; }
+  .lib-tools { gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
   .sortsel-btn { height: 26px; font-size: 11.5px; padding: 0 6px 0 8px; }
   .sortsel-pop { width: 158px; }
   .sort-dir { width: 26px; height: 26px; }
   .tag-trigger { height: 26px; padding: 0 8px; font-size: 11.5px; }
+  .fuzzy-toggle { height: 26px; padding: 0 7px 0 6px; font-size: 11px; gap: 5px; }
+  .fuzzy-toggle input.switch { width: 24px; height: 14px; }
+  .fuzzy-toggle input.switch::after { width: 8px; height: 8px; left: 3px; }
+  .fuzzy-toggle input.switch:checked::after { transform: translate(10px, -50%); }
   .tag-pop {
     width: min(78vw, 300px);
     max-height: min(52vh, 360px);

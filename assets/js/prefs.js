@@ -20,7 +20,15 @@ export const PREFS_DEFAULT = {
   // 书架排列与隐私
   sortBy: 'created',
   sortDir: 'desc',
+  // 标签 / 作者筛选：Filter=包含（✓），Require=必须（+），Exclude=排除（-）
   tagFilter: [],
+  tagRequire: [],
+  tagExclude: [],
+  authorFilter: [],
+  authorRequire: [],
+  authorExclude: [],
+  // 模糊筛选：标题、系列名里出现筛选词也算命中
+  filterFuzzy: true,
   privacyCover: false,
   privacyTitle: false,
   privacyTags: false,

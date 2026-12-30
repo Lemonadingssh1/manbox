@@ -471,14 +471,54 @@ function renderNavCount() {
   if (note) note.textContent = tf('common.books', { n: groups.length });
 }
 
+function filterLists(kind) {
+  const read = (suffix) => (prefs()[`${kind}${suffix}`] || []).filter(Boolean);
+  return { include: read('Filter'), require: read('Require'), exclude: read('Exclude') };
+}
+
+function filterMode(kind, name) {
+  const lists = filterLists(kind);
+  if (lists.include.includes(name)) return 'include';
+  if (lists.require.includes(name)) return 'require';
+  if (lists.exclude.includes(name)) return 'exclude';
+  return '';
+}
+
+function filterCount(lists) {
+  return lists.include.length + lists.require.length + lists.exclude.length;
+}
+
+/* 模糊匹配：标签 / 作者本身，以及标题、系列名里出现这几个字都算；
+   关掉模糊后回到精确匹配，也不再检查标题 */
+function filterTermMatch(c, term, kind) {
+  const raw = String(term || '').trim();
+  const q = raw.toLowerCase();
+  if (!q) return false;
+  if (!prefs().filterFuzzy) {
+    if (kind === 'tag') return (c && c.tags || []).some((tag) => String(tag || '').trim() === raw);
+    return String((c && c.author) || '').trim() === raw;
+  }
+  const title = [c && c.title, c && c.seriesTitle].filter(Boolean).join(' ').toLowerCase();
+  if (title.includes(q)) return true;
+  if (kind === 'tag') return (c && c.tags || []).some((tag) => String(tag || '').toLowerCase().includes(q));
+  return String((c && c.author) || '').toLowerCase().includes(q);
+}
+
+function passFilter(c, lists, kind) {
+  if (lists.exclude.some((term) => filterTermMatch(c, term, kind))) return false;
+  if (lists.require.some((term) => !filterTermMatch(c, term, kind))) return false;
+  if (lists.include.length && !lists.include.some((term) => filterTermMatch(c, term, kind))) return false;
+  return true;
+}
+
 function applyFilter({ soft = false } = {}) {
   const q = ($('#search')?.value || '').trim().toLowerCase();
   // 隐私模式隐藏标签时，筛选也一并停用，避免书架莫名其妙变空
-  const picked = prefs().privacyTags ? [] : (prefs().tagFilter || []).filter(Boolean);
-  const authors = (prefs().authorFilter || []).filter(Boolean);
+  const tags = prefs().privacyTags ? { include: [], require: [], exclude: [] } : filterLists('tag');
+  const authors = filterLists('author');
   const matched = comics.filter((c) => {
-    if (picked.length && !picked.some((t) => (c.tags || []).includes(t))) return false;
-    if (authors.length && !authors.includes(String(c.author || '').trim())) return false;
+    if (!passFilter(c, tags, 'tag')) return false;
+    if (!passFilter(c, authors, 'author')) return false;
     if (!q) return true;
     const hay = [c.title, c.author, c.seriesTitle, (c.tags || []).join(' '), c.serial, c.publishedAt].filter(Boolean).join(' ').toLowerCase();
     return hay.includes(q);
@@ -525,32 +565,28 @@ function applySoftFilter() {
 
 /* 只更新筛选弹层里的勾选状态与计数，不重建选项 */
 function paintFilterSelection() {
-  const tagSel = new Set(prefs().tagFilter || []);
-  $$('#tag-list .tag-opt').forEach((opt) => {
-    const on = tagSel.has(opt.dataset.tag);
-    opt.classList.toggle('is-on', on);
-    opt.setAttribute('aria-selected', on ? 'true' : 'false');
-  });
-  const tagCount = $('#tag-count');
-  if (tagCount) { tagCount.hidden = !tagSel.size; tagCount.textContent = String(tagSel.size); }
-  const tagTrigger = $('#tag-trigger');
-  if (tagTrigger) {
-    tagTrigger.classList.toggle('is-on', tagSel.size > 0);
-    tagTrigger.setAttribute('aria-label', tagSel.size ? tf('filter.selected', { n: tagSel.size }) : t('filter.tags'));
-  }
-  const authorSel = new Set(prefs().authorFilter || []);
-  $$('#author-list .tag-opt').forEach((opt) => {
-    const on = authorSel.has(opt.dataset.author);
-    opt.classList.toggle('is-on', on);
-    opt.setAttribute('aria-selected', on ? 'true' : 'false');
-  });
-  const authorCount = $('#author-count');
-  if (authorCount) { authorCount.hidden = !authorSel.size; authorCount.textContent = String(authorSel.size); }
-  const authorTrigger = $('#author-trigger');
-  if (authorTrigger) {
-    authorTrigger.classList.toggle('is-on', authorSel.size > 0);
-    authorTrigger.setAttribute('aria-label', authorSel.size ? tf('filter.selected', { n: authorSel.size }) : t('filter.author'));
-  }
+  const paint = (selector, kind, attr, countSel, triggerSel, idleLabel) => {
+    $$(selector).forEach((opt) => {
+      const mode = filterMode(kind, opt.dataset[attr]);
+      const mark = mode === 'include' ? '✓' : mode === 'require' ? '+' : mode === 'exclude' ? '-' : '';
+      opt.classList.toggle('is-on', mode === 'include');
+      opt.classList.toggle('is-require', mode === 'require');
+      opt.classList.toggle('is-exclude', mode === 'exclude');
+      opt.setAttribute('aria-selected', mode ? 'true' : 'false');
+      const box = opt.querySelector('.tag-box');
+      if (box) box.textContent = mark;
+    });
+    const n = filterCount(filterLists(kind));
+    const count = $(countSel);
+    if (count) { count.hidden = !n; count.textContent = String(n); }
+    const trigger = $(triggerSel);
+    if (trigger) {
+      trigger.classList.toggle('is-on', n > 0);
+      trigger.setAttribute('aria-label', n ? tf('filter.selected', { n }) : idleLabel);
+    }
+  };
+  paint('#tag-list .tag-opt', 'tag', 'tag', '#tag-count', '#tag-trigger', t('filter.tags'));
+  paint('#author-list .tag-opt', 'author', 'author', '#author-count', '#author-trigger', t('filter.author'));
 }
 
 /* 标签下拉：列出书库里所有标签，多选；选中的按使用次数排前面 */
@@ -563,32 +599,44 @@ function tagStats() {
   return [...counts.entries()].sort((a, b) => b[1] - a[1] || collator.compare(a[0], b[0]));
 }
 
+function filterMark(mode) {
+  return mode === 'include' ? '✓' : mode === 'require' ? '+' : mode === 'exclude' ? '-' : '';
+}
+
+function filterModeClass(mode) {
+  return mode === 'include' ? 'is-on' : mode === 'require' ? 'is-require' : mode === 'exclude' ? 'is-exclude' : '';
+}
+
 function renderTagPicker() {
   const picker = $('#tag-picker');
   const list = $('#tag-list');
   if (!picker || !list) return;
   const stats = tagStats();
-  const selected = new Set(prefs().tagFilter || []);
+  const lists = filterLists('tag');
+  const total = filterCount(lists);
   const visible = !prefs().privacyTags && stats.length > 0;
   picker.hidden = !visible;
   if (!visible) closeTagPop();
   const count = $('#tag-count');
   if (count) {
-    count.hidden = !selected.size;
-    count.textContent = String(selected.size);
+    count.hidden = !total;
+    count.textContent = String(total);
   }
   const trigger = $('#tag-trigger');
   if (trigger) {
-    trigger.classList.toggle('is-on', selected.size > 0);
-    trigger.setAttribute('aria-label', selected.size ? tf('filter.selected', { n: selected.size }) : t('filter.tags'));
+    trigger.classList.toggle('is-on', total > 0);
+    trigger.setAttribute('aria-label', total ? tf('filter.selected', { n: total }) : t('filter.tags'));
   }
   list.innerHTML = stats.length
-    ? stats.map(([name, n]) => `
-      <label class="tag-opt ${selected.has(name) ? 'is-on' : ''}" data-tag="${esc(name)}" role="option" tabindex="0" aria-selected="${selected.has(name)}">
-        <span class="tag-box" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none"><path d="m2.2 6.3 2.4 2.4 5-5.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    ? stats.map(([name, n]) => {
+      const mode = filterMode('tag', name);
+      return `
+      <label class="tag-opt ${filterModeClass(mode)}" data-tag="${esc(name)}" role="option" tabindex="0" aria-selected="${mode ? 'true' : 'false'}">
+        <span class="tag-box" aria-hidden="true">${filterMark(mode)}</span>
         <span class="tag-name">${esc(name)}</span>
         <em class="tag-num">${n}</em>
-      </label>`).join('')
+      </label>`;
+    }).join('')
     : `<p class="tag-empty">${esc(t('filter.empty'))}</p>`;
 }
 
@@ -640,26 +688,30 @@ function renderAuthorPicker() {
   const list = $('#author-list');
   if (!picker || !list) return;
   const stats = authorStats();
-  const selected = new Set(prefs().authorFilter || []);
+  const lists = filterLists('author');
+  const total = filterCount(lists);
   picker.hidden = !stats.length;
   if (!stats.length) closeAuthorPop();
   const count = $('#author-count');
   if (count) {
-    count.hidden = !selected.size;
-    count.textContent = String(selected.size);
+    count.hidden = !total;
+    count.textContent = String(total);
   }
   const trigger = $('#author-trigger');
   if (trigger) {
-    trigger.classList.toggle('is-on', selected.size > 0);
-    trigger.setAttribute('aria-label', selected.size ? tf('filter.selected', { n: selected.size }) : t('filter.author'));
+    trigger.classList.toggle('is-on', total > 0);
+    trigger.setAttribute('aria-label', total ? tf('filter.selected', { n: total }) : t('filter.author'));
   }
   list.innerHTML = stats.length
-    ? stats.map(([name, n]) => `
-      <label class="tag-opt ${selected.has(name) ? 'is-on' : ''}" data-author="${esc(name)}" role="option" tabindex="0" aria-selected="${selected.has(name)}">
-        <span class="tag-box" aria-hidden="true"><svg viewBox="0 0 12 12" fill="none"><path d="m2.2 6.3 2.4 2.4 5-5.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    ? stats.map(([name, n]) => {
+      const mode = filterMode('author', name);
+      return `
+      <label class="tag-opt ${filterModeClass(mode)}" data-author="${esc(name)}" role="option" tabindex="0" aria-selected="${mode ? 'true' : 'false'}">
+        <span class="tag-box" aria-hidden="true">${filterMark(mode)}</span>
         <span class="tag-name">${esc(name)}</span>
         <em class="tag-num">${n}</em>
-      </label>`).join('')
+      </label>`;
+    }).join('')
     : `<p class="tag-empty">${esc(t('filter.emptyAuthor'))}</p>`;
 }
 
@@ -680,11 +732,27 @@ function closeAuthorPop() {
   if (trigger) trigger.setAttribute('aria-expanded', 'false');
 }
 
-function toggleAuthor(name) {
-  const cur = [...(prefs().authorFilter || [])];
-  const next = cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name];
-  savePrefs({ authorFilter: next });
+/* 点一下循环：空 → ✓ 包含 → + 必须 → - 排除 → 空 */
+async function cycleFilter(kind, name) {
+  if (!name) return;
+  const lists = filterLists(kind);
+  const mode = filterMode(kind, name);
+  const next = mode === '' ? 'include' : mode === 'include' ? 'require' : mode === 'require' ? 'exclude' : '';
+  const strip = (arr) => arr.filter((x) => x !== name);
+  const patch = {
+    [`${kind}Filter`]: strip(lists.include),
+    [`${kind}Require`]: strip(lists.require),
+    [`${kind}Exclude`]: strip(lists.exclude),
+  };
+  if (next === 'include') patch[`${kind}Filter`].push(name);
+  if (next === 'require') patch[`${kind}Require`].push(name);
+  if (next === 'exclude') patch[`${kind}Exclude`].push(name);
+  await savePrefs(patch);
   applyFilter({ soft: true });
+}
+
+function toggleAuthor(name) {
+  cycleFilter('author', name);
 }
 
 /* 手机端排序下拉：自绘按钮 + 菜单，不再用系统 select */
@@ -755,10 +823,7 @@ function closeTagPop() {
 }
 
 function toggleTag(name) {
-  const cur = [...(prefs().tagFilter || [])];
-  const next = cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name];
-  savePrefs({ tagFilter: next });
-  applyFilter({ soft: true });
+  cycleFilter('tag', name);
 }
 
 function updateSortUi() {
@@ -1729,8 +1794,8 @@ async function saveDetail(id) {
   }
   // 只补这一张书架卡片：别的书不用跟着重绘，详情也保持原来的滚动位置
   const filteredNow = ($('#search')?.value || '').trim()
-    || (prefs().tagFilter || []).length
-    || (prefs().authorFilter || []).length;
+    || filterCount(filterLists('tag'))
+    || filterCount(filterLists('author'));
   if (filteredNow) {
     await syncLibraryData();
     applyFilter();
@@ -1820,10 +1885,16 @@ function bindSheet() {
       const search = $('#search');
       if (search) search.value = '';
       if (author) {
-        await savePrefs({ authorFilter: [author], tagFilter: [] });
+        await savePrefs({
+          authorFilter: [author], authorRequire: [], authorExclude: [],
+          tagFilter: [], tagRequire: [], tagExclude: [],
+        });
         toast(tf('filter.appliedAuthor', { name: author }), 2400);
       } else if (tag) {
-        await savePrefs({ tagFilter: [tag], authorFilter: [] });
+        await savePrefs({
+          tagFilter: [tag], tagRequire: [], tagExclude: [],
+          authorFilter: [], authorRequire: [], authorExclude: [],
+        });
         toast(tf('filter.appliedTag', { name: tag }), 2400);
       }
       applyFilter({ soft: true });
@@ -1993,6 +2064,16 @@ function bindToolbar() {
 
   $('#search').addEventListener('input', debounce(() => applyFilter({ soft: true }), 140));
 
+  // 模糊筛选：默认开，标题 / 系列名里出现筛选词也算命中
+  const fuzzy = $('#filter-fuzzy');
+  if (fuzzy) {
+    fuzzy.checked = prefs().filterFuzzy !== false;
+    fuzzy.addEventListener('change', () => {
+      savePrefs({ filterFuzzy: fuzzy.checked });
+      applyFilter({ soft: true });
+    });
+  }
+
   $('#lib-select-btn')?.addEventListener('click', () => setSelectMode(!selectMode));
   $('#lib-select-cancel')?.addEventListener('click', () => setSelectMode(false));
   $('#lib-select-move')?.addEventListener('click', moveSelected);
@@ -2031,7 +2112,7 @@ function bindToolbar() {
     toggleTag(row.dataset.tag);
   });
   $('#tag-clear')?.addEventListener('click', () => {
-    savePrefs({ tagFilter: [] });
+    savePrefs({ tagFilter: [], tagRequire: [], tagExclude: [] });
     applyFilter({ soft: true });
   });
   $('#author-trigger')?.addEventListener('click', () => {
@@ -2053,7 +2134,7 @@ function bindToolbar() {
     toggleAuthor(row.dataset.author);
   });
   $('#author-clear')?.addEventListener('click', () => {
-    savePrefs({ authorFilter: [] });
+    savePrefs({ authorFilter: [], authorRequire: [], authorExclude: [] });
     applyFilter({ soft: true });
   });
   $('#sort-veil')?.addEventListener('click', () => closeSortPop());
