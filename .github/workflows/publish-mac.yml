@@ -1,0 +1,32 @@
+name: publish-mac
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 产出 Manbox-macOS 的 desktop-build run id
+        required: true
+      tag:
+        description: 要上传到的 Release tag
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取 macOS 构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: Manbox-macOS
+          path: dist
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+      - name: 传到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ inputs.tag }}" dist/*.dmg --repo "${{ github.repository }}" --clobber
