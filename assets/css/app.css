@@ -2685,6 +2685,12 @@ body.is-electron .rd-top .rd-win { -webkit-app-region: no-drag; }
 .rd-page.fit-width .rd-zoom { width: 100%; max-height: none; }
 .rd-page.fit-width img { width: 100%; max-width: 100%; height: auto; max-height: none; }
 
+/* 远程视频页：铺满画面，保持比例 */
+.rd-video {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: contain; background: #000; z-index: 2;
+}
+
 /* 动图画布：盖在静帧上，换帧不闪白 */
 .rd-anim-canvas {
   position: absolute; inset: 0; width: 100%; height: 100%; display: block;

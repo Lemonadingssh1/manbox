@@ -248,6 +248,8 @@ export async function openRemoteReader(opts = {}) {
   REMOTE.animStarted = false;
   REMOTE.anim = opts.anim || null;
   REMOTE.works = opts.works || null;
+  /* 换作品时清掉上一件的页面节点与对象地址，否则会先看到上一张 */
+  dropURLs();
   const comic = {
     id,
     title: opts.title || '',
@@ -1198,6 +1200,11 @@ function preload(url) {
 function loadPage(page, idx) {
   if (page.dataset.loaded === '1') return;
   page.dataset.loaded = '1';
+  /* Booru 的视频条目：直接用 <video> 播放，不再当成图片解码 */
+  if (REMOTE.active && /\.(mp4|webm|m4v|mov)(\?|$)/i.test(String(REMOTE.images[idx] || ''))) {
+    loadRemoteVideo(page, idx);
+    return;
+  }
   pageURL(idx).then(async (url) => {
     const img = page.querySelector('img');
     if (!img) return;
@@ -1274,6 +1281,40 @@ function paintPageReady(page, img, idx) {
   }
   if (S.tr && S.trIdx === idx) paintOverlay(page, S.tr);
   if (!S.colorShown.has(idx)) maybeColorPage(page, img, idx).catch(() => {});
+}
+
+/* ---------- 远程视频：下载成 blob 后交给 <video> 循环播放 ---------- */
+async function loadRemoteVideo(page, idx) {
+  const zoom = page.querySelector('.rd-zoom');
+  if (!zoom) { renderMissing(page, idx); return; }
+  const busy = document.createElement('div');
+  busy.className = 'rd-anim-busy';
+  busy.innerHTML = '<i></i><em>视频加载中…</em>';
+  zoom.appendChild(busy);
+  try {
+    const res = await netRequest(REMOTE.images[idx], { headers: REMOTE.headers, timeout: 120000 });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const type = (res.headers && res.headers['content-type']) || 'video/mp4';
+    const url = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: type }));
+    if (!page.isConnected || !S.active) { URL.revokeObjectURL(url); busy.remove(); return; }
+    busy.remove();
+    S.urls.set(idx, { url: url, promise: Promise.resolve(url) });
+    const img = page.querySelector('img');
+    if (img) img.style.visibility = 'hidden';
+    const video = document.createElement('video');
+    video.className = 'rd-video';
+    video.autoplay = true;
+    video.loop = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.controls = true;
+    video.src = url;
+    zoom.appendChild(video);
+    page.classList.add('is-ready');
+  } catch (e) {
+    busy.remove();
+    renderMissing(page, idx);
+  }
 }
 
 /* ---------- 远程动图：静帧先垫着，帧全部解码后用 canvas 播放（换帧不闪白） ---------- */

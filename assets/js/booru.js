@@ -29,6 +29,9 @@ const SITES = [
   { key: 'e621', name: 'e621', type: 'e621', base: 'https://e621.net' },
   { key: 'e926', name: 'e926', type: 'e621', base: 'https://e926.net' },
   { key: 'floofgens', name: 'Floofgens', type: 'e621', base: 'https://floofgens.net' },
+  { key: 'sakugabooru', name: 'Sakugabooru', type: 'danbooru', base: 'https://www.sakugabooru.com', apiPath: '/post.json' },
+  { key: 'zerochan', name: 'Zerochan', type: 'zerochan', base: 'https://www.zerochan.net' },
+  { key: 'eshuushuu', name: 'E-Shuushuu', type: 'eshuushuu', base: 'https://e-shuushuu.net' },
   { key: 'derpibooru', name: 'Derpibooru', type: 'derpibooru', base: 'https://derpibooru.org' },
 ];
 
@@ -38,6 +41,8 @@ const TYPE_FIELDS = {
   danbooru: ['login', 'apiKey'],
   moebooru: [],
   e621: ['login', 'apiKey'],
+  zerochan: [],
+  eshuushuu: [],
   derpibooru: ['apiKey'],
 };
 
@@ -52,6 +57,8 @@ const FALLBACK_TAGS = {
   danbooru: ['1girl', 'solo', 'long_hair', 'blue_eyes', 'original', 'landscape', 'monochrome', 'cat_ears', 'school_uniform', 'smile'],
   moebooru: ['1girl', 'solo', 'long_hair', 'blue_eyes', 'landscape', 'scan', 'monochrome', 'swimsuit', 'animal_ears', 'thighhighs'],
   e621: ['solo', 'canine', 'anthro', 'male', 'female', 'clothing', 'landscape', 'digital_media_(artwork)'],
+  zerochan: ['1girl', 'solo', 'long_hair', 'landscape', 'uniform', 'kimono', 'blue_eyes', 'smile'],
+  eshuushuu: ['1girl', 'solo', 'long hair', 'blue eyes', 'school uniform', 'landscape', 'smile'],
   derpibooru: ['princess_celestia', 'twilight_sparkle', 'fluttershy', 'rainbow_dash', 'applejack', 'rarity', 'pinkie_pie', 'safe'],
 };
 
@@ -115,7 +122,7 @@ function parseCred(raw) {
 function ratingTag(rating) {
   if (!rating || rating === 'all') return '';
   const type = site().type;
-  if (type === 'derpibooru') return '';
+  if (type === 'derpibooru' || type === 'zerochan' || type === 'eshuushuu') return '';
   if (type === 'e621') return 'rating:' + ({ safe: 's', questionable: 'q', explicit: 'e' }[rating] || rating);
   return 'rating:' + rating;
 }
@@ -153,9 +160,18 @@ function listUrl(page, tags) {
   if (type === 'danbooru' || type === 'moebooru' || type === 'e621') {
     const p = new URLSearchParams({ limit: String(PAGE_SIZE), page: String(page) });
     if (allTags) p.set('tags', allTags);
-    if (type === 'danbooru') return base() + '/posts.json?' + withAuth(p).toString();
+    if (type === 'danbooru') return base() + (site().apiPath || '/posts.json') + '?' + withAuth(p).toString();
     if (type === 'moebooru') return base() + '/post.json?' + withAuth(p).toString();
     return base() + '/posts.json?' + withAuth(p).toString();
+  }
+  if (type === 'zerochan') {
+    const tagPath = allTags ? allTags.split(/s+/).map(encodeURIComponent).join('+') : 'all';
+    return base() + '/' + tagPath + '?p=' + page;
+  }
+  if (type === 'eshuushuu') {
+    const p = new URLSearchParams({ page: String(page), per_page: String(PAGE_SIZE) });
+    if (allTags) p.set('q', allTags);
+    return base() + '/api/v1/images?' + p.toString();
   }
   const p = new URLSearchParams({ q: allTags || '*', per_page: String(PAGE_SIZE), page: String(page) });
   return base() + '/api/v1/json/search/images?' + p.toString();
@@ -211,10 +227,10 @@ function normalize(raw) {
   } else if (type === 'danbooru') {
     id = raw.id;
     file = raw.file_url || raw.large_file_url || '';
-    sample = raw.large_file_url || file;
-    preview = raw.preview_file_url || '';
-    width = Number(raw.image_width) || 0;
-    height = Number(raw.image_height) || 0;
+    sample = raw.large_file_url || raw.sample_url || file;
+    preview = raw.preview_file_url || raw.preview_url || '';
+    width = Number(raw.image_width || raw.width) || 0;
+    height = Number(raw.image_height || raw.height) || 0;
     tags = splitTags(raw.tag_string);
     rating = raw.rating || '';
     score = raw.score == null ? null : Number(raw.score) || 0;
@@ -253,6 +269,32 @@ function normalize(raw) {
     favorites = raw.fav_count == null ? null : Number(raw.fav_count) || 0;
     created = raw.created_at || '';
     postUrl = b + '/posts/' + id;
+  } else if (type === 'zerochan') {
+    id = raw.id;
+    file = raw._full || raw._sample || raw._thumb || '';
+    sample = raw._sample || raw._thumb || file;
+    preview = raw._thumb || sample;
+    width = Number(raw.width) || 0;
+    height = Number(raw.height) || 0;
+    tags = splitTags(raw.tags);
+    rating = '';
+    score = null;
+    favorites = raw.favorite_count == null ? null : Number(raw.favorite_count) || 0;
+    created = '';
+    postUrl = b + '/' + id;
+  } else if (type === 'eshuushuu') {
+    id = raw.image_id || raw.id;
+    file = raw.url || raw.large_url || raw.medium_url || '';
+    sample = raw.medium_url || raw.large_url || raw.url || '';
+    preview = raw.thumbnail_url || sample;
+    width = Number(raw.width) || 0;
+    height = Number(raw.height) || 0;
+    tags = (raw.tags || []).map((t) => t.title || t.name || '').filter(Boolean);
+    rating = '';
+    score = null;
+    favorites = raw.favorites == null ? null : Number(raw.favorites) || 0;
+    created = raw.date_added || '';
+    postUrl = b + '/image/' + id;
   } else {
     id = raw.id;
     file = raw.view_url || raw.image || '';
@@ -276,7 +318,78 @@ function normalize(raw) {
   };
 }
 
+/* ---------- Zerochan：HTML 列表 + 浏览器校验 cookie ---------- */
+function cookiesFrom(res) {
+  const raw = res && res.headers ? res.headers['set-cookie'] : '';
+  if (!raw) return '';
+  const list = Array.isArray(raw) ? raw : String(raw).split(/,(?=[^;]+=[^;]+)/);
+  return list.map((c) => String(c).split(';')[0].trim()).filter(Boolean).join('; ');
+}
+
+async function zerochanGet(url) {
+  const headers = { Accept: 'text/html,application/xhtml+xml', 'User-Agent': UA, Referer: base() + '/' };
+  let jar = '';
+  const first = await netRequest(url, { headers: headers, timeout: 30000 });
+  let text = await first.text();
+  jar = cookiesFrom(first);
+  if (/totally-innocent-logo-image|Checking browser/.test(text)) {
+    const m = /totally-innocent-logo-image\.svg\?([A-Za-z0-9_-]+)/.exec(text);
+    if (m) {
+      const ping = await netRequest(base() + '/totally-innocent-logo-image.svg?' + m[1], {
+        headers: Object.assign({ Cookie: jar }, headers), timeout: 20000,
+      }).catch(() => null);
+      const more = cookiesFrom(ping);
+      if (more) jar = jar ? jar + '; ' + more : more;
+      await new Promise((r) => setTimeout(r, 650));
+      const retry = await netRequest(url, { headers: Object.assign({ Cookie: jar }, headers), timeout: 30000 });
+      text = await retry.text();
+    }
+  }
+  return text;
+}
+
+function parseZerochan(html) {
+  const out = [];
+  const blocks = html.split(/<li[^>]*data-id="/i).slice(1);
+  blocks.forEach((chunk) => {
+    const idm = /^(\d+)/.exec(chunk);
+    if (!idm) return;
+    const id = idm[1];
+    const thumbM = /data-src="([^"]+)"/i.exec(chunk);
+    if (!thumbM) return;
+    const thumb = thumbM[1];
+    const fullM = /https:\/\/static\.zerochan\.net\/[^"'\s]+\.full\.\d+\.(?:jpg|jpeg|png|webp)/i.exec(chunk);
+    const dim = /title="(\d+)&#10005;(\d+)/i.exec(chunk);
+    const fav = /class="fav"[\s\S]{0,120}?<b[^>]*>(\d+)<\/b>/i.exec(chunk);
+    const alt = /alt="([^"]*)"/i.exec(chunk);
+    out.push({
+      id: id,
+      width: dim ? Number(dim[1]) : 0,
+      height: dim ? Number(dim[2]) : 0,
+      tags: alt ? alt[1].replace(/&#?\w+;/g, ' ') : '',
+      favorite_count: fav ? Number(fav[1]) : null,
+      _thumb: thumb,
+      _sample: thumb.replace('/240/', '/600/'),
+      _full: fullM ? fullM[0] : '',
+    });
+  });
+  return out;
+}
+
+async function fetchZerochanPosts() {
+  const html = await zerochanGet(listUrl(S.page));
+  if (/totally-innocent-logo-image|Checking browser/.test(html)) {
+    const err = new Error('zerochan challenge');
+    err.status = 403;
+    throw err;
+  }
+  const rows = parseZerochan(html);
+  S.hasMore = rows.length >= 10;
+  return rows.map(normalize).filter((it) => it.id && (it.preview || it.file));
+}
+
 async function fetchPosts() {
+  if (site().type === 'zerochan') return fetchZerochanPosts();
   const res = await netRequest(listUrl(S.page), {
     headers: { Accept: 'application/json', 'User-Agent': UA, Referer: base() + '/' },
     timeout: 30000,
@@ -527,6 +640,9 @@ function errText(err) {
     : (s.type === 'danbooru' ? 'Danbooru 系需要登录名 + API Key（User ID 不参与鉴权）'
       : (s.type === 'e621' ? 'e621 系需要登录名 + API Key 才能看受限内容，匿名只能看公开内容'
         : '这个站点一般无需凭据，可能是临时抽风或被限流'));
+  if (s.type === 'zerochan' && /challenge|403/i.test(raw)) {
+    return 'Zerochan 的浏览器校验没通过：稍后再点一次，或换一个站点。';
+  }
   if (/\b(401|403)\b/.test(raw) || /forbidden|unauthor|missing authentication/i.test(raw)) {
     return s.name + ' 拒绝访问：' + what + '。';
   }
@@ -630,6 +746,8 @@ function siteNote(s) {
   if (s.type === 'gelbooru') return 'Gelbooru 系接口：填 API Key 与 User ID。Gelbooru / Rule34 必填，Safebooru / TBIB / HypnoHub 可匿名。';
   if (s.type === 'danbooru') return 'Danbooru 系接口：登录名 + API Key（User ID 不参与鉴权）。不填也能匿名看公开内容。';
   if (s.type === 'moebooru') return 'Moebooru 接口（/post.json），无需任何凭据，直接浏览。';
+  if (s.type === 'zerochan') return 'Zerochan：直接抓列表页，首次会遇到浏览器校验，会自动重试一次；仍失败就稍后再试。';
+  if (s.type === 'eshuushuu') return 'E-Shuushuu：公开 JSON 接口，无需凭据，直接浏览。';
   if (s.type === 'e621') return 'e621 系接口：匿名可看公开内容；登录名 + API Key 用于受限内容。';
   return 'Derpibooru 接口：可匿名浏览，API Key 可选。';
 }
