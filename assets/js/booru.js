@@ -1,31 +1,50 @@
 /* Booru：多站点聚合浏览（隐藏入口，只在隐私空间解锁后出现）
-   站点与接口类型参考 StreamBooru：gelbooru / danbooru / moebooru / e621 / derpibooru。
+   站点与接口参考 StreamBooru：gelbooru / danbooru / moebooru / e621 / derpibooru。
    网络统一走 netRequest，桌面走 Electron、手机走 CapacitorHttp。 */
 import { esc, toast, fmtNum } from './ui.js';
 import { getKV, setKV } from './db.js';
-import { netRequest } from './net.js';
-import { remoteImage } from './remote-ui.js';
+import { netRequest, netImageURL } from './net.js';
 import { importRemoteComic, refresh } from './library.js';
+import { openRemoteReader } from './reader.js';
 
 const CFG_KEY = 'booru.cfg';
 const PAGE_SIZE = 42;
+const UA = 'Manbox/1.6 (booru reader)';
 
+/* fields：这个站点真正用得到的字段，设置面板只显示这些 */
 const SITES = [
   { key: 'rule34', name: 'Rule34', type: 'gelbooru', base: 'https://api.rule34.xxx' },
   { key: 'gelbooru', name: 'Gelbooru', type: 'gelbooru', base: 'https://gelbooru.com' },
   { key: 'safebooru', name: 'Safebooru', type: 'gelbooru', base: 'https://safebooru.org' },
   { key: 'xbooru', name: 'Xbooru', type: 'gelbooru', base: 'https://xbooru.com' },
   { key: 'realbooru', name: 'Realbooru', type: 'gelbooru', base: 'https://realbooru.com' },
+  { key: 'tbib', name: 'TBIB', type: 'gelbooru', base: 'https://tbib.org' },
+  { key: 'hypnohub', name: 'HypnoHub', type: 'gelbooru', base: 'https://hypnohub.net' },
   { key: 'danbooru', name: 'Danbooru', type: 'danbooru', base: 'https://danbooru.donmai.us' },
   { key: 'safebooru_don', name: 'Safebooru (donmai)', type: 'danbooru', base: 'https://safebooru.donmai.us' },
+  { key: 'aibooru', name: 'Aibooru', type: 'danbooru', base: 'https://aibooru.online' },
   { key: 'yandere', name: 'Yande.re', type: 'moebooru', base: 'https://yande.re' },
   { key: 'konachan', name: 'Konachan', type: 'moebooru', base: 'https://konachan.com' },
-  { key: 'hypnohub', name: 'Hypnohub', type: 'moebooru', base: 'https://hypnohub.net' },
-  { key: 'tbib', name: 'TBIB', type: 'moebooru', base: 'https://tbib.org' },
   { key: 'e621', name: 'e621', type: 'e621', base: 'https://e621.net' },
   { key: 'e926', name: 'e926', type: 'e621', base: 'https://e926.net' },
+  { key: 'floofgens', name: 'Floofgens', type: 'e621', base: 'https://floofgens.net' },
   { key: 'derpibooru', name: 'Derpibooru', type: 'derpibooru', base: 'https://derpibooru.org' },
 ];
+
+/* 每个接口类型只显示自己需要的字段，避免 TBIB 里冒出 e621 登录名这种错位 */
+const TYPE_FIELDS = {
+  gelbooru: ['apiKey', 'userId'],
+  danbooru: ['login', 'apiKey'],
+  moebooru: [],
+  e621: ['login', 'apiKey'],
+  derpibooru: ['apiKey'],
+};
+
+const FIELD_META = {
+  apiKey: { label: 'API Key', type: 'password', ph: '例如 17af243f...' },
+  userId: { label: 'User ID', type: 'text', ph: '例如 7248018' },
+  login: { label: '登录名（用户名，不是邮箱或 User ID）', type: 'text', ph: '站点账号名' },
+};
 
 const FALLBACK_TAGS = {
   gelbooru: ['1girl', 'solo', 'long_hair', 'blue_eyes', 'dress', 'swimsuit', 'monochrome', 'landscape', 'cat_ears', 'smile'],
@@ -43,18 +62,20 @@ const S = {
   hasMore: false,
   loading: false,
   tags: [],
-  detail: null,
+  detailId: '',
   inited: false,
-  save: { key: '', state: '' },
 };
 
 const site = () => SITES.find((s) => s.key === S.cfg.site) || SITES[0];
 /* 每个站点一套独立设置：base / apiKey / userId / login */
 const siteCfg = (key) => (S.cfg.sites && S.cfg.sites[key || S.cfg.site]) || {};
 const base = () => String(siteCfg().base || site().base || '').replace(/\/+$/, '');
-const nativePlatform = () => !!(window.manbox && window.manbox.netFetch);
 const el = (id) => document.getElementById(id);
 const shell = () => document.getElementById('booru-shell');
+
+function joinUrl(root, path) {
+  return String(root || '').replace(/\/+$/, '') + '/' + String(path || '').replace(/^\/+/, '');
+}
 
 function normalizeCfg(raw) {
   const src = raw || {};
@@ -82,29 +103,38 @@ function parseCred(raw) {
   const text = String(raw || '').trim();
   const api = /api_key=([^&\s]+)/i.exec(text);
   const uid = /user_id=([^&\s]+)/i.exec(text);
+  const login = /login=([^&\s]+)/i.exec(text);
   return {
     apiKey: api ? api[1] : (text.indexOf('=') < 0 ? text : ''),
     userId: uid ? uid[1] : '',
+    login: login ? login[1] : '',
   };
 }
 
 function ratingTag(rating) {
   if (!rating || rating === 'all') return '';
+  const type = site().type;
+  if (type === 'derpibooru') return '';
+  if (type === 'e621') return 'rating:' + ({ safe: 's', questionable: 'q', explicit: 'e' }[rating] || rating);
   return 'rating:' + rating;
 }
 
 function withAuth(params) {
   const type = site().type;
-  const own = siteCfg();
-  /* 用户可能把整段 &api_key=...&user_id=... 一起粘进来，这里统一拆一次 */
-  const key = parseCred(own.apiKey).apiKey || (own.userId ? parseCred(own.userId).apiKey : '');
-  const uid = parseCred(own.userId).userId || own.userId || '';
+  const key = parseCred(siteCfg().apiKey).apiKey;
+  const uid = parseCred(siteCfg().userId).userId || String(siteCfg().userId || '').trim();
+  const login = String(siteCfg().login || '').trim();
   if (type === 'gelbooru') {
     if (key) params.set('api_key', key);
     if (uid) params.set('user_id', uid);
+  } else if (type === 'danbooru') {
+    /* Danbooru 只认 login + api_key，单给 api_key 会被判 401 */
+    if (login && key) { params.set('login', login); params.set('api_key', key); }
   } else if (type === 'e621') {
-    if (own.login) params.set('login', own.login);
-    if (key) params.set('api_key', key);
+    /* e621 只认成对的 login + api_key；只填登录名不带 key 会被判 401 */
+    if (login && key) { params.set('login', login); params.set('api_key', key); }
+  } else if (type === 'derpibooru') {
+    if (key) params.set('key', key);
   }
   return params;
 }
@@ -114,7 +144,8 @@ function listUrl(page, tags) {
   const keyword = (tags == null ? S.q : tags) || '';
   const allTags = [ratingTag(S.cfg.rating), keyword].filter(Boolean).join(' ').trim();
   if (type === 'gelbooru') {
-    const p = new URLSearchParams({ page: 'dapi', s: 'post', q: 'index', json: '1', limit: String(PAGE_SIZE), pid: String(Math.max(0, page - 1)) });
+    const p = new URLSearchParams({ page: 'dapi', s: 'post', q: 'index', json: '1', limit: String(PAGE_SIZE) });
+    if (page > 1) p.set('pid', String(page - 1));
     if (allTags) p.set('tags', allTags);
     return base() + '/index.php?' + withAuth(p).toString();
   }
@@ -152,13 +183,19 @@ function splitTags(value) {
 function normalize(raw) {
   const type = site().type;
   const b = base();
-  const pick = (o, keys) => keys.reduce((acc, k) => (acc || o[k]), '');
   let id, file, sample, preview, width, height, tags, rating, score, favorites, created, postUrl;
   if (type === 'gelbooru') {
     id = raw.id || raw.post_id || '';
-    file = raw.file_url || '';
-    sample = raw.sample_url || file;
-    preview = raw.preview_url || sample;
+    /* 新版 Gelbooru 直接给绝对地址；老版（Safebooru / TBIB / HypnoHub）只给 directory + image */
+    const dir = String(raw.directory || '').replace(/^\/+|\/+$/g, '');
+    const image = String(raw.image || '');
+    const hash = String(raw.hash || raw.md5 || '');
+    file = raw.file_url || (dir && image ? joinUrl(b, 'images/' + dir + '/' + image) : '');
+    const isSample = raw.sample === true || raw.sample === 'true';
+    if (raw.sample_url) sample = raw.sample_url;
+    else if (isSample && dir && image) sample = joinUrl(b, 'samples/' + dir + '/sample_' + image.replace(/\.[^.]+$/, '.jpg'));
+    else sample = file;
+    preview = raw.preview_url || (dir && hash ? joinUrl(b, 'thumbnails/' + dir + '/thumbnail_' + hash + '.jpg') : sample);
     width = Number(raw.width) || 0;
     height = Number(raw.height) || 0;
     tags = splitTags(raw.tags);
@@ -169,7 +206,7 @@ function normalize(raw) {
     postUrl = b + '/index.php?page=post&s=view&id=' + encodeURIComponent(id);
   } else if (type === 'danbooru') {
     id = raw.id;
-    file = raw.file_url || '';
+    file = raw.file_url || raw.large_file_url || '';
     sample = raw.large_file_url || file;
     preview = raw.preview_file_url || '';
     width = Number(raw.image_width) || 0;
@@ -194,17 +231,18 @@ function normalize(raw) {
     created = raw.created_at || '';
     postUrl = b + '/post/show/' + id;
   } else if (type === 'e621') {
-    const f = raw.file || {};
-    const sm = raw.sample || {};
-    const pv = raw.preview || {};
+    /* 2023 之后 e621 系把 file 换成了 files.original / files.preview.jpg，两种都要认 */
+    const f = (raw.files && raw.files.original) || raw.file || {};
+    const sm = (raw.files && raw.files.sample) || raw.sample || {};
+    const pv = (raw.files && raw.files.preview) || raw.preview || {};
     id = raw.id;
     file = f.url || '';
     sample = sm.url || file;
-    preview = pv.url || '';
+    preview = pv.url || pv.jpg || pv.webp || '';
     width = Number(f.width) || 0;
     height = Number(f.height) || 0;
     const t = raw.tags || {};
-    tags = Object.keys(t).reduce((acc, k) => acc.concat(t[k] || []), []);
+    tags = typeof t === 'string' ? splitTags(t) : Object.keys(t).reduce((acc, k) => acc.concat(t[k] || []), []);
     rating = raw.rating || '';
     score = Number((raw.score && raw.score.total) || raw.score) || 0;
     favorites = Number(raw.fav_count) || 0;
@@ -235,7 +273,7 @@ function normalize(raw) {
 
 async function fetchPosts() {
   const res = await netRequest(listUrl(S.page), {
-    headers: { Accept: 'application/json', Referer: base() + '/' },
+    headers: { Accept: 'application/json', 'User-Agent': UA, Referer: base() + '/' },
     timeout: 30000,
   });
   const text = await res.text();
@@ -248,16 +286,17 @@ async function fetchPosts() {
   try {
     const data = JSON.parse(text);
     if (Array.isArray(data)) rows = data;
+    else if (typeof data === 'string') { const e = new Error(data); e.status = /auth/i.test(data) ? 401 : 400; throw e; }
     else if (Array.isArray(data.post)) rows = data.post;
     else if (Array.isArray(data.posts)) rows = data.posts;
     else if (Array.isArray(data.images)) rows = data.images;
-    else if (data.images) rows = data.images;
   } catch (e) {
+    if (e && e.status) throw e;
     const xml = parseXmlPosts(text);
     if (xml) rows = xml;
     else throw new Error('接口没有返回可用数据');
   }
-  const items = rows.map(normalize).filter((it) => it.id && (it.sample || it.file));
+  const items = rows.map(normalize).filter((it) => it.id && (it.preview || it.sample || it.file));
   S.hasMore = items.length >= PAGE_SIZE - 6;
   return items;
 }
@@ -305,12 +344,10 @@ function renderShell() {
     + '<div class="bo-sheet-card" role="dialog" aria-modal="true" aria-label="站点设置">'
     + '<div class="bo-sheet-head"><b>站点设置</b><button type="button" data-act="sheet-close" aria-label="收起">' + ICO.close + '</button></div>'
     + '<label class="bo-field"><span>站点</span><select id="bo-site">' + SITES.map((s) => '<option value="' + s.key + '">' + esc(s.name) + '</option>').join('') + '</select></label>'
-    + '<label class="bo-field"><span>接口地址（留空用默认）</span><input id="bo-base" type="url" spellcheck="false" placeholder="https://" /></label>'
-    + '<label class="bo-field"><span>API Key（部分站点需要）</span><input id="bo-key" type="password" autocomplete="off" /></label>'
-    + '<label class="bo-field"><span>User ID</span><input id="bo-uid" type="text" autocomplete="off" /></label>'
-    + '<label class="bo-field"><span>e621 登录名（可选）</span><input id="bo-login" type="text" autocomplete="off" /></label>'
     + '<p class="bo-note" id="bo-mode-hint"></p>'
-    + '<p class="bo-note">Gelbooru 系（含 Rule34）多数需要成对的 API Key 与 User ID；Danbooru / Yande.re / e621 之类可匿名浏览。</p>'
+    + '<div id="bo-fields"></div>'
+    + '<label class="bo-field"><span>接口地址（留空用默认）</span><input id="bo-base" type="url" spellcheck="false" placeholder="https://" /></label>'
+    + '<p class="bo-note">每个站点的设置彼此独立，切换站点会立刻换成它自己的填写内容。</p>'
     + '<div class="bo-sheet-acts"><button class="bo-btn is-primary" type="button" data-act="cfg-save">保存并刷新</button><button class="bo-btn" type="button" data-act="sheet-close">取消</button></div>'
     + '</div></div>'
     + '<div class="bo-modal" id="bo-detail" hidden>'
@@ -361,11 +398,64 @@ function emptyBox(title, text) {
     + '<div><button type="button" data-act="retry">重试</button><button type="button" data-act="settings">站点设置</button></div></div>';
 }
 
+/* ---------- 图片：带 Referer，Gelbooru 的图床再换备用域名重试 ---------- */
+function imgHeaders() {
+  return {
+    'User-Agent': UA,
+    'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+    'Referer': base() + '/',
+  };
+}
+
+function imgCandidates(url) {
+  const src = String(url || '');
+  if (!/^https?:\/\/img\d*\.gelbooru\.com\//i.test(src)) return [src];
+  const out = [src];
+  ['img4', 'img2', 'img1', 'img3'].forEach((h) => {
+    const v = src.replace(/^https?:\/\/img\d*\.gelbooru\.com\//i, 'https://' + h + '.gelbooru.com/');
+    if (out.indexOf(v) < 0) out.push(v);
+  });
+  return out;
+}
+
+const imgJobs = new WeakMap();
+const imgIO = (typeof IntersectionObserver === 'function')
+  ? new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) return;
+      imgIO.unobserve(entry.target);
+      runImgJob(entry.target);
+    });
+  }, { rootMargin: '900px 0px' })
+  : null;
+
+async function runImgJob(img) {
+  const job = imgJobs.get(img);
+  if (!job) return;
+  const list = imgCandidates(job.src);
+  for (let i = 0; i < list.length; i += 1) {
+    try {
+      const url = await netImageURL(list[i], imgHeaders(), job.key + '|' + list[i]);
+      if (!img.isConnected) return;
+      img.src = url;
+      img.classList.add('is-loaded');
+      return;
+    } catch (e) { /* 换下一个域名 */ }
+  }
+  img.classList.add('is-failed');
+}
+
+function lazyImg(img, src, key) {
+  if (!img || !src) return;
+  imgJobs.set(img, { src: src, key: key });
+  if (imgIO) imgIO.observe(img);
+  else runImgJob(img);
+}
+
 function cardHtml(item) {
   const r18 = item.rating === 'e' || item.rating === 'explicit';
-  const ratio = item.width && item.height ? 'aspect-ratio:' + item.width + '/' + item.height + ';' : '';
   return '<article class="bo-card" data-id="' + item.id + '" tabindex="0">'
-    + '<span class="bo-thumb" style="' + ratio + '"><img alt="" loading="lazy" />'
+    + '<span class="bo-thumb"><img alt="" />'
     + '<span class="bo-badge' + (r18 ? ' is-r18' : '') + '">' + (item.video ? 'VIDEO' : (r18 ? 'R-18' : esc(item.rating || 'ALL'))) + '</span>'
     + '</span>'
     + '<div class="bo-meta"><b>' + esc((item.tags[0] || '#') + (item.tags[1] ? ' ' + item.tags[1] : '')) + '</b>'
@@ -388,9 +478,12 @@ async function loadList() {
       return;
     }
     box.innerHTML = '<div class="bo-grid">' + S.items.map(cardHtml).join('') + '</div>';
+    const imgs = box.querySelectorAll('.bo-card img');
     S.items.forEach((item, i) => {
-      const img = box.querySelectorAll('.bo-card img')[i];
-      if (img) remoteImage(img, item.preview || item.sample || item.file, {}, 'b:' + item.id);
+      /* 长图（竖长条）用 sample，预览图太小一放大就糊 */
+      const tall = item.width && item.height && item.height / item.width > 1.6;
+      const src = tall ? (item.sample || item.preview || item.file) : (item.preview || item.sample || item.file);
+      lazyImg(imgs[i], src, 'b:' + item.site + ':' + item.id);
     });
     const count = el('bo-count');
     if (count) count.textContent = '第 ' + S.page + ' 页 · ' + S.items.length + ' 张';
@@ -404,10 +497,31 @@ async function loadList() {
 
 function errText(err) {
   const raw = String((err && err.message) || err || '');
-  if (/\b(401|403)\b/.test(raw) || /forbidden|unauthor/i.test(raw)) return '站点拒绝访问（401/403）：去站点设置填好 API Key 与 User ID，或换个站点。';
-  if (/\b404\b/.test(raw)) return '接口返回 404：这个站点没有开放读取接口，换一个站点试试。';
-  if (/timeout|aborted|network|failed to fetch/i.test(raw)) return '请求超时或连接失败：检查网络，浏览器版还可能被跨域拦住。';
+  const s = site();
+  const what = s.type === 'gelbooru'
+    ? '这个站点需要成对的 API Key 与 User ID（Gelbooru / Rule34 必填；Safebooru、TBIB、HypnoHub 一般可匿名）'
+    : (s.type === 'danbooru' ? 'Danbooru 系需要登录名 + API Key（User ID 不参与鉴权）'
+      : (s.type === 'e621' ? 'e621 系需要登录名 + API Key 才能看受限内容，匿名只能看公开内容'
+        : '这个站点一般无需凭据，可能是临时抽风或被限流'));
+  if (/\b(401|403)\b/.test(raw) || /forbidden|unauthor|missing authentication/i.test(raw)) {
+    return s.name + ' 拒绝访问：' + what + '。';
+  }
+  if (/\b404\b/.test(raw)) return s.name + ' 的接口地址不对（404）：检查站点设置里的接口地址，或换个站点。';
+  if (/timeout|aborted|network|failed to fetch/i.test(raw)) return '请求超时或连接失败：检查网络与站点可达性。';
   return raw || '加载失败';
+}
+
+function openReaderFor(item) {
+  const src = [item.file || item.sample].filter(Boolean);
+  if (!src.length) { toast('这张没有可读的原图'); return; }
+  openRemoteReader({
+    id: 'booru:' + item.site + ':' + item.id,
+    title: site().name + ' #' + item.id,
+    author: site().name,
+    images: src,
+    headers: imgHeaders(),
+    start: 0,
+  });
 }
 
 async function openDetail(id) {
@@ -416,24 +530,34 @@ async function openDetail(id) {
   const modal = el('bo-detail');
   const card = el('bo-detail-card');
   if (!modal || !card) return;
+  S.detailId = item.id;
+  const tall = item.width && item.height && item.height / item.width > 1.6;
   modal.hidden = false;
   card.innerHTML = '<button class="bo-modal-close" type="button" data-act="detail-close">' + ICO.close + '</button>'
-    + '<div class="bo-detail"><div class="bo-detail-media">' + spinner() + '</div>'
+    + '<div class="bo-detail"><div class="bo-detail-media' + (tall ? ' is-tall' : '') + '">' + spinner() + '</div>'
     + '<div class="bo-detail-side"><h3>#' + esc(item.id) + '</h3>'
     + '<div class="bo-detail-tags">' + item.tags.slice(0, 40).map((t) => '<span>' + esc(t) + '</span>').join('') + '</div>'
-    + '<div class="bo-detail-acts"><button class="bo-btn is-primary" type="button" data-act="save">保存到隐私书架</button>'
-    + '<button class="bo-btn" type="button" data-act="open">打开原页</button></div>'
+    + '<div class="bo-detail-acts"><button class="bo-btn is-primary" type="button" data-act="read">用阅读器阅读</button>'
+    + '<button class="bo-btn" type="button" data-act="save">保存到隐私书架</button></div>'
     + '</div></div>';
   const media = card.querySelector('.bo-detail-media');
   try {
     if (item.video) {
-      const res = await netRequest(item.file, { timeout: 60000 });
-      const url = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: 'video/mp4' }));
+      const res = await netRequest(item.file, { headers: imgHeaders(), timeout: 60000 });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const type = (res.headers && res.headers['content-type']) || 'video/mp4';
+      const url = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: type }));
       media.innerHTML = '<video controls autoplay loop playsinline></video>';
       media.querySelector('video').src = url;
     } else {
       media.innerHTML = '<img alt="" />';
-      await remoteImage(media.querySelector('img'), item.file || item.sample, {}, 'b:d:' + item.id);
+      /* 详情一定读原图，长图才不会被 sample 放大成马赛克 */
+      await new Promise((resolve) => {
+        const img = media.querySelector('img');
+        img.addEventListener('load', resolve, { once: true });
+        img.addEventListener('error', resolve, { once: true });
+        lazyImg(img, item.file || item.sample || item.preview, 'b:d:' + item.site + ':' + item.id);
+      });
     }
   } catch (err) {
     media.innerHTML = '<div class="bo-empty"><b>图片加载失败</b></div>';
@@ -462,44 +586,63 @@ async function saveItem(btn) {
   }
 }
 
-function fillConfig() {
+/* ---------- 站点设置：字段随站点类型走，每个站点各存一份 ---------- */
+function siteNote(s) {
+  if (s.type === 'gelbooru') return 'Gelbooru 系接口：填 API Key 与 User ID。Gelbooru / Rule34 必填，Safebooru / TBIB / HypnoHub 可匿名。';
+  if (s.type === 'danbooru') return 'Danbooru 系接口：登录名 + API Key（User ID 不参与鉴权）。不填也能匿名看公开内容。';
+  if (s.type === 'moebooru') return 'Moebooru 接口（/post.json），无需任何凭据，直接浏览。';
+  if (s.type === 'e621') return 'e621 系接口：匿名可看公开内容；登录名 + API Key 用于受限内容。';
+  return 'Derpibooru 接口：可匿名浏览，API Key 可选。';
+}
+
+function fieldsOf(s) {
+  return s.fields || TYPE_FIELDS[s.type] || [];
+}
+
+function fillConfig(key) {
+  const target = key || S.cfg.site;
+  const s = SITES.find((x) => x.key === target) || SITES[0];
+  const own = S.cfg.sites[target] || {};
   const siteEl = el('bo-site');
+  if (siteEl) siteEl.value = s.key;
+  const box = el('bo-fields');
+  if (box) {
+    box.innerHTML = fieldsOf(s).map((k) => {
+      const m = FIELD_META[k] || { label: k, type: 'text', ph: '' };
+      return '<label class="bo-field"><span>' + esc(m.label) + '</span><input id="bo-f-' + k + '" type="' + m.type + '" spellcheck="false" autocomplete="off" placeholder="' + esc(m.ph || '') + '" /></label>';
+    }).join('');
+    fieldsOf(s).forEach((k) => {
+      const input = el('bo-f-' + k);
+      if (input) input.value = own[k] || '';
+    });
+  }
   const baseEl = el('bo-base');
-  const keyEl = el('bo-key');
-  const uidEl = el('bo-uid');
-  const loginEl = el('bo-login');
-  const own = siteCfg();
-  if (siteEl) siteEl.value = S.cfg.site;
   if (baseEl) baseEl.value = own.base || '';
-  if (keyEl) keyEl.value = own.apiKey || '';
-  if (uidEl) uidEl.value = own.userId || '';
-  if (loginEl) loginEl.value = own.login || '';
   const hint = el('bo-mode-hint');
-  const hasKey = !!(siteCfg().apiKey && siteCfg().userId);
-  if (hint) hint.textContent = '当前站点：' + site().name + ' · 接口类型 ' + site().type + ' · ' + base()
-    + (site().type === 'gelbooru' ? (hasKey ? ' · 已填写凭据' : ' · 缺少凭据') : '');
+  if (hint) hint.textContent = s.name + ' · ' + siteNote(s);
 }
 
 async function saveConfig() {
   const siteEl = el('bo-site');
   const baseEl = el('bo-base');
-  const keyEl = el('bo-key');
-  const uidEl = el('bo-uid');
-  const loginEl = el('bo-login');
+  const nextSite = siteEl ? siteEl.value : S.cfg.site;
+  const s = SITES.find((x) => x.key === nextSite) || SITES[0];
   const rawBase = ((baseEl && baseEl.value) || '').trim().replace(/\/+$/, '');
   if (rawBase && !/^https?:\/\//i.test(rawBase)) { toast('接口地址要以 http:// 或 https:// 开头'); return; }
-  const nextSite = siteEl ? siteEl.value : S.cfg.site;
-  const cred = parseCred(keyEl ? keyEl.value : '');
-  const uidRaw = String((uidEl && uidEl.value) || '').trim();
+  const keyInput = el('bo-f-apiKey');
+  const uidInput = el('bo-f-userId');
+  const loginInput = el('bo-f-login');
+  const cred = parseCred(keyInput ? keyInput.value : '');
+  const uidRaw = String((uidInput && uidInput.value) || '').trim();
   const uidFromField = /user_id=([^&\s]+)/i.exec(uidRaw);
   const sites = Object.assign({}, S.cfg.sites);
   sites[nextSite] = {
     base: rawBase,
     apiKey: cred.apiKey,
     userId: cred.userId || (uidFromField ? uidFromField[1] : uidRaw),
-    login: loginEl ? loginEl.value.trim() : '',
+    login: (loginInput ? loginInput.value : '').trim() || cred.login,
   };
-  S.cfg = normalizeCfg({ site: nextSite, rating: S.cfg.rating, sites });
+  S.cfg = normalizeCfg({ site: nextSite, rating: S.cfg.rating, sites: sites });
   try { await setKV(CFG_KEY, S.cfg); } catch (e) { /* 存不下也继续 */ }
   closeSheet();
   S.page = 1;
@@ -507,12 +650,15 @@ async function saveConfig() {
   const qEl = el('bo-q');
   if (qEl) qEl.value = '';
   paintSites();
+  paintRating();
   paintTags();
-  toast('站点已切换', 1600);
+  const sub = el('bo-sub');
+  if (sub) sub.textContent = s.name + ' · 多站点图片库';
+  toast('已切换到 ' + s.name, 1600);
   loadList();
 }
 
-function openSheet() { fillConfig(); const s = el('bo-sheet'); if (s) s.hidden = false; }
+function openSheet() { fillConfig(S.cfg.site); const s = el('bo-sheet'); if (s) s.hidden = false; }
 function closeSheet() { const s = el('bo-sheet'); if (s) s.hidden = true; }
 
 function bindShell() {
@@ -526,6 +672,7 @@ function bindShell() {
       S.page = 1; S.q = '';
       paintSites(); paintTags(); paintPagers();
       const qEl = el('bo-q'); if (qEl) qEl.value = '';
+      const sub = el('bo-sub'); if (sub) sub.textContent = site().name + ' · 多站点图片库';
       loadList();
       return;
     }
@@ -550,7 +697,7 @@ function bindShell() {
       return;
     }
     const card = e.target.closest('.bo-card');
-    if (card) { S.detailId = card.dataset.id; openDetail(card.dataset.id); return; }
+    if (card) { openDetail(card.dataset.id); return; }
     const act = e.target.closest('[data-act]');
     if (!act) return;
     const name = act.dataset.act;
@@ -560,11 +707,13 @@ function bindShell() {
     else if (name === 'retry') loadList();
     else if (name === 'detail-close') { const m = el('bo-detail'); if (m) m.hidden = true; }
     else if (name === 'save') saveItem(act);
-    else if (name === 'open') {
+    else if (name === 'read') {
       const item = S.items.find((it) => it.id === String(S.detailId));
-      if (item) window.open(item.postUrl, '_blank', 'noopener');
+      if (item) openReaderFor(item);
     }
   });
+  const siteSel = el('bo-site');
+  if (siteSel) siteSel.addEventListener('change', () => fillConfig(siteSel.value));
   const form = el('bo-search');
   if (form) {
     form.addEventListener('submit', (e) => {
