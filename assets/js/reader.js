@@ -1294,9 +1294,28 @@ async function startRemoteAnim(page, img) {
     if (em) em.textContent = text;
   };
   try {
-    const out = await REMOTE.anim.load((done, total) => {
-      setBusy(total ? '动图解码 ' + done + '/' + total + ' 帧' : '动图加载中…');
-    });
+    /* 下载 / 拆帧期间显示已经等了多少秒，同时在 60 秒后兜底，不让加载层永远转下去 */
+    const startedAt = Date.now();
+    let lastProgress = 0;
+    const ticker = setInterval(() => {
+      if (Date.now() - lastProgress < 1200) return;
+      const secs = Math.round((Date.now() - startedAt) / 1000);
+      setBusy('动图加载中 ' + secs + 's' + (secs >= 8 ? ' · 首次要下载整段动图' : '') + '…');
+    }, 500);
+    let out = null;
+    try {
+      out = await Promise.race([
+        REMOTE.anim.load((done, total) => {
+          lastProgress = Date.now();
+          setBusy(total ? '动图解码 ' + done + '/' + total + ' 帧' : '动图加载中…');
+        }),
+        new Promise((resolve, reject) => {
+          setTimeout(() => reject(new Error('anim timeout')), 60000);
+        }),
+      ]);
+    } finally {
+      clearInterval(ticker);
+    }
     if (!out || !Array.isArray(out.frames) || !out.frames.length) throw new Error('no frames');
     /* 先把每一帧解码成位图：直接换 img.src 会在解码间隙闪出白底 */
     const bitmaps = [];
@@ -1310,7 +1329,7 @@ async function startRemoteAnim(page, img) {
     if (!bitmaps.length) throw new Error('no frames');
     if (!img.isConnected || !S.active) {
       bitmaps.forEach((b) => { if (b.close) b.close(); });
-      out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
+      if (!out.keep) out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
       if (busy) busy.remove();
       return;
     }
@@ -1344,7 +1363,7 @@ async function startRemoteAnim(page, img) {
         canvas.remove();
         if (img.isConnected) img.style.visibility = '';
         bitmaps.forEach((b) => { if (b.close) b.close(); });
-        out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
+        if (!out.keep) out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
       };
     }
   } catch (e) {

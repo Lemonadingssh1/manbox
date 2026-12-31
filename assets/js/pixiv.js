@@ -1741,8 +1741,25 @@ async function unzipEntries(bytes) {
   return out;
 }
 
-/* 把 ugoira 的 ZIP 拆成帧：预览和阅读器共用这一份 */
-async function loadUgoiraFrames(item, onProgress) {
+/* 动图帧缓存：预览拆过一次，阅读器直接复用，不再重新下载几十 MB 的 ZIP */
+const ugoiraCache = new Map();
+function revokeFrames(frames) {
+  (frames || []).forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
+}
+function cachedUgoira(id) {
+  const key = String(id);
+  const hit = ugoiraCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > 15 * 60 * 1000) {
+    revokeFrames(hit.frames);
+    ugoiraCache.delete(key);
+    return null;
+  }
+  return hit;
+}
+
+/* 真正下载并拆帧 */
+async function buildUgoiraFrames(item, onProgress) {
   const meta = await apiGet('/v1/ugoira/metadata', { illust_id: item.id });
   const md = (meta && meta.ugoira_metadata) || {};
   const zipUrl = (md.zip_urls && (md.zip_urls.medium || md.zip_urls.large)) || '';
@@ -1761,7 +1778,35 @@ async function loadUgoiraFrames(item, onProgress) {
     delays.push(frames[i].delay);
     if (onProgress) onProgress(i + 1, frames.length);
   }
-  return { frames: urls, delays: delays };
+  ugoiraCache.set(String(item.id), { frames: urls, delays: delays, at: Date.now() });
+  /* 只留两份，避免动图把内存吃满 */
+  while (ugoiraCache.size > 2) {
+    const first = ugoiraCache.keys().next().value;
+    if (String(first) === String(item.id)) break;
+    const old = ugoiraCache.get(first);
+    revokeFrames(old && old.frames);
+    ugoiraCache.delete(first);
+  }
+  return { frames: urls, delays: delays, keep: true };
+}
+
+/* 预览和阅读器共用：命中缓存直接返回，正在下载就等同一份结果 */
+const ugoiraPending = new Map();
+async function loadUgoiraFrames(item, onProgress) {
+  const hit = cachedUgoira(item.id);
+  if (hit) {
+    if (onProgress) onProgress(hit.frames.length, hit.frames.length);
+    return { frames: hit.frames, delays: hit.delays, keep: true };
+  }
+  const key = String(item.id);
+  if (ugoiraPending.has(key)) return ugoiraPending.get(key);
+  const task = buildUgoiraFrames(item, onProgress);
+  ugoiraPending.set(key, task);
+  try {
+    return await task;
+  } finally {
+    ugoiraPending.delete(key);
+  }
 }
 
 async function startUgoira(img, item) {
@@ -1780,7 +1825,8 @@ async function startUgoira(img, item) {
   return () => {
     stopped = true;
     clearTimeout(timer);
-    urls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
+    /* 帧现在由缓存持有，预览关闭时不要回收，否则阅读器会重新下载 */
+    if (!out.keep) urls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
   };
 }
 
