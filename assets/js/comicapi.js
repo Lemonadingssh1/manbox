@@ -1925,7 +1925,7 @@ export async function initComicView() {
   if (!el || S.inited) return;
   S.inited = true;
   S.cfg = (await getKV(CFG_KEY, null).catch(() => null)) || { base: '', password: '' };
-  if (!S.cfg.base) await autoDetectBase();
+  /* 先把界面搭出来再去探测服务：服务没开或一直卡着，页面也不该是空白 */
   renderShell();
   bindShell();
   bindSearchHistory(document.getElementById('cx-q'), 'comic', () => {
@@ -1934,6 +1934,7 @@ export async function initComicView() {
   });
   window.addEventListener('manbox:view', onViewChange);
   window.addEventListener('resize', debounce(syncInk, 140));
+  if (!S.cfg.base) await autoDetectBase();
   await boot();
 }
 
