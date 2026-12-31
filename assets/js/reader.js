@@ -1733,7 +1733,8 @@ function updateProgressOnly() {
       : 0;
     pct = clamp(((local + offset) / total) * 100, 0.5, 100);
   } else {
-    pct = ((local + 1) / total) * 100;
+    // 蓝条表示已经读过的位置：当前页还没读完时不能把这一格也算进去
+    pct = (local / total) * 100;
   }
   el.progress.style.width = `${pct}%`;
   // 底部页码滑条：看过的一段蓝色，没看过的一段灰色

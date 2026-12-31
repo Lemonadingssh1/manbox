@@ -63,6 +63,8 @@ const S = {
   tokenBusy: false,
   hint: false, // 抽屉的新手自动弹出是否已经用过
   selfId: '', // 只在本地存过 refresh_token 时，用 /v1/user/me/state 补回来的 uid
+  detailList: [], // 从画师页 / 个人空间进入详情时，作者的作品顺序
+  artistType: 'illust', // 个人空间：illust 插画 | manga 漫画 | novel 小说
   usersCache: {}, // key = restrict:offset，公开 / 私密切换不重复拉取
   artistCache: {}, // user_id -> /v1/user/detail，个人空间头部只拉一次
   dl: { key: '', title: '', done: 0, total: 0, state: 'idle', error: '' }, // 保存到隐私书架的全局任务
@@ -473,6 +475,21 @@ function bindShell() {
     }
     const brEl = e.target.closest('[data-brestrict]');
     if (brEl) { S.bookmarkRestrict = brEl.dataset.brestrict; S.offset = 0; renderSub(); loadList(); return; }
+    const workEl = e.target.closest('[data-work]');
+    if (workEl) {
+      const row = workEl.closest('.px-urow');
+      const works = (row && userWorksCache[row.dataset.uid]) || [];
+      S.detailList = works;
+      openDetail(workEl.dataset.work);
+      return;
+    }
+    const atypeEl = e.target.closest('[data-atype]');
+    if (atypeEl) {
+      S.artistType = atypeEl.dataset.atype;
+      S.offset = 0;
+      loadList();
+      return;
+    }
     const userEl = e.target.closest('[data-uid]');
     if (userEl) {
       const modal = qs('#pixiv-detail');
@@ -480,8 +497,17 @@ function bindShell() {
       openArtist(userEl.dataset.uid, userEl.dataset.uname || '');
       return;
     }
+    const novelEl = e.target.closest('[data-novel]');
+    if (novelEl) {
+      window.open('https://www.pixiv.net/novel/show.php?id=' + encodeURIComponent(novelEl.dataset.novel), '_blank', 'noopener');
+      return;
+    }
     const cardEl = e.target.closest('.px-card[data-id]');
-    if (cardEl) { openDetail(cardEl.dataset.id); return; }
+    if (cardEl) {
+      if (S.scope && S.list && S.list.length) S.detailList = S.list;
+      openDetail(cardEl.dataset.id);
+      return;
+    }
   });
   el.addEventListener('submit', (e) => {
     if (e.target.id !== 'px-search-form') return;
@@ -544,6 +570,8 @@ function onAction(name, el) {
     case 'bookmark': toggleBookmark(el); break;
     case 'save': saveToLibrary(el); break;
     case 'related': openRelated(); break;
+    case 'prev-work': stepWork(-1); break;
+    case 'next-work': stepWork(1); break;
     case 'ugoira': downloadUgoira(el); break;
     default: break;
   }
@@ -769,6 +797,7 @@ function goBack() {
 function openArtist(id, name) {
   if (!id) return;
   S.scope = { kind: 'user', id: String(id), name: name || '' };
+  S.artistType = 'illust';
   S.offset = 0;
   syncUI();
   loadList();
@@ -822,7 +851,12 @@ async function fetchIllustPage(offset = S.offset) {
       const d = await apiGet('/v2/illust/related', { illust_id: S.scope.id, filter: 'for_ios' });
       return { items: (d && d.illusts) || [], more: false };
     }
-    const d = await apiGet('/v1/user/illusts', { user_id: S.scope.id, type: S.contentType, filter: 'for_ios', offset });
+    if (S.artistType === 'novel') {
+      const d = await apiGet('/v1/user/novels', { user_id: S.scope.id, offset });
+      const items = (d && d.novels) || [];
+      return { items, more: pageInfo(d, items) };
+    }
+    const d = await apiGet('/v1/user/illusts', { user_id: S.scope.id, type: S.artistType, filter: 'for_ios', offset });
     const items = (d && d.illusts) || [];
     return { items, more: pageInfo(d, items) };
   }
@@ -1038,7 +1072,7 @@ function workTile(item) {
   const r18 = !!item.isR18;
   const count = Number(item.page_count) > 1 ? item.page_count + 'P' : '';
   const likes = Number(item.total_bookmarks) || 0;
-  return '<span class="px-uwork">'
+  return '<span class="px-uwork" data-work="' + item.id + '">'
     + '<span class="px-uwork-img"><img alt="" />'
     + (r18 ? '<span class="px-ubadge is-r18">R-18</span>' : '')
     + (count ? '<span class="px-ubadge is-count">' + count + '</span>' : '')
@@ -1098,6 +1132,8 @@ function renderUsers(items) {
     }
   };
 
+  // 首屏直接拉，剩下的滚动到再拉；避免某些 WebView 里观察器不触发导致整行空白
+  rows.slice(0, 8).forEach(fill);
   if ('IntersectionObserver' in window) {
     const io = new IntersectionObserver((entries) => {
       entries.forEach((en) => { if (en.isIntersecting) { fill(en.target); io.unobserve(en.target); } });
@@ -1126,6 +1162,7 @@ function renderUsers(items) {
 function renderArtist(profile, items, fallbackName) {
   const body = qs('#px-body');
   if (!body) return;
+  S.detailList = items;
   const user = (profile && profile.user) || {};
   const prof = (profile && profile.profile) || {};
   const name = user.name || fallbackName || '画师';
@@ -1150,15 +1187,28 @@ function renderArtist(profile, items, fallbackName) {
         ${stats.length ? `<div class="px-artist-stats">${stats.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>` : ''}
       </div>
     </section>
-    <div class="px-artist-works"><b>作品</b><span>${items.length ? '按最新发布' : ''}</span></div>
+    <div class="px-atabs">
+      ${[['illust', '插画'], ['manga', '漫画'], ['novel', '小说']].map(([k, l]) => `<button type="button" data-atype="${k}" class="${S.artistType === k ? 'is-on' : ''}">${l}</button>`).join('')}
+    </div>
+    <div class="px-artist-works"><b>${S.artistType === 'novel' ? '小说' : (S.artistType === 'manga' ? '漫画' : '作品')}</b><span>${items.length ? '按最新发布' : ''}</span></div>
     ${items.length
-      ? `<div class="px-grid">${items.map(cardHtml).join('')}</div>`
-      : '<div class="px-artist-empty">这个画师的空间里还没有能显示的作品。</div>'}`;
+      ? (S.artistType === 'novel'
+        ? `<div class="px-novels">${items.map((n) => `<article class="px-novel" data-novel="${n.id}" tabindex="0"><span class="px-novel-cover"><img alt="" /></span><b>${esc(n.title || '无题')}</b><p>${esc(n.caption || '')}</p></article>`).join('')}</div>`
+        : `<div class="px-grid">${items.map(cardHtml).join('')}</div>`)
+      : '<div class="px-artist-empty">这个画师的空间里还没有能显示的内容。</div>'}`;
   const av = body.querySelector('.px-artist-avatar img');
   const au = avatarOf(user);
   if (av && au) remoteImage(av, au, imageHeaders(), 'u:' + (user.id || fallbackName || ''));
   const coverImg = body.querySelector('.px-artist-cover img');
   if (coverImg) remoteImage(coverImg, cover, imageHeaders(), 'uc:' + (user.id || fallbackName || ''));
+  if (S.artistType === 'novel') {
+    body.querySelectorAll('.px-novel').forEach((card, i) => {
+      const n = items[i];
+      const img = card.querySelector('img');
+      const src = n && ((n.image_urls && (n.image_urls.medium || n.image_urls.square_medium)) || '');
+      if (img && src) remoteImage(img, src, imageHeaders(), 'n:' + n.id);
+    });
+  }
 }
 
 function renderEmpty(title, hint) {
@@ -1356,7 +1406,8 @@ async function loadList() {
     const page = await fetchIllustPage();
     if (seq !== reqSeq) return;
     S.loading = false;
-    const items = applyAge((page.items || []).map(normalizeIllust));
+    const artistIsNovel = !!(S.scope && S.scope.kind === 'user' && S.artistType === 'novel');
+    const items = artistIsNovel ? (page.items || []) : applyAge((page.items || []).map(normalizeIllust));
     S.list = items;
     if (artistMode) {
       const profile = await loadArtistProfile(S.scope.id);
@@ -1704,10 +1755,29 @@ async function startUgoira(img, item) {
   };
 }
 
+/* 在作者的作品列表里左右切换 */
+function stepWork(dir) {
+  const list = S.detailList || [];
+  if (!S.detail || list.length < 2) return;
+  const idx = list.findIndex((it) => String(it.id) === String(S.detail.id));
+  const next = list[idx + dir];
+  if (next) openDetail(next.id);
+}
+
+function paintDetailNav(card) {
+  card.querySelectorAll('.px-dnav').forEach((n) => n.remove());
+  const list = S.detailList || [];
+  if (!S.detail || list.length < 2) return;
+  const idx = list.findIndex((it) => String(it.id) === String(S.detail.id));
+  if (idx > 0) card.insertAdjacentHTML('beforeend', '<button class="px-dnav is-prev" type="button" data-p="prev-work" aria-label="上一件">‹</button>');
+  if (idx >= 0 && idx < list.length - 1) card.insertAdjacentHTML('beforeend', '<button class="px-dnav is-next" type="button" data-p="next-work" aria-label="下一件">›</button>');
+}
+
 async function openDetail(id) {
   const modal = qs('#pixiv-detail');
   const card = qs('#pixiv-detail-card');
   if (!modal || !card) return;
+  if (!(S.detailList || []).some((it) => String(it.id) === String(id))) S.detailList = [];
   const seq = ++detailSeq;
   modal.hidden = false;
   card.innerHTML = '<button class="px-modal-close" type="button" data-p="detail-close" aria-label="关闭">✕</button>'
@@ -1719,6 +1789,7 @@ async function openDetail(id) {
     if (!item) throw new Error('作品不存在');
     S.detail = item;
     card.innerHTML = detailHtml(item);
+    paintDetailNav(card);
     syncSaveUI(); // 同一作品的任务还在跑时，直接接着显示进度
     const cover = imageOf(item);
     remoteImage(card.querySelector('.px-modal-bg img'), cover, imageHeaders(), 'p:' + item.id);
@@ -1733,9 +1804,20 @@ async function openDetail(id) {
     // 动图：封面位置直接按帧播放，不用再手动下 ZIP
     if (item.type === 'ugoira' || Number(item.illust_type) === 2) {
       const big = card.querySelector('.px-dcover img');
-      if (big) {
-        startUgoira(big, item).then((stop) => { detailUgoiraStop = stop; }).catch(() => { /* 失败就留静帧 */ });
+      const coverBox = card.querySelector('.px-dcover');
+      let sp = null;
+      if (coverBox) {
+        sp = document.createElement('div');
+        sp.className = 'px-ugoira-loading';
+        sp.innerHTML = '<i></i>';
+        coverBox.appendChild(sp);
       }
+      if (big) {
+        startUgoira(big, item)
+          .then((stop) => { detailUgoiraStop = stop; })
+          .catch(() => { /* 失败就留静帧 */ })
+          .then(() => { if (sp) sp.remove(); });
+      } else if (sp) sp.remove();
     }
   } catch (err) {
     if (seq !== detailSeq) return;
@@ -2008,7 +2090,12 @@ export async function initPixivView() {
     if (e.key !== 'Escape') return;
     if (document.querySelector('.rv')) return; // 阅读器自己处理 Esc
     const detail = document.getElementById('pixiv-detail');
-    if (detail && !detail.hidden) { closeDetail(); return; }
+    if (detail && !detail.hidden) {
+      if (e.key === 'ArrowLeft') { stepWork(-1); return; }
+      if (e.key === 'ArrowRight') { stepWork(1); return; }
+      closeDetail();
+      return;
+    }
     if (S.settingsOpen) toggleSettings(false);
   });
   window.addEventListener('manbox:view', (e) => {

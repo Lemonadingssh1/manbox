@@ -11,7 +11,7 @@ const CFG_KEY = 'booru.cfg';
 const PAGE_SIZE = 42;
 
 const SITES = [
-  { key: 'rule34', name: 'Rule34', type: 'gelbooru', base: 'https://rule34.xxx' },
+  { key: 'rule34', name: 'Rule34', type: 'gelbooru', base: 'https://api.rule34.xxx' },
   { key: 'gelbooru', name: 'Gelbooru', type: 'gelbooru', base: 'https://gelbooru.com' },
   { key: 'safebooru', name: 'Safebooru', type: 'gelbooru', base: 'https://safebooru.org' },
   { key: 'xbooru', name: 'Xbooru', type: 'gelbooru', base: 'https://xbooru.com' },
@@ -36,7 +36,7 @@ const FALLBACK_TAGS = {
 };
 
 const S = {
-  cfg: { site: 'rule34', apiKey: '', userId: '', login: '', rating: 'all', base: '' },
+  cfg: { site: 'rule34', rating: 'all', sites: {} },
   q: '',
   page: 1,
   items: [],
@@ -49,20 +49,43 @@ const S = {
 };
 
 const site = () => SITES.find((s) => s.key === S.cfg.site) || SITES[0];
-const base = () => String(S.cfg.base || site().base || '').replace(/\/+$/, '');
+/* 每个站点一套独立设置：base / apiKey / userId / login */
+const siteCfg = (key) => (S.cfg.sites && S.cfg.sites[key || S.cfg.site]) || {};
+const base = () => String(siteCfg().base || site().base || '').replace(/\/+$/, '');
 const nativePlatform = () => !!(window.manbox && window.manbox.netFetch);
 const el = (id) => document.getElementById(id);
 const shell = () => document.getElementById('booru-shell');
 
 function normalizeCfg(raw) {
-  const next = Object.assign({}, S.cfg, raw || {});
+  const src = raw || {};
+  const next = { site: src.site || 'rule34', rating: src.rating || 'all', sites: Object.assign({}, src.sites || {}) };
   if (!SITES.some((s) => s.key === next.site)) next.site = 'rule34';
   if (['all', 'safe', 'questionable', 'explicit'].indexOf(next.rating) < 0) next.rating = 'all';
-  next.apiKey = String(next.apiKey || '').trim();
-  next.userId = String(next.userId || '').trim();
-  next.login = String(next.login || '').trim();
-  next.base = String(next.base || '').trim();
+  // 兼容旧版平铺字段
+  if ((src.apiKey || src.userId || src.login || src.base) && !next.sites[next.site]) {
+    next.sites[next.site] = { apiKey: src.apiKey || '', userId: src.userId || '', login: src.login || '', base: src.base || '' };
+  }
+  Object.keys(next.sites).forEach((k) => {
+    const one = next.sites[k] || {};
+    next.sites[k] = {
+      apiKey: String(one.apiKey || '').trim(),
+      userId: String(one.userId || '').trim(),
+      login: String(one.login || '').trim(),
+      base: String(one.base || '').trim(),
+    };
+  });
   return next;
+}
+
+/* 用户经常把整段 "&api_key=...&user_id=..." 粘进来，这里拆开 */
+function parseCred(raw) {
+  const text = String(raw || '').trim();
+  const api = /api_key=([^&\s]+)/i.exec(text);
+  const uid = /user_id=([^&\s]+)/i.exec(text);
+  return {
+    apiKey: api ? api[1] : (text.indexOf('=') < 0 ? text : ''),
+    userId: uid ? uid[1] : '',
+  };
 }
 
 function ratingTag(rating) {
@@ -72,12 +95,16 @@ function ratingTag(rating) {
 
 function withAuth(params) {
   const type = site().type;
+  const own = siteCfg();
+  /* 用户可能把整段 &api_key=...&user_id=... 一起粘进来，这里统一拆一次 */
+  const key = parseCred(own.apiKey).apiKey || (own.userId ? parseCred(own.userId).apiKey : '');
+  const uid = parseCred(own.userId).userId || own.userId || '';
   if (type === 'gelbooru') {
-    if (S.cfg.apiKey) params.set('api_key', S.cfg.apiKey);
-    if (S.cfg.userId) params.set('user_id', S.cfg.userId);
+    if (key) params.set('api_key', key);
+    if (uid) params.set('user_id', uid);
   } else if (type === 'e621') {
-    if (S.cfg.login) params.set('login', S.cfg.login);
-    if (S.cfg.apiKey) params.set('api_key', S.cfg.apiKey);
+    if (own.login) params.set('login', own.login);
+    if (key) params.set('api_key', key);
   }
   return params;
 }
@@ -207,7 +234,10 @@ function normalize(raw) {
 }
 
 async function fetchPosts() {
-  const res = await netRequest(listUrl(S.page), { headers: { Accept: 'application/json' }, timeout: 30000 });
+  const res = await netRequest(listUrl(S.page), {
+    headers: { Accept: 'application/json', Referer: base() + '/' },
+    timeout: 30000,
+  });
   const text = await res.text();
   let rows = [];
   if (!res.ok) {
@@ -438,13 +468,16 @@ function fillConfig() {
   const keyEl = el('bo-key');
   const uidEl = el('bo-uid');
   const loginEl = el('bo-login');
+  const own = siteCfg();
   if (siteEl) siteEl.value = S.cfg.site;
-  if (baseEl) baseEl.value = S.cfg.base || '';
-  if (keyEl) keyEl.value = S.cfg.apiKey || '';
-  if (uidEl) uidEl.value = S.cfg.userId || '';
-  if (loginEl) loginEl.value = S.cfg.login || '';
+  if (baseEl) baseEl.value = own.base || '';
+  if (keyEl) keyEl.value = own.apiKey || '';
+  if (uidEl) uidEl.value = own.userId || '';
+  if (loginEl) loginEl.value = own.login || '';
   const hint = el('bo-mode-hint');
-  if (hint) hint.textContent = '当前站点：' + site().name + ' · 接口类型 ' + site().type + ' · ' + base();
+  const hasKey = !!(siteCfg().apiKey && siteCfg().userId);
+  if (hint) hint.textContent = '当前站点：' + site().name + ' · 接口类型 ' + site().type + ' · ' + base()
+    + (site().type === 'gelbooru' ? (hasKey ? ' · 已填写凭据' : ' · 缺少凭据') : '');
 }
 
 async function saveConfig() {
@@ -455,14 +488,18 @@ async function saveConfig() {
   const loginEl = el('bo-login');
   const rawBase = ((baseEl && baseEl.value) || '').trim().replace(/\/+$/, '');
   if (rawBase && !/^https?:\/\//i.test(rawBase)) { toast('接口地址要以 http:// 或 https:// 开头'); return; }
-  S.cfg = normalizeCfg({
-    site: siteEl ? siteEl.value : S.cfg.site,
+  const nextSite = siteEl ? siteEl.value : S.cfg.site;
+  const cred = parseCred(keyEl ? keyEl.value : '');
+  const uidRaw = String((uidEl && uidEl.value) || '').trim();
+  const uidFromField = /user_id=([^&\s]+)/i.exec(uidRaw);
+  const sites = Object.assign({}, S.cfg.sites);
+  sites[nextSite] = {
     base: rawBase,
-    apiKey: keyEl ? keyEl.value.trim() : '',
-    userId: uidEl ? uidEl.value.trim() : '',
+    apiKey: cred.apiKey,
+    userId: cred.userId || (uidFromField ? uidFromField[1] : uidRaw),
     login: loginEl ? loginEl.value.trim() : '',
-    rating: S.cfg.rating,
-  });
+  };
+  S.cfg = normalizeCfg({ site: nextSite, rating: S.cfg.rating, sites });
   try { await setKV(CFG_KEY, S.cfg); } catch (e) { /* 存不下也继续 */ }
   closeSheet();
   S.page = 1;
@@ -485,7 +522,6 @@ function bindShell() {
     const siteBtn = e.target.closest('[data-site]');
     if (siteBtn) {
       S.cfg.site = siteBtn.dataset.site;
-      S.cfg.base = '';
       setKV(CFG_KEY, S.cfg).catch(() => {});
       S.page = 1; S.q = '';
       paintSites(); paintTags(); paintPagers();

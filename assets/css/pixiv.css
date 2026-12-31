@@ -401,6 +401,31 @@
 .px-uwork.is-skeleton { aspect-ratio: 3 / 4; border-radius: 10px; background: var(--surface-sunken); animation: pxPulse 1.4s ease-in-out infinite; }
 .px-uempty { font-size: 11.5px; color: var(--text-3); }
 
+/* 个人空间分类与小说 */
+.px-atabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface-sunken); margin: 2px 0 10px; }
+.px-atabs button { border: 0; background: none; padding: 6px 15px; border-radius: 8px; font: inherit; font-size: 12px; color: var(--text-2); cursor: pointer; }
+.px-atabs button.is-on { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: var(--shadow-1); }
+.px-novels { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 14px 12px; }
+.px-novel { display: flex; flex-direction: column; gap: 5px; cursor: pointer; }
+.px-novel-cover { display: block; aspect-ratio: 3 / 4; border-radius: 10px; overflow: hidden; background: var(--surface-sunken); }
+.px-novel-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.px-novel b { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.px-novel p { margin: 0; font-size: 10.5px; color: var(--text-3); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* 详情左右切换 + 动图加载 */
+.px-dnav {
+  position: absolute; top: 50%; transform: translateY(-50%); z-index: 3;
+  width: 38px; height: 38px; border-radius: 50%; border: 1px solid rgba(255,255,255,.28);
+  background: rgba(15,23,42,.42); color: #fff; font-size: 22px; line-height: 1;
+  display: grid; place-items: center; cursor: pointer; backdrop-filter: blur(6px);
+}
+.px-dnav:hover { background: rgba(15,23,42,.62); }
+.px-dnav.is-prev { left: 12px; }
+.px-dnav.is-next { right: 12px; }
+.px-ugoira-loading { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(10,14,22,.28); }
+.px-ugoira-loading i { width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; animation: pxSpin .8s linear infinite; }
+@keyframes pxSpin { to { transform: rotate(360deg); } }
+
 @media (max-width: 900px) {
   .px-urow { flex-direction: column; gap: 12px; padding: 16px 2px; }
   .px-uleft { width: auto; }
