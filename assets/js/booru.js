@@ -375,7 +375,7 @@ function paintRating() {
 function paintTags() {
   const box = el('bo-hot');
   if (!box) return;
-  const tags = S.tags.length ? S.tags : FALLBACK_TAGS[site().type] || [];
+  const tags = FALLBACK_TAGS[site().type] || [];
   box.innerHTML = tags.map((t) => '<button type="button" data-tag="' + esc(t) + '">' + esc(t) + '</button>').join('');
 }
 
@@ -736,7 +736,6 @@ export async function initBooruView() {
   if (!shell() || S.inited) return;
   S.inited = true;
   S.cfg = normalizeCfg(await getKV(CFG_KEY, null).catch(() => null));
-  S.tags = (FALLBACK_TAGS[site().type] || []).slice();
   renderShell();
   bindShell();
   const sub = el('bo-sub');
