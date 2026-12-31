@@ -8,7 +8,7 @@ import { netRequest, netImageURL } from './net.js';
 import { remoteImage, remoteError } from './remote-ui.js';
 import { openRemoteReader, updateRemoteWorks } from './reader.js';
 import { bindSearchHistory } from './searchhistory.js';
-import { importRemoteComic, refresh } from './library.js';
+import { importRemoteComic, refresh, invalidateLibraryCache } from './library.js';
 
 const CFG_KEY = 'pixiv.cfg';
 const AUTH_KEY = 'pixiv.auth';
@@ -1888,8 +1888,8 @@ async function extractZipStream(url, wanted, onProgress, onFrame) {
 async function buildUgoiraFrames(item, onProgress, onFrame) {
   const meta = await apiGet('/v1/ugoira/metadata', { illust_id: item.id });
   const md = (meta && meta.ugoira_metadata) || {};
-  /* 直接用原始 zip 地址：不要再套图片代理，几十 MB 的包走代理会慢到离谱 */
-  const target = String((md.zip_urls && (md.zip_urls.medium || md.zip_urls.large)) || '');
+  /* 走用户配置的图片代理（如果配了）：代理服务器通常比直连 pximg 快得多 */
+  const target = proxied(String((md.zip_urls && (md.zip_urls.medium || md.zip_urls.large)) || ''));
   if (!target) throw new Error('没有动图地址');
   const wanted = new Map();
   (md.frames || []).forEach((f) => {
@@ -2118,8 +2118,11 @@ async function openDetail(id) {
     card.querySelectorAll('.px-thumb img').forEach((img, i) => {
       if (thumbs[i]) remoteImage(img, thumbs[i], imageHeaders(), 'p:' + item.id + ':' + i);
     });
-    // 动图不在弹窗里预加载：弹窗只放静帧，点「开始阅读」后由阅读器按需下载播放
     cacheWorkDetail(item);
+    /* 动图在后台预热：不挡弹窗、不显示转圈，进阅读器时多半已经下好 */
+    if (item.type === 'ugoira' || Number(item.illust_type) === 2) {
+      setTimeout(() => { loadUgoiraFrames(item).catch(() => { /* 失败就等阅读器里再下 */ }); }, 500);
+    }
   } catch (err) {
     if (seq !== detailSeq) return;
     S.detail = null;
@@ -2364,6 +2367,8 @@ async function startDownload(item) {
         renderDl();
       },
     });
+    /* 存完立刻把书架缓存清掉再刷新，避免隐私书架还显示旧列表 */
+    invalidateLibraryCache();
     await refresh();
     savedIds.add(String(item.id));
     S.dl.state = 'done';
