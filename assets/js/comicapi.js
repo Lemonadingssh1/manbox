@@ -7,6 +7,7 @@ import { netJSON, netRequest, netImageURL } from './net.js';
 import { remoteImage } from './remote-ui.js';
 import { openRemoteReader } from './reader.js';
 import { importRemoteComic, refresh } from './library.js';
+import { bindSearchHistory } from './searchhistory.js';
 
 const CFG_KEY = 'comicapi.cfg';
 const LOCAL_BASE = 'http://127.0.0.1:8699';
