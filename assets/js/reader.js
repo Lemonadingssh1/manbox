@@ -179,6 +179,10 @@ const REMOTE = {
   cache: new Map(),
   title: '',
   onClose: null,
+  // 动图（Pixiv ugoira）：load() 拿到帧地址后由阅读器自己循环播放
+  anim: null,
+  animStarted: false,
+  animStop: null,
 };
 
 const REMOTE_PROGRESS_KEY = 'manbox:remote-reader';
@@ -236,6 +240,10 @@ export async function openRemoteReader(opts = {}) {
   REMOTE.cache.clear();
   REMOTE.title = opts.title || '';
   REMOTE.onClose = typeof opts.onClose === 'function' ? opts.onClose : null;
+  if (REMOTE.animStop) { try { REMOTE.animStop(); } catch (e) { /* 忽略 */ } }
+  REMOTE.animStop = null;
+  REMOTE.animStarted = false;
+  REMOTE.anim = opts.anim || null;
   const comic = {
     id,
     title: opts.title || '',
@@ -244,6 +252,7 @@ export async function openRemoteReader(opts = {}) {
     pageCount: images.length,
     aspects: opts.aspects || {},
     mode: opts.mode || '',
+    modeLocked: !!opts.lockMode,
     fit: opts.fit || '',
     colorize: false,
     multiVolume: false,
@@ -554,6 +563,9 @@ export async function closeReader() {
     REMOTE.cache.clear();
     REMOTE.images = [];
     REMOTE.onClose = null;
+    REMOTE.anim = null;
+    REMOTE.animStarted = false;
+    if (REMOTE.animStop) { try { REMOTE.animStop(); } catch (e) { /* 忽略 */ } REMOTE.animStop = null; }
   }
   if (S.io) { S.io.disconnect(); S.io = null; }
   if (wasRemote && remoteClose) { try { remoteClose(); } catch (e) { /* 忽略 */ } }
@@ -1056,7 +1068,7 @@ function makePage(idx, { lazy = false } = {}) {
   if (cacheable) {
     const cached = pageCache.get(idx);
     if (cached) {
-      cached.classList.toggle('fit-width', S.fit === 'width');
+      cached.classList.toggle('fit-width', S.fit === 'width' || cached.dataset.tall === '1');
       // 复用的节点如果地址已经被回收，就当没加载过，重新来一遍
       const img = cached.querySelector('img');
       const rec = S.urls.get(idx);
@@ -1074,7 +1086,7 @@ function makePage(idx, { lazy = false } = {}) {
   page.className = 'rd-page';
   page.dataset.idx = String(idx);
   // 适宽只作用在翻页模式；滚动模式交给容器上的 class
-  if (S.fit === 'width' && S.mode !== 'vertical') page.classList.add('fit-width');
+  if (S.mode !== 'vertical' && (S.fit === 'width' || (Number(S.aspects[idx]) || 0) > 2.2)) page.classList.add('fit-width');
   if (S.mode === 'vertical') {
     // 已知比例就先占好高度，图片加载完页面不会跳
     applyPlaceholder(page, idx);
@@ -1188,6 +1200,7 @@ function loadPage(page, idx) {
     if (!img.isConnected || img.dataset.srcUrl !== url) return;
     if (!img.naturalWidth && img.complete) return;
     paintPageReady(page, img, idx);
+    if (REMOTE.active && idx === 0 && REMOTE.anim) startRemoteAnim(page, img).catch(() => {});
   }).catch(() => {
     page.dataset.loaded = '0';
     renderMissing(page, idx);
@@ -1198,6 +1211,14 @@ function loadPage(page, idx) {
 function paintPageReady(page, img, idx) {
   img.classList.add('is-ready');
   page.classList.add('is-ready');
+  /* 条漫式长图：不管当前是整页还是适宽，单页都改成按宽度铺满、页内滚动 */
+  if (S.mode !== 'vertical' && img.naturalWidth > 0) {
+    const ratio = img.naturalHeight / img.naturalWidth;
+    if (ratio > 2.2) {
+      page.dataset.tall = '1';
+      page.classList.add('fit-width');
+    }
+  }
   if (S.mode === 'vertical') {
     page.style.minHeight = '';
     const nw = img.naturalWidth;
@@ -1218,6 +1239,57 @@ function paintPageReady(page, img, idx) {
   }
   if (S.tr && S.trIdx === idx) paintOverlay(page, S.tr);
   if (!S.colorShown.has(idx)) maybeColorPage(page, img, idx).catch(() => {});
+}
+
+/* ---------- 远程动图：先出静帧，帧准备好后原地循环播放 ---------- */
+async function startRemoteAnim(page, img) {
+  if (!REMOTE.anim || REMOTE.animStarted) return;
+  REMOTE.animStarted = true;
+  const zoom = page.querySelector('.rd-zoom');
+  let busy = null;
+  if (zoom) {
+    busy = document.createElement('div');
+    busy.className = 'rd-anim-busy';
+    busy.innerHTML = '<i></i><em>动图加载中…</em>';
+    zoom.appendChild(busy);
+  }
+  const setBusy = (text) => {
+    if (!busy) return;
+    const em = busy.querySelector('em');
+    if (em) em.textContent = text;
+  };
+  try {
+    const out = await REMOTE.anim.load((done, total) => {
+      setBusy(total ? '动图解码 ' + done + '/' + total + ' 帧' : '动图加载中…');
+    });
+    if (!out || !Array.isArray(out.frames) || !out.frames.length) throw new Error('no frames');
+    if (!img.isConnected || !S.active) {
+      out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
+      if (busy) busy.remove();
+      return;
+    }
+    if (busy) busy.remove();
+    let i = 0;
+    let stopped = false;
+    let timer = 0;
+    const tick = () => {
+      if (stopped || !img.isConnected) return;
+      img.src = out.frames[i];
+      img.classList.add('is-ready');
+      const delay = Math.max(20, Number(out.delays && out.delays[i]) || 100);
+      timer = setTimeout(() => { i = (i + 1) % out.frames.length; tick(); }, delay);
+    };
+    img.classList.add('is-anim');
+    tick();
+    REMOTE.animStop = () => {
+      stopped = true;
+      clearTimeout(timer);
+      out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
+    };
+  } catch (e) {
+    if (busy) busy.remove();
+    /* 动图准备失败就保留静帧，不影响阅读 */
+  }
 }
 
 /* ---------- 缩放：整个画面一起放大，排版保持不动 ---------- */

@@ -1928,6 +1928,10 @@ export async function initComicView() {
   if (!S.cfg.base) await autoDetectBase();
   renderShell();
   bindShell();
+  bindSearchHistory(document.getElementById('cx-q'), 'comic', () => {
+    const f = document.getElementById('cx-search-form');
+    if (f) f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
   window.addEventListener('manbox:view', onViewChange);
   window.addEventListener('resize', debounce(syncInk, 140));
   await boot();

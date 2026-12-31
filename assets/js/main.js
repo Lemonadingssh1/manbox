@@ -22,9 +22,10 @@ import { initBooruView } from './booru.js';
 import { loadSecretState, bindSecretTap, secretUnlocked } from './secret.js';
 import { initTours } from './tour.js';
 import { initSecretSync } from './secretsync.js';
+import { bindSearchHistory } from './searchhistory.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv', booru: 'Booru' });
-const APP_VERSION = '1.6.12';
+const APP_VERSION = '1.6.13';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;
@@ -1169,6 +1170,10 @@ async function boot() {
   initReader();
   bindTitleStatus();
   await initLibrary();
+  bindSearchHistory($('#search'), 'library', () => {
+    const s = $('#search');
+    if (s) s.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   initSync();
   bindNav();
   bindTheme();

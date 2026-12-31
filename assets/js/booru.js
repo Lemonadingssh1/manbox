@@ -6,6 +6,7 @@ import { getKV, setKV } from './db.js';
 import { netRequest, netImageURL } from './net.js';
 import { importRemoteComic, refresh } from './library.js';
 import { openRemoteReader } from './reader.js';
+import { bindSearchHistory } from './searchhistory.js';
 
 const CFG_KEY = 'booru.cfg';
 const PAGE_SIZE = 42;
@@ -514,6 +515,8 @@ function errText(err) {
 function openReaderFor(item) {
   const src = [item.file || item.sample].filter(Boolean);
   if (!src.length) { toast('这张没有可读的原图'); return; }
+  /* 世纪长图：直接进纵向滚动 + 适宽，按宽度铺满，一路往下看 */
+  const tall = !!(item.width && item.height && item.height / item.width > 2.2);
   openRemoteReader({
     id: 'booru:' + item.site + ':' + item.id,
     title: site().name + ' #' + item.id,
@@ -521,7 +524,17 @@ function openReaderFor(item) {
     images: src,
     headers: imgHeaders(),
     start: 0,
+    mode: tall ? 'vertical' : '',
+    fit: tall ? 'width' : '',
+    lockMode: tall,
   });
+}
+
+async function fetchImageBlob(url) {
+  const res = await netRequest(url, { headers: imgHeaders(), timeout: 60000 });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const type = (res.headers && res.headers['content-type']) || 'image/jpeg';
+  return new Blob([await res.arrayBuffer()], { type: type });
 }
 
 async function openDetail(id) {
@@ -531,12 +544,13 @@ async function openDetail(id) {
   const card = el('bo-detail-card');
   if (!modal || !card) return;
   S.detailId = item.id;
-  const tall = item.width && item.height && item.height / item.width > 1.6;
+  const tall = !!(item.width && item.height && item.height / item.width > 2.0);
   modal.hidden = false;
   card.innerHTML = '<button class="bo-modal-close" type="button" data-act="detail-close">' + ICO.close + '</button>'
-    + '<div class="bo-detail"><div class="bo-detail-media' + (tall ? ' is-tall' : '') + '">' + spinner() + '</div>'
+    + '<div class="bo-detail"><div class="bo-detail-media" data-act="read" title="点击用阅读器阅读">' + spinner() + '</div>'
     + '<div class="bo-detail-side"><h3>#' + esc(item.id) + '</h3>'
     + '<div class="bo-detail-tags">' + item.tags.slice(0, 40).map((t) => '<span>' + esc(t) + '</span>').join('') + '</div>'
+    + (tall ? '<p class="bo-note">这是一张长图，预览只显示缩略图；点「用阅读器阅读」可整幅滚动查看。</p>' : '')
     + '<div class="bo-detail-acts"><button class="bo-btn is-primary" type="button" data-act="read">用阅读器阅读</button>'
     + '<button class="bo-btn" type="button" data-act="save">保存到隐私书架</button></div>'
     + '</div></div>';
@@ -551,12 +565,12 @@ async function openDetail(id) {
       media.querySelector('video').src = url;
     } else {
       media.innerHTML = '<img alt="" />';
-      /* 详情一定读原图，长图才不会被 sample 放大成马赛克 */
+      /* 弹窗里只用缩略图 / sample，原图交给阅读器：世纪长图不会把弹窗拉成几万像素 */
       await new Promise((resolve) => {
         const img = media.querySelector('img');
         img.addEventListener('load', resolve, { once: true });
         img.addEventListener('error', resolve, { once: true });
-        lazyImg(img, item.file || item.sample || item.preview, 'b:d:' + item.site + ':' + item.id);
+        lazyImg(img, item.sample || item.preview || item.file, 'b:d:' + item.site + ':' + item.id);
       });
     }
   } catch (err) {
@@ -569,13 +583,15 @@ async function saveItem(btn) {
   if (!item) return;
   btn.disabled = true;
   try {
+    /* 书架只收 Blob：先把原图取回来，再写进隐私书架 */
+    const blob = await fetchImageBlob(item.file || item.sample);
     await importRemoteComic({
       title: 'Booru #' + item.id,
       author: site().name,
       tags: item.tags.slice(0, 12),
       desc: '来源：' + site().name,
-      images: [item.file || item.sample],
-      cover: item.sample || item.preview || item.file,
+      images: [blob],
+      cover: blob,
     });
     await refresh();
     toast('已保存到隐私书架', 2200);
@@ -709,7 +725,12 @@ function bindShell() {
     else if (name === 'save') saveItem(act);
     else if (name === 'read') {
       const item = S.items.find((it) => it.id === String(S.detailId));
-      if (item) openReaderFor(item);
+      if (item) {
+        /* 进阅读器前把书籍弹窗收起来，读的时候不再压着一层 */
+        const m = el('bo-detail');
+        if (m) m.hidden = true;
+        openReaderFor(item);
+      }
     }
   });
   const siteSel = el('bo-site');
@@ -738,6 +759,11 @@ export async function initBooruView() {
   S.cfg = normalizeCfg(await getKV(CFG_KEY, null).catch(() => null));
   renderShell();
   bindShell();
+  bindSearchHistory(el('bo-q'), 'booru', (q) => {
+    S.q = String(q || '').trim();
+    S.page = 1;
+    loadList();
+  });
   const sub = el('bo-sub');
   if (sub) sub.textContent = site().name + ' · 多站点图片库';
   loadList();

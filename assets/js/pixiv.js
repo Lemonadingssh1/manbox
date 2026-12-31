@@ -7,6 +7,7 @@ import { getKV, setKV } from './db.js';
 import { netRequest } from './net.js';
 import { remoteImage, remoteError } from './remote-ui.js';
 import { openRemoteReader } from './reader.js';
+import { bindSearchHistory } from './searchhistory.js';
 import { importRemoteComic, refresh } from './library.js';
 
 const CFG_KEY = 'pixiv.cfg';
@@ -64,6 +65,7 @@ const S = {
   hint: false, // 抽屉的新手自动弹出是否已经用过
   selfId: '', // 只在本地存过 refresh_token 时，用 /v1/user/me/state 补回来的 uid
   detailList: [], // 从画师页 / 个人空间进入详情时，作者的作品顺序
+  detailListUid: 0, // 这份列表属于哪个作者；对不上就重新按作者拉
   artistType: 'illust', // 个人空间：illust 插画 | manga 漫画 | novel 小说
   usersCache: {}, // key = restrict:offset，公开 / 私密切换不重复拉取
   artistCache: {}, // user_id -> /v1/user/detail，个人空间头部只拉一次
@@ -480,6 +482,7 @@ function bindShell() {
       const row = workEl.closest('.px-urow');
       const works = (row && userWorksCache[row.dataset.uid]) || [];
       S.detailList = works;
+      S.detailListUid = Number(row && row.dataset.uid) || 0;
       openDetail(workEl.dataset.work);
       return;
     }
@@ -504,7 +507,12 @@ function bindShell() {
     }
     const cardEl = e.target.closest('.px-card[data-id]');
     if (cardEl) {
-      if (S.scope && S.list && S.list.length) S.detailList = S.list;
+      if (S.scope && S.list && S.list.length) {
+        S.detailList = S.list;
+        S.detailListUid = Number(S.scope.id) || 0;
+      } else {
+        S.detailListUid = 0;
+      }
       openDetail(cardEl.dataset.id);
       return;
     }
@@ -572,6 +580,7 @@ function onAction(name, el) {
     case 'related': openRelated(); break;
     case 'prev-work': stepWork(-1); break;
     case 'next-work': stepWork(1); break;
+    case 'ws': if (el.dataset.id) openDetail(el.dataset.id); break;
     case 'ugoira': downloadUgoira(el); break;
     default: break;
   }
@@ -1164,6 +1173,7 @@ function renderArtist(profile, items, fallbackName) {
   if (!body) return;
   S.detailList = items;
   const user = (profile && profile.user) || {};
+  S.detailListUid = Number(user.id) || 0;
   const prof = (profile && profile.profile) || {};
   const name = user.name || fallbackName || '画师';
   const account = user.account || '';
@@ -1726,26 +1736,40 @@ async function unzipEntries(bytes) {
   return out;
 }
 
-async function startUgoira(img, item) {
+/* 把 ugoira 的 ZIP 拆成帧：预览和阅读器共用这一份 */
+async function loadUgoiraFrames(item, onProgress) {
   const meta = await apiGet('/v1/ugoira/metadata', { illust_id: item.id });
   const md = (meta && meta.ugoira_metadata) || {};
   const zipUrl = (md.zip_urls && (md.zip_urls.medium || md.zip_urls.large)) || '';
   if (!zipUrl) throw new Error('没有动图地址');
-  const res = await netRequest(proxied(zipUrl), { headers: imageHeaders(), timeout: 60000 });
+  const res = await netRequest(proxied(zipUrl), { headers: imageHeaders(), timeout: 90000 });
   if (!res.ok) throw new Error('动图下载失败 HTTP ' + res.status);
   const entries = await unzipEntries(new Uint8Array(await res.arrayBuffer()));
   const frames = (md.frames || [])
     .map((f) => ({ name: f.file, delay: Math.max(20, Number(f.delay) || 100) }))
     .filter((f) => entries[f.name]);
   if (!frames.length) throw new Error('动图没有帧');
-  const urls = frames.map((f) => URL.createObjectURL(new Blob([entries[f.name]], { type: 'image/jpeg' })));
+  const urls = [];
+  const delays = [];
+  for (let i = 0; i < frames.length; i++) {
+    urls.push(URL.createObjectURL(new Blob([entries[frames[i].name]], { type: 'image/jpeg' })));
+    delays.push(frames[i].delay);
+    if (onProgress) onProgress(i + 1, frames.length);
+  }
+  return { frames: urls, delays: delays };
+}
+
+async function startUgoira(img, item) {
+  const out = await loadUgoiraFrames(item);
+  const urls = out.frames;
+  const delays = out.delays;
   let i = 0;
   let stopped = false;
   let timer = 0;
   const tick = () => {
     if (stopped || !img.isConnected) return;
     img.src = urls[i];
-    timer = setTimeout(() => { i = (i + 1) % frames.length; tick(); }, frames[i].delay);
+    timer = setTimeout(() => { i = (i + 1) % urls.length; tick(); }, delays[i]);
   };
   tick();
   return () => {
@@ -1758,10 +1782,101 @@ async function startUgoira(img, item) {
 /* 在作者的作品列表里左右切换 */
 function stepWork(dir) {
   const list = S.detailList || [];
-  if (!S.detail || list.length < 2) return;
+  if (!S.detail || !list.length) return;
   const idx = list.findIndex((it) => String(it.id) === String(S.detail.id));
   const next = list[idx + dir];
-  if (next) openDetail(next.id);
+  if (next) { openDetail(next.id); return; }
+  if (dir > 0 && !wsState.done) {
+    appendMoreWorks().then(() => {
+      const l = S.detailList || [];
+      const i = l.findIndex((it) => String(it.id) === String(S.detail.id));
+      if (l[i + 1]) openDetail(l[i + 1].id);
+    });
+  }
+}
+
+/* ---------- 作品胶片条：当前作品左右两边的所有作品，滚到头继续加载 ---------- */
+let wsState = { uid: 0, next: 0, loading: false, done: false };
+
+async function fetchUserWorksPage(uid, offset) {
+  try {
+    const d = await apiGet('/v1/user/illusts', { user_id: uid, type: 'illust', filter: 'for_ios', offset: offset });
+    return (d && d.illusts) || [];
+  } catch (e) {
+    return [];
+  }
+}
+
+/* 打开详情时补齐作者作品：当前作品不在已知列表里就往前翻几页把它找出来 */
+async function ensureDetailWorks(item) {
+  const uid = item && item.user && item.user.id;
+  if (!uid) return;
+  if (S.detailListUid !== uid) {
+    S.detailList = (S.detailList || []).filter((it) => String(it.id) === String(item.id));
+    S.detailListUid = uid;
+  }
+  if (wsState.uid !== uid) wsState = { uid: uid, next: 0, loading: false, done: false };
+  const has = (S.detailList || []).some((it) => String(it.id) === String(item.id));
+  if (has) {
+    if (!wsState.next) wsState.next = (S.detailList || []).length;
+    return;
+  }
+  let list = [];
+  let offset = 0;
+  for (let i = 0; i < 4; i++) {
+    const page = await fetchUserWorksPage(uid, offset);
+    if (!page.length) { wsState.done = true; break; }
+    list = list.concat(page);
+    offset += page.length;
+    if (page.some((it) => String(it.id) === String(item.id))) break;
+    if (page.length < 30) { wsState.done = true; break; }
+  }
+  const seen = new Set();
+  const merged = [];
+  list.concat((S.detailList || []).filter((it) => String(it.id) === String(item.id))).forEach((it) => {
+    const k = String(it.id);
+    if (!seen.has(k)) { seen.add(k); merged.push(it); }
+  });
+  S.detailList = merged;
+  wsState.next = list.length;
+}
+
+async function appendMoreWorks() {
+  if (wsState.loading || wsState.done || !wsState.uid) return;
+  wsState.loading = true;
+  const page = await fetchUserWorksPage(wsState.uid, wsState.next);
+  if (!page.length) wsState.done = true;
+  else {
+    const seen = new Set((S.detailList || []).map((it) => String(it.id)));
+    page.forEach((it) => { if (!seen.has(String(it.id))) S.detailList.push(it); });
+    wsState.next += page.length;
+  }
+  wsState.loading = false;
+  paintDetailNav(qs('#pixiv-detail-card'));
+  renderWorkstrip();
+}
+
+function renderWorkstrip() {
+  const box = qs('#px-ws');
+  const track = qs('#px-ws-track');
+  if (!box || !track || !S.detail) return;
+  const list = S.detailList || [];
+  if (list.length < 2) { box.hidden = true; return; }
+  box.hidden = false;
+  track.innerHTML = list.map((it) => {
+    const on = String(it.id) === String(S.detail.id) ? ' is-on' : '';
+    return '<button class="px-ws-item' + on + '" type="button" data-p="ws" data-id="' + esc(it.id) + '" aria-label="' + esc(it.title || '') + '"><img alt="" /></button>';
+  }).join('');
+  const imgs = track.querySelectorAll('img');
+  list.forEach((it, i) => {
+    const src = (thumbsOf(it)[0]) || imageOf(it);
+    if (src) remoteImage(imgs[i], src, imageHeaders(), 'ws:' + it.id);
+  });
+  track.onscroll = () => {
+    if (track.scrollLeft + track.clientWidth > track.scrollWidth - 140) appendMoreWorks();
+  };
+  const cur = track.querySelector('.is-on');
+  if (cur && cur.scrollIntoView) cur.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 
 function paintDetailNav(card) {
@@ -1789,7 +1904,17 @@ async function openDetail(id) {
     if (!item) throw new Error('作品不存在');
     S.detail = item;
     card.innerHTML = detailHtml(item);
+    if (!card.querySelector('#px-ws')) {
+      const ws = document.createElement('div');
+      ws.className = 'px-ws';
+      ws.id = 'px-ws';
+      ws.hidden = true;
+      ws.innerHTML = '<div class="px-ws-track" id="px-ws-track"></div>';
+      card.appendChild(ws);
+    }
     paintDetailNav(card);
+    renderWorkstrip();
+    ensureDetailWorks(item).then(() => { paintDetailNav(card); renderWorkstrip(); }).catch(() => { /* 画师作品拿不到就只留当前 */ });
     syncSaveUI(); // 同一作品的任务还在跑时，直接接着显示进度
     const cover = imageOf(item);
     remoteImage(card.querySelector('.px-modal-bg img'), cover, imageHeaders(), 'p:' + item.id);
@@ -1846,6 +1971,11 @@ function toggleDesc(btn) {
 function readDetail(start = 0) {
   const item = S.detail;
   if (!item) return;
+  const ugoira = item.type === 'ugoira' || Number(item.illust_type) === 2;
+  // 动图在阅读器里也按帧播放：先把 ZIP 拆帧，播放器自己循环
+  const anim = ugoira ? { load: (onProgress) => loadUgoiraFrames(item, onProgress) } : null;
+  // 收起详情弹窗，避免左右切换按钮压在阅读器上
+  closeDetail();
   // 用程序原版阅读器：翻页手感、缩放、滑条、进度记忆都跟本地漫画一致
   openRemoteReader({
     id: 'pixiv:' + item.id,
@@ -1854,6 +1984,7 @@ function readDetail(start = 0) {
     images: pagesOf(item),
     headers: imageHeaders(),
     start: Math.max(0, Number(start) || 0),
+    anim: anim,
   });
 }
 
@@ -2085,21 +2216,23 @@ export async function initPixivView() {
   S.hint = !!(await getKV(HINT_KEY, false).catch(() => false));
   renderShell();
   paintAccount();
+  bindSearchHistory(qs('#px-q'), 'pixiv', () => submitSearch());
   // 抽屉打开时按 Esc 收起（全屏看图器优先处理 Esc）
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
     if (document.querySelector('.rv')) return; // 阅读器自己处理 Esc
     const detail = document.getElementById('pixiv-detail');
     if (detail && !detail.hidden) {
-      if (e.key === 'ArrowLeft') { stepWork(-1); return; }
-      if (e.key === 'ArrowRight') { stepWork(1); return; }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); stepWork(-1); return; }
+      if (e.key === 'ArrowRight') { e.preventDefault(); stepWork(1); return; }
+      if (e.key !== 'Escape') return;
       closeDetail();
       return;
     }
+    if (e.key !== 'Escape') return;
     if (S.settingsOpen) toggleSettings(false);
   });
   window.addEventListener('manbox:view', (e) => {
-    if (!e.detail || e.detail.view !== 'pixiv') return;
+    if (!e.detail || e.detail.view !== 'pixiv') { closeDetail(); return; }
     // 首次进入：已登录就刷一次账号信息并加载推荐
     if (!S.opened) reload();
   });
