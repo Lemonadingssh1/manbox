@@ -2,6 +2,10 @@
    动效克制（200–300ms，cubic-bezier(.2,0,0,1)）。手机 390px 与桌面多列都适配。 */
 .px {
   --px-ease: cubic-bezier(.2, 0, 0, 1);
+  /* Pixiv 区域的强调色统一成程序蓝，不用紫 / 粉 / 橙 */
+  --px-blue: #2f6df6;
+  --px-blue-2: #5b8cff;
+  --px-blue-soft: rgba(47, 109, 246, .12);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -42,9 +46,9 @@
   width: 30px; height: 30px; flex: 0 0 auto;
   display: grid; place-items: center;
   border-radius: 9px;
-  background: linear-gradient(140deg, #ff7a94, #4f8cff);
+  background: linear-gradient(140deg, var(--px-blue-2), var(--px-blue));
   color: #fff; font-size: 13px; font-weight: 700; letter-spacing: .02em;
-  box-shadow: 0 6px 14px -8px rgba(79, 140, 255, .9);
+  box-shadow: 0 6px 14px -8px rgba(47, 109, 246, .55);
 }
 .px-brand-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .px-brand-txt b { font-size: 15px; letter-spacing: -.01em; }
@@ -307,7 +311,7 @@
   backdrop-filter: blur(6px);
 }
 .px-badge.is-r18 { left: auto; right: 6px; background: rgba(214, 51, 78, .86); }
-.px-badge.is-ugoira { top: auto; bottom: 6px; left: 6px; background: rgba(79, 140, 255, .86); }
+.px-badge.is-ugoira { top: auto; bottom: 6px; left: 6px; background: rgba(47, 109, 246, .9); }
 .px-badge.is-count { top: auto; bottom: 6px; left: auto; right: 6px; }
 
 .px-card-title {
@@ -393,6 +397,11 @@
 
 /* ── 分页条：首页 / 页码 / 共 X 页 / 末页 / 上一页 / 下一页 ── */
 .px-pager { display: flex; justify-content: center; padding: 14px 0 4px; }
+/* 列表顶部那份更紧凑，底部保持原样 */
+.px-pager.is-top { padding: 0 0 8px; }
+.px-pager.is-top .px-page-btn { height: 24px; padding: 0 9px; font-size: 11.5px; }
+.px-pager.is-top .px-page-input { width: 46px; height: 24px; font-size: 11.5px; }
+.px-pager.is-top .px-page-total { font-size: 11px; }
 .px-pager-scroll {
   display: flex;
   align-items: center;
@@ -541,7 +550,7 @@
   white-space: nowrap;
 }
 .px-tag.is-off { background: var(--surface-sunken); color: var(--text-3); }
-.px-tag.is-private { background: rgba(226, 83, 107, .13); color: #d24a63; }
+.px-tag.is-private { background: var(--px-blue-soft); color: var(--px-blue); }
 .px-tool-steps {
   margin: 0; padding-left: 18px;
   display: flex; flex-direction: column; gap: 4px;
@@ -673,7 +682,7 @@
 .px-dauthor-txt b { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .px-dauthor-txt i { font-style: normal; font-size: 10.5px; color: var(--text-3); }
 .px-stats { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11.5px; color: var(--text-3); }
-.px-stats .is-r18 { color: #e2536b; }
+.px-stats .is-r18 { color: #d6334e; }
 .px-dtags { display: flex; flex-wrap: wrap; gap: 6px; }
 .px-ddesc {
   margin: 0;

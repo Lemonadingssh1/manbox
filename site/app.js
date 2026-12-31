@@ -67,19 +67,19 @@
   /* ---------- 按当前系统指向对应的安装包 ---------- */
   const files = {
     windows: {
-      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.6.6/Manbox-Setup-1.6.6.exe',
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.6.7/Manbox-Setup-1.6.7.exe',
       label: 'Windows 安装包 · 约 100 MB',
     },
     mac: {
-      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.6.6/Manbox-1.6.6-arm64.dmg',
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.6.7/Manbox-1.6.7-arm64.dmg',
       label: 'macOS 安装包 · 约 100 MB',
     },
     android: {
-      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.6.6/Manbox-1.6.6.apk',
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.6.7/Manbox-1.6.7.apk',
       label: 'Android 安装包 · 约 3.8 MB',
     },
     ios: {
-      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.6.6/Manbox-1.6.6.ipa',
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.6.7/Manbox-1.6.7.ipa',
       label: 'iOS 安装包 · 约 2.2 MB',
     },
   };

@@ -1124,6 +1124,31 @@ html[data-theme="dark"] .is-tr-done::after {
   border-radius: 999px;
 }
 .spine-prog { position: absolute; left: 0; bottom: 0; width: 2px; background: #60cdff; z-index: 2; }
+/* 书脊排布：单行左右翻 / 到边缘换行；自适应时书脊加宽，书名不截断 */
+.shelf.is-nowrap { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
+.shelf.is-wrap { flex-wrap: wrap; overflow-x: visible; }
+.shelf.is-fit .spine-title { max-height: none; overflow: visible; }
+
+/* 书架分页器：列表上下各一条，内容为「首页 | 页码 / 共 X 页 | 末页 | 上一页 下一页」 */
+.lib-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 2px;
+}
+.lib-pager[hidden] { display: none; }
+.lib-pager-mid { display: inline-flex; align-items: center; gap: 6px; }
+.lib-pager input.input.num {
+  width: 64px;
+  height: 26px;
+  padding: 0 6px;
+  text-align: center;
+  font-size: 12px;
+}
+.lib-pager-total { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.lib-pager .btn:disabled { opacity: .42; cursor: default; pointer-events: none; }
 
 /* ---------- 空状态 ---------- */
 .empty {
@@ -4818,3 +4843,60 @@ body.is-dragsel .lan-bookcard { cursor: crosshair; }
   .lan-request { flex-wrap: wrap; }
   .lan-request-act { width: 100%; justify-content: flex-end; }
 }
+
+
+/* ---------- 个性化：主题色 / 字体 ---------- */
+html[data-accent="blue"] { --accent: #2f6df6; --accent-soft: rgba(47, 109, 246, .12); }
+html[data-accent="cyan"] { --accent: #0a9bb0; --accent-soft: rgba(10, 155, 176, .12); }
+html[data-accent="green"] { --accent: #1f9d63; --accent-soft: rgba(31, 157, 99, .12); }
+html[data-accent="violet"] { --accent: #6b4de0; --accent-soft: rgba(107, 77, 224, .13); }
+html[data-accent="rose"] { --accent: #d8446e; --accent-soft: rgba(216, 68, 110, .12); }
+html[data-accent="orange"] { --accent: #e2622c; --accent-soft: rgba(226, 98, 44, .12); }
+html[data-theme="dark"][data-accent="blue"] { --accent: #79a6ff; --accent-soft: rgba(121, 166, 255, .16); }
+html[data-theme="dark"][data-accent="cyan"] { --accent: #5ad0e0; --accent-soft: rgba(90, 208, 224, .16); }
+html[data-theme="dark"][data-accent="green"] { --accent: #62d6a0; --accent-soft: rgba(98, 214, 160, .16); }
+html[data-theme="dark"][data-accent="violet"] { --accent: #a894ff; --accent-soft: rgba(168, 148, 255, .18); }
+html[data-theme="dark"][data-accent="rose"] { --accent: #ff8fb0; --accent-soft: rgba(255, 143, 176, .16); }
+html[data-theme="dark"][data-accent="orange"] { --accent: #ffa477; --accent-soft: rgba(255, 164, 119, .16); }
+
+html[data-font="system"] {
+  --font: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  --font-display: var(--font);
+}
+html[data-font="yahei"] {
+  --font: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  --font-display: var(--font);
+}
+html[data-font="simsun"] {
+  --font: "SimSun", "Songti SC", "Noto Serif SC", serif;
+  --font-display: var(--font);
+}
+html[data-font="kaiti"] {
+  --font: "KaiTi", "STKaiti", "Kaiti SC", serif;
+  --font-display: var(--font);
+}
+html[data-font="mono"] {
+  --font: var(--mono);
+  --font-display: var(--mono);
+}
+
+.accent-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.accent-dot {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--dot);
+  cursor: pointer;
+  transition: transform .18s var(--ease), box-shadow .18s var(--ease), border-color .18s var(--ease);
+}
+.accent-dot:hover { transform: translateY(-1px); }
+.accent-dot.is-on { border-color: var(--text); box-shadow: 0 0 0 3px var(--accent-soft); }
+.accent-dot[data-accent="blue"] { --dot: #2f6df6; }
+.accent-dot[data-accent="cyan"] { --dot: #0a9bb0; }
+.accent-dot[data-accent="green"] { --dot: #1f9d63; }
+.accent-dot[data-accent="violet"] { --dot: #6b4de0; }
+.accent-dot[data-accent="rose"] { --dot: #d8446e; }
+.accent-dot[data-accent="orange"] { --dot: #e2622c; }
+

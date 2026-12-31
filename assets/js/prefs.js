@@ -10,6 +10,8 @@ export const PREFS_DEFAULT = {
   mode: 'ltr',
   fit: 'contain',
   motion: true,
+  accent: 'blue',
+  font: 'builtin',
   readerFullscreen: false,
   readerClock: true,
   readerClockSeconds: true,

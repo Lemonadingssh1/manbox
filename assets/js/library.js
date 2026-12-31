@@ -21,6 +21,9 @@ let comics = [];
 let filtered = [];
 let groups = [];
 let view = 'grid';
+// 书封 / 书脊各自的当前页，切换浏览设置或重新筛选时回到第一页
+let coverPage = 1;
+let spinePage = 1;
 let librarySpace = 'main';
 let selectMode = false;
 let privatePicker = false;
@@ -620,6 +623,7 @@ function applyFilter({ soft = false } = {}) {
   if (soft && applySoftFilter()) return;
   liveCovers = new Set();
   renderBooks();
+  paintSelection();
   renderContinue();
   pruneCovers(liveCovers);
   renderEmpty();
@@ -632,6 +636,9 @@ function applyFilter({ soft = false } = {}) {
 let renderedIds = new Set();
 
 function applySoftFilter() {
+  // 分页时藏掉几张卡片会让页码和总数对不上，直接整页重画
+  const cfg = libConfig();
+  if (cfg.coverMode === 'pages' || (cfg.spineMode === 'wrap' && cfg.spineWrap === 'pages')) return false;
   const cards = Array.from(document.querySelectorAll('#grid .book'));
   if (groups.length && !cards.length) return false;
   if (cards.length !== renderedIds.size) return false;
@@ -957,6 +964,213 @@ function renderEmpty() {
   if (shelf) shelf.hidden = none || view !== 'shelf';
   const head = $('.lib-head');
   if (head) head.hidden = none;
+  syncPagers();
+}
+
+/* ---------- 浏览方式：书封 / 书脊的滚动与分页 ---------- */
+const LIB_PER_MIN = 8;
+const LIB_PER_MAX = 60;
+
+function libPer(key, fallback) {
+  const n = Math.round(Number(prefs()[key]));
+  if (!Number.isFinite(n)) return fallback;
+  return clamp(n, LIB_PER_MIN, LIB_PER_MAX);
+}
+
+function libConfig() {
+  const p = prefs();
+  return {
+    coverMode: p.libCoverMode === 'pages' ? 'pages' : 'scroll',
+    coverPer: libPer('libCoverPer', 24),
+    spineMode: p.libSpineMode === 'wrap' ? 'wrap' : 'scroll',
+    spineWrap: p.libSpineWrap === 'scroll' ? 'scroll' : 'pages',
+    spinePer: libPer('libSpinePer', 20),
+    spineFit: !!p.libSpineFit,
+  };
+}
+
+/* 当前视图的分页状态：书封看 coverMode，书脊只有「换行 + 换页」才分页 */
+function libPageInfo() {
+  const cfg = libConfig();
+  const shelfSide = view === 'shelf';
+  const paged = shelfSide
+    ? (cfg.spineMode === 'wrap' && cfg.spineWrap === 'pages')
+    : cfg.coverMode === 'pages';
+  const per = shelfSide ? cfg.spinePer : cfg.coverPer;
+  const total = Math.max(1, Math.ceil(groups.length / per));
+  return {
+    shelfSide,
+    paged: paged && groups.length > 0,
+    total,
+    page: clamp(shelfSide ? spinePage : coverPage, 1, total),
+  };
+}
+
+function libPagerHTML(page, total) {
+  const off = (edge) => (edge ? ' disabled' : '');
+  return `
+    <button class="btn sm ghost" type="button" data-pager="first"${off(page <= 1)}>首页</button>
+    <span class="lib-pager-mid">
+      <input class="input num lib-pager-num" type="number" min="1" max="${total}" step="1" value="${page}" inputmode="numeric" data-pager="input" aria-label="页码" />
+      <span class="lib-pager-total">/ 共 ${total} 页</span>
+    </span>
+    <button class="btn sm ghost" type="button" data-pager="last"${off(page >= total)}>末页</button>
+    <button class="btn sm ghost" type="button" data-pager="prev"${off(page <= 1)}>上一页</button>
+    <button class="btn sm ghost" type="button" data-pager="next"${off(page >= total)}>下一页</button>`;
+}
+
+/* 分页器只有一对，始终夹在当前列表（书封或书脊）上下；两个分页器由同一份数据渲染，状态自然同步 */
+function libPagerEls() {
+  let top = $('#lib-pager-top');
+  let bottom = $('#lib-pager-bottom');
+  if (!top) {
+    top = document.createElement('div');
+    top.className = 'lib-pager';
+    top.id = 'lib-pager-top';
+  }
+  if (!bottom) {
+    bottom = document.createElement('div');
+    bottom.className = 'lib-pager';
+    bottom.id = 'lib-pager-bottom';
+  }
+  const list = view === 'shelf' ? $('#shelf') : $('#grid');
+  const host = list && list.parentNode;
+  if (host) {
+    if (top.parentNode !== host || top.nextElementSibling !== list) host.insertBefore(top, list);
+    if (bottom.parentNode !== host || bottom.previousElementSibling !== list) host.insertBefore(bottom, list.nextSibling);
+  }
+  return { top, bottom, list };
+}
+
+function syncPagers() {
+  const { top, bottom, list } = libPagerEls();
+  const info = libPageInfo();
+  const show = info.paged && !!list && !list.hidden;
+  [top, bottom].forEach((el) => {
+    if (!el) return;
+    el.hidden = !show;
+    if (show) el.innerHTML = libPagerHTML(info.page, info.total);
+  });
+}
+
+function scrollLibTop() {
+  const list = view === 'shelf' ? $('#shelf') : $('#grid');
+  const scroller = $('.content');
+  if (!list) return;
+  if (!scroller) {
+    list.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    return;
+  }
+  const y = scroller.scrollTop + list.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 10;
+  scroller.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+}
+
+function goLibPage(next) {
+  const info = libPageInfo();
+  const page = clamp(Math.round(Number(next)) || 1, 1, info.total);
+  if (info.shelfSide) spinePage = page;
+  else coverPage = page;
+  renderBooks();
+  renderEmpty();
+  paintSelection();
+  scrollLibTop();
+}
+
+function bindPagers() {
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest ? e.target.closest('.lib-pager [data-pager]') : null;
+    if (!btn || btn.disabled || btn.dataset.pager === 'input') return;
+    e.preventDefault();
+    const info = libPageInfo();
+    const act = btn.dataset.pager;
+    if (act === 'first') goLibPage(1);
+    else if (act === 'last') goLibPage(info.total);
+    else if (act === 'prev') goLibPage(info.page - 1);
+    else if (act === 'next') goLibPage(info.page + 1);
+  });
+  // 页码框回车跳转，Esc 还原成当前页
+  document.addEventListener('keydown', (e) => {
+    const input = e.target.closest ? e.target.closest('.lib-pager input[data-pager="input"]') : null;
+    if (!input) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      goLibPage(input.value);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      input.value = String(libPageInfo().page);
+      input.blur();
+    }
+  }, true);
+  document.addEventListener('focusout', (e) => {
+    const input = e.target.closest ? e.target.closest('.lib-pager input[data-pager="input"]') : null;
+    if (!input) return;
+    input.value = String(libPageInfo().page);
+  });
+}
+
+let libSyncing = false;
+
+function libSettingEls() {
+  return {
+    coverMode: $('#lib-cover-mode'),
+    coverPer: $('#lib-cover-per'),
+    coverPerField: $('#lib-cover-per-field'),
+    spineMode: $('#lib-spine-mode'),
+    spineWrap: $('#lib-spine-wrap'),
+    spineWrapField: $('#lib-spine-wrap-field'),
+    spinePer: $('#lib-spine-per'),
+    spinePerField: $('#lib-spine-per-field'),
+    spineFit: $('#lib-spine-fit'),
+  };
+}
+
+function paintLibSettings() {
+  const el = libSettingEls();
+  const cfg = libConfig();
+  if (!el.coverMode) return;
+  libSyncing = true;
+  el.coverMode.value = cfg.coverMode;
+  el.coverPer.value = String(cfg.coverPer);
+  el.spineMode.value = cfg.spineMode;
+  el.spineWrap.value = cfg.spineWrap;
+  el.spinePer.value = String(cfg.spinePer);
+  el.spineFit.checked = cfg.spineFit;
+  el.coverPerField.hidden = cfg.coverMode !== 'pages';
+  el.spineWrapField.hidden = cfg.spineMode !== 'wrap';
+  el.spinePerField.hidden = !(cfg.spineMode === 'wrap' && cfg.spineWrap === 'pages');
+  // select 被换成了自绘下拉，改完值补一次 change 才会刷新按钮文字（同步标记挡住自己的回调）
+  [el.coverMode, el.spineMode, el.spineWrap].forEach((sel) => sel.dispatchEvent(new Event('change')));
+  libSyncing = false;
+}
+
+function bindLibSettings() {
+  const el = libSettingEls();
+  if (!el.coverMode) return;
+  paintLibSettings();
+  const onChange = (fn) => (e) => {
+    if (libSyncing) return;
+    fn(e);
+  };
+  const readPer = (input, fallback) => {
+    const n = clamp(Math.round(Number(input.value) || fallback), LIB_PER_MIN, LIB_PER_MAX);
+    input.value = String(n);
+    return n;
+  };
+  // 改完立刻重画：筛选、搜索、选中状态都保留
+  const commit = async (patch) => {
+    await savePrefs(patch);
+    paintLibSettings();
+    coverPage = 1;
+    spinePage = 1;
+    applyFilter();
+  };
+  el.coverMode.addEventListener('change', onChange(() => commit({ libCoverMode: el.coverMode.value === 'pages' ? 'pages' : 'scroll' })));
+  el.coverPer.addEventListener('change', onChange(() => commit({ libCoverPer: readPer(el.coverPer, 24) })));
+  el.spineMode.addEventListener('change', onChange(() => commit({ libSpineMode: el.spineMode.value === 'wrap' ? 'wrap' : 'scroll' })));
+  el.spineWrap.addEventListener('change', onChange(() => commit({ libSpineWrap: el.spineWrap.value === 'scroll' ? 'scroll' : 'pages' })));
+  el.spinePer.addEventListener('change', onChange(() => commit({ libSpinePer: readPer(el.spinePer, 20) })));
+  el.spineFit.addEventListener('change', onChange(() => commit({ libSpineFit: el.spineFit.checked })));
 }
 
 function renderBooks() {
@@ -964,7 +1178,15 @@ function renderBooks() {
   const shelf = $('#shelf');
   if (!grid || !shelf) return;
 
-  grid.innerHTML = groups.map((g, i) => {
+  const cfg = libConfig();
+  const coverPaged = cfg.coverMode === 'pages';
+  const coverTotal = coverPaged ? Math.max(1, Math.ceil(groups.length / cfg.coverPer)) : 1;
+  coverPage = clamp(coverPage, 1, coverTotal);
+  const coverList = coverPaged
+    ? groups.slice((coverPage - 1) * cfg.coverPer, coverPage * cfg.coverPer)
+    : groups;
+
+  grid.innerHTML = coverList.map((g, i) => {
     const reading = groupReading(g);
     const progress = reading.progress || 0;
     const count = g.volumes.length;
@@ -997,19 +1219,31 @@ function renderBooks() {
           ${tags.length ? `<div class="tags">${tags.map((tag, idx) => `<span class="tag ${idx ? 'neutral' : ''}">${esc(tag)}</span>`).join('')}</div>` : ''}
         </div>
       </article>`;
-  }).join('') + (($('#search')?.value || '').trim() ? '' : `
+  }).join('') + (($('#search')?.value || '').trim() || coverPage < coverTotal ? '' : `
     <button class="book-add" type="button" data-add style="--d:${Math.min(groups.length, 12) * 26}ms">
       <svg viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
       <b>${esc(t('library.addTitle'))}</b>
       <i>${esc(t('library.addHint'))}</i>
     </button>`);
 
-  shelf.innerHTML = groups.map((g, i) => {
+  const spinePaged = cfg.spineMode === 'wrap' && cfg.spineWrap === 'pages';
+  const spineTotal = spinePaged ? Math.max(1, Math.ceil(groups.length / cfg.spinePer)) : 1;
+  spinePage = clamp(spinePage, 1, spineTotal);
+  const spineFrom = spinePaged ? (spinePage - 1) * cfg.spinePer : 0;
+  const spineList = spinePaged ? groups.slice(spineFrom, spineFrom + cfg.spinePer) : groups;
+
+  shelf.classList.toggle('is-nowrap', cfg.spineMode === 'scroll');
+  shelf.classList.toggle('is-wrap', cfg.spineMode === 'wrap');
+  shelf.classList.toggle('is-fit', cfg.spineFit);
+
+  shelf.innerHTML = spineList.map((g, i) => {
     const count = g.volumes.length;
     const h = 236 + ((g.rep.pageCount || 0) % 6) * 16;
-    const w = 48 + ((g.rep.pageCount || 0) % 4) * 6;
+    const baseW = 48 + ((g.rep.pageCount || 0) % 4) * 6;
     const progress = clamp((groupReading(g).progress || 0) * 100, 0, 100);
     const shown = groupTitle(g);
+    // 自适应：按书名长度加宽，夹在 72–200px，书名一列放不下就再占一列，不省略
+    const w = cfg.spineFit ? clamp(44 + [...shown].length * 9, 72, 200) : baseW;
     const rawTitle = prefs().serialAsTitle ? '' : (g.rep.seriesTitle || g.rep.title || '');
     const spineKey = coverKey(g.rep);
     const spineSrc = coverURL(g.rep);
@@ -1019,12 +1253,13 @@ function renderBooks() {
         ${g.rep.cover ? `<span class="spine-img" data-cover-key="${spineKey}"${spineSrc ? ` style="background-image:url(&quot;${spineSrc}&quot;)"` : ''}></span>` : ''}
         <span class="spine-shade"></span>
         <span class="spine-title" data-tr-title="${esc(rawTitle)}">${esc(shown)}</span>
-        <span class="spine-vol">${esc(count > 1 ? tf('series.shortCount', { n: count }) : (g.rep.serial || String(i + 1).padStart(2, '0')))}</span>
+        <span class="spine-vol">${esc(count > 1 ? tf('series.shortCount', { n: count }) : (g.rep.serial || String(spineFrom + i + 1).padStart(2, '0')))}</span>
         <span class="spine-prog" style="height:${progress}%"></span>
       </button>`;
   }).join('');
-  renderedIds = new Set(groups.map((g) => g.rep.id));
+  renderedIds = new Set([...coverList, ...spineList].map((g) => g.rep.id));
   markTitleLoading();
+  syncPagers();
 }
 
 function renderContinue() {
@@ -2512,6 +2747,7 @@ function bindToolbar() {
     setSelector($('#view-seg'), view);
     $('#grid').hidden = view !== 'grid' || !groups.length;
     $('#shelf').hidden = view !== 'shelf' || !groups.length;
+    syncPagers();
     try { localStorage.setItem('manbox:view', view); } catch (err) { /* 忽略 */ }
   });
 
@@ -2671,6 +2907,8 @@ export async function initLibrary() {
   $('#shelf').hidden = view !== 'shelf';
 
   bindToolbar();
+  bindPagers();
+  bindLibSettings();
   bindBooks();
   bindSheet();
   document.body.classList.add('is-library-loading');

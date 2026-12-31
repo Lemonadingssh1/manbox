@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="./assets/css/remote.css" />
 <link rel="stylesheet" href="./assets/css/comic.css" />
 <link rel="stylesheet" href="./assets/css/pixiv.css" />
+<link rel="stylesheet" href="./assets/css/rule34.css" />
 <link rel="stylesheet" href="./assets/css/tour.css" />
 </head>
 <body data-theme="light" data-motion="on">
@@ -74,12 +75,16 @@
           <span data-i18n="nav.backup">备份</span>
         </button>
         <button class="nav-item secret-only" data-nav="comic">
-          <b class="nav-letter" aria-hidden="true">C</b>
+          <img class="nav-ico" src="./assets/icons/secret-comic.png" alt="" aria-hidden="true" />
           <span>Comic</span>
         </button>
         <button class="nav-item secret-only" data-nav="pixiv">
-          <b class="nav-letter" aria-hidden="true">P</b>
+          <img class="nav-ico" src="./assets/icons/secret-pixiv.png" alt="" aria-hidden="true" />
           <span>Pixiv</span>
+        </button>
+        <button class="nav-item secret-only" data-nav="rule">
+          <img class="nav-ico" src="./assets/icons/secret-rule.png" alt="" aria-hidden="true" />
+          <span>Rule</span>
         </button>
         <button class="nav-item" data-nav="settings">
           <svg viewBox="0 0 24 24" fill="none"><path d="M10.4 3.7a1.65 1.65 0 0 1 3.2 0l.1.65a1.3 1.3 0 0 0 1.9.9l.58-.3a1.65 1.65 0 0 1 2.26 2.26l-.3.58a1.3 1.3 0 0 0 .9 1.9l.65.1a1.65 1.65 0 0 1 0 3.2l-.65.1a1.3 1.3 0 0 0-.9 1.9l.3.58a1.65 1.65 0 0 1-2.26 2.26l-.58-.3a1.3 1.3 0 0 0-1.9.9l-.1.65a1.65 1.65 0 0 1-3.2 0l-.1-.65a1.3 1.3 0 0 0-1.9-.9l-.58.3a1.65 1.65 0 0 1-2.26-2.26l.3-.58a1.3 1.3 0 0 0-.9-1.9l-.65-.1a1.65 1.65 0 0 1 0-3.2l.65-.1a1.3 1.3 0 0 0 .9-1.9l-.3-.58A1.65 1.65 0 0 1 7.9 4.9l.58.3a1.3 1.3 0 0 0 1.9-.9z" stroke="currentColor" stroke-width="1.35"/><circle cx="12" cy="12" r="2.7" stroke="currentColor" stroke-width="1.35"/></svg>
@@ -234,7 +239,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.6.6 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.6.7 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -512,6 +517,73 @@
         </header>
 
         <div class="cards" id="settings-cards">
+          <section class="card" id="personal-card">
+            <div class="card-head">
+              <h2>个性化</h2>
+              <p>主题色与字体只作用于这台设备，跟随深色 / 浅色模式自动适配。</p>
+            </div>
+            <div class="field">
+              <label>主题色</label>
+              <div class="accent-row" id="accent-row">
+                <button class="accent-dot" type="button" data-accent="blue" title="蓝" aria-label="蓝"></button>
+                <button class="accent-dot" type="button" data-accent="cyan" title="青" aria-label="青"></button>
+                <button class="accent-dot" type="button" data-accent="green" title="绿" aria-label="绿"></button>
+                <button class="accent-dot" type="button" data-accent="violet" title="紫" aria-label="紫"></button>
+                <button class="accent-dot" type="button" data-accent="rose" title="樱" aria-label="樱"></button>
+                <button class="accent-dot" type="button" data-accent="orange" title="橙" aria-label="橙"></button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="font-select">字体</label>
+              <select id="font-select">
+                <option value="builtin">内置（推荐）</option>
+                <option value="system">系统默认</option>
+                <option value="yahei">微软雅黑</option>
+                <option value="simsun">宋体</option>
+                <option value="kaiti">楷体</option>
+                <option value="mono">等宽</option>
+              </select>
+            </div>
+          </section>
+          <section class="card" id="lib-settings">
+            <div class="card-head">
+              <h2>书架浏览</h2>
+              <p>书封和书脊各自选滚动或分页，改完立刻生效，筛选和搜索条件都保留。</p>
+            </div>
+            <div class="field">
+              <label for="lib-cover-mode">书封模式</label>
+              <select id="lib-cover-mode">
+                <option value="scroll">无限上下翻</option>
+                <option value="pages">分页</option>
+              </select>
+            </div>
+            <div class="field" id="lib-cover-per-field" hidden>
+              <label for="lib-cover-per">每页本数</label>
+              <input class="input num" id="lib-cover-per" type="number" min="8" max="60" step="1" value="24" inputmode="numeric" />
+            </div>
+            <div class="field">
+              <label for="lib-spine-mode">书脊模式</label>
+              <select id="lib-spine-mode">
+                <option value="scroll">永远左右翻</option>
+                <option value="wrap">到边缘换行</option>
+              </select>
+            </div>
+            <div class="field" id="lib-spine-wrap-field" hidden>
+              <label for="lib-spine-wrap">换行后</label>
+              <select id="lib-spine-wrap">
+                <option value="pages">换页</option>
+                <option value="scroll">无限上下翻</option>
+              </select>
+            </div>
+            <div class="field" id="lib-spine-per-field" hidden>
+              <label for="lib-spine-per">每页本数</label>
+              <input class="input num" id="lib-spine-per" type="number" min="8" max="60" step="1" value="20" inputmode="numeric" />
+            </div>
+            <div class="row">
+              <span class="row-txt"><b>书脊自适应宽度</b><i>打开后书脊按书名长度自动加宽，书名完整显示。</i></span>
+              <input type="checkbox" id="lib-spine-fit" class="switch" />
+            </div>
+          </section>
           <section class="card" id="tour-card">
             <div class="card-head">
               <h2>新手教程</h2>
@@ -530,7 +602,6 @@
             </div>
             <div class="btn-row">
               <button class="btn" id="privacy-change-pass" type="button" data-i18n="private.changePass">修改六位密码</button>
-              <button class="btn ghost" id="privacy-exit" type="button" data-i18n="private.exit">退出隐私空间</button>
             </div>
             <div class="dt-sub" data-i18n="private.boss">老板模式</div>
             <div class="row">
@@ -841,7 +912,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.6.6</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.6.7</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / macOS / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
@@ -870,6 +941,10 @@
 
       <section class="view remote-view" id="view-pixiv">
         <div class="remote-shell" id="pixiv-shell"></div>
+      </section>
+
+      <section class="view remote-view" id="view-rule">
+        <div class="remote-shell" id="rule-shell"></div>
       </section>
 
     </main>

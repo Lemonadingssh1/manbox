@@ -18,12 +18,13 @@ import {
 import { initBoss, refreshBoss, hotkeyFromEvent, hotkeyLabel } from './boss.js';
 import { initComicView } from './comicapi.js';
 import { initPixivView } from './pixiv.js';
+import { initRuleView } from './rule34.js';
 import { loadSecretState, bindSecretTap, secretUnlocked } from './secret.js';
 import { initTours } from './tour.js';
 import { initSecretSync } from './secretsync.js';
 
-const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv' });
-const APP_VERSION = '1.6.6';
+const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv', rule: 'Rule' });
+const APP_VERSION = '1.6.7';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;
@@ -43,6 +44,39 @@ function systemTheme() {
 function resolveTheme(mode) {
   if (mode === 'light' || mode === 'dark') return mode;
   return systemTheme();
+}
+
+function applyPersonal() {
+  const p = prefs();
+  const accent = p.accent || 'blue';
+  const font = p.font || 'builtin';
+  document.documentElement.dataset.accent = accent;
+  document.documentElement.dataset.font = font;
+  const row = document.getElementById('accent-row');
+  if (row) row.querySelectorAll('[data-accent]').forEach((b) => b.classList.toggle('is-on', b.dataset.accent === accent));
+  const sel = document.getElementById('font-select');
+  if (sel && sel.value !== font) sel.value = font;
+}
+
+function bindPersonal() {
+  const row = document.getElementById('accent-row');
+  if (row && !row.dataset.bound) {
+    row.dataset.bound = '1';
+    row.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-accent]');
+      if (!b) return;
+      await savePrefs({ accent: b.dataset.accent });
+      applyPersonal();
+    });
+  }
+  const sel = document.getElementById('font-select');
+  if (sel && !sel.dataset.bound) {
+    sel.dataset.bound = '1';
+    sel.addEventListener('change', async () => {
+      await savePrefs({ font: sel.value });
+      applyPersonal();
+    });
+  }
 }
 
 function applyTheme(theme) {
@@ -157,7 +191,7 @@ function layoutSettingsCards() {
 
 function nav(view) {
   const content = $('.content');
-  if ((view === 'comic' || view === 'pixiv')
+  if ((view === 'comic' || view === 'pixiv' || view === 'rule')
     && (!secretUnlocked() || !document.body.classList.contains('privacy-space'))) view = 'library';
   // 离开书架时记住位置，回来还停在原处
   if (currentView === 'library' && view !== 'library' && content) libraryScroll = content.scrollTop;
@@ -359,7 +393,6 @@ function bindPrivacySettings() {
     }
     if (backupPrivate) backupPrivate.checked = mboxPrivate.checked;
   });
-  $('#privacy-exit')?.addEventListener('click', () => exitPrivacySpace(false));
   $('#privacy-exit-top')?.addEventListener('click', () => exitPrivacySpace(false));
   $('#privacy-change-pass')?.addEventListener('click', changePrivacyPassword);
 
@@ -1140,6 +1173,8 @@ async function boot() {
   bindNav();
   bindTheme();
   bindSettings();
+  applyPersonal();
+  bindPersonal();
   bindPrivacySettings();
   bindHotkeyDialog();
   bindData();
@@ -1152,6 +1187,7 @@ async function boot() {
   try {
     await initComicView();
     await initPixivView();
+    await initRuleView();
     initSecretSync();
   } catch (e) { /* 隐藏入口初始化失败不能挡住主程序启动 */ }
   initTours().catch(() => { /* 教程失败不影响使用 */ });

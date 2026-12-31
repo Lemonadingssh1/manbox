@@ -1,6 +1,15 @@
 /* 隐藏入口（Comic / Pixiv）与远程看图：只在隐私空间解锁后出现 */
 .secret-only { display: none !important; }
 body.secret-on.privacy-space .nav-item.secret-only { display: flex !important; }
+/* 隐藏入口的图标用图片，不再用字母 */
+.nav-ico {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  border-radius: 5px;
+  object-fit: cover;
+  background: var(--surface-sunken);
+}
 .nav-letter {
   width: 18px; height: 18px; flex: 0 0 auto;
   display: grid; place-items: center;

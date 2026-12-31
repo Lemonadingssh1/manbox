@@ -62,7 +62,7 @@ const S = {
   settingsOpen: false,
   tokenBusy: false,
   hint: false, // 抽屉的新手自动弹出是否已经用过
-  selfId: '', // 只在本地存过 refresh_token 时，用 /v1/user/me 补回来的 uid
+  selfId: '', // 只在本地存过 refresh_token 时，用 /v1/user/me/state 补回来的 uid
   usersCache: {}, // key = restrict:offset，公开 / 私密切换不重复拉取
   dl: { key: '', title: '', done: 0, total: 0, state: 'idle', error: '' }, // 保存到隐私书架的全局任务
   totalPages: 0, // 0 = 还没探测
@@ -70,6 +70,8 @@ const S = {
   pageProbing: false,
   pagerVisible: false,
   pageMore: false,
+  hasItems: false, // 列表里真的有内容，顶部条才显示
+  fallbackNoted: false, // 「读不到 uid，用关注动态兜底」只提示一次
 };
 
 let reqSeq = 0;
@@ -80,28 +82,69 @@ const qs = (sel) => {
   const el = shell();
   return el ? el.querySelector(sel) : null;
 };
+const qsAll = (sel) => {
+  const el = shell();
+  return el ? Array.from(el.querySelectorAll(sel)) : [];
+};
+
+/* 分页控件生成两份：顶部（is-top，更紧凑）+ 底部，靠 data-pg 找控件 */
+function pagerHtml() {
+  return `<div class="px-pager-scroll">
+            <button class="px-page-btn" type="button" data-p="first" data-pg="first">⏮ 首页</button>
+            <span class="px-page-jump">
+              <input class="px-page-input" data-pg="input" type="text" inputmode="numeric" value="1" aria-label="页码" />
+              <span class="px-page-total" data-pg="totalbox">/ 共 <em data-pg="total">?</em> 页</span>
+            </span>
+            <button class="px-page-btn" type="button" data-p="last" data-pg="last" hidden>⏭ 末页</button>
+            <button class="px-page-btn" type="button" data-p="prev" data-pg="prev">上一页</button>
+            <button class="px-page-btn" type="button" data-p="next" data-pg="next">下一页</button>
+          </div>`;
+}
 const apiBase = () => String(S.cfg.apiBase || DEFAULT_API).replace(/\/+$/, '');
 const myId = () => (S.auth.user && S.auth.user.id) || 0;
 
-/* 只存过 refresh_token 时 S.auth.user 可能是空的，这里补一次账号信息 */
+/* 在 /v1/user/me/state 这种结构未知的返回里递归找 uid */
+function deepUserId(node, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 5) return '';
+  if (Array.isArray(node)) {
+    for (const v of node) {
+      const hit = deepUserId(v, depth + 1);
+      if (hit) return hit;
+    }
+    return '';
+  }
+  if (node.user && node.user.id) return String(node.user.id);
+  if (node.user_id) return String(node.user_id);
+  if (node.userId) return String(node.userId);
+  if (node.id) return String(node.id);
+  for (const v of Object.values(node)) {
+    const hit = deepUserId(v, depth + 1);
+    if (hit) return hit;
+  }
+  return '';
+}
+
+/* 只存过 refresh_token 时 S.auth.user 可能没 id：
+   1) 令牌响应里的 user（已在 S.auth.user） 2) /v1/user/me/state 里递归找；都没有就返回空串，不抛错 */
 async function ensureMyId() {
   const known = myId();
-  if (known) return known;
+  if (known) return String(known);
   if (S.selfId) return S.selfId;
-  let d = null;
+  let uid = '';
   try {
-    d = await apiGet('/v1/user/me');
+    const d = await apiGet('/v1/user/me/state');
+    uid = deepUserId(d);
   } catch (err) {
-    d = await apiGet('/v2/user/me').catch(() => null);
+    uid = '';
   }
-  const user = d && (d.user || d);
-  if (!user || !user.id) throw new Error('读不到账号 ID，请重新保存一次令牌以读取账号信息');
-  S.selfId = String(user.id);
-  S.auth = { ...S.auth, user: { ...(S.auth.user || {}), ...user } };
+  if (!uid) return '';
+  S.selfId = uid;
+  S.auth = { ...S.auth, user: { ...(S.auth.user || {}), id: uid } };
   await setKV(AUTH_KEY, S.auth).catch(() => {});
   paintAccount();
-  return S.selfId;
+  return uid;
 }
+
 const hasCredential = () => !!(S.auth.refreshToken || S.cfg.refreshToken);
 const tokenTool = () => (window.manbox && window.manbox.pixivToken) || null;
 
@@ -386,19 +429,9 @@ function renderShell() {
       </div>
 
       <div class="px-sub" id="px-sub" hidden></div>
+      <div class="px-pager is-top" id="px-pager-top" data-pager hidden>${pagerHtml()}</div>
       <div class="px-body" id="px-body"></div>
-      <div class="px-pager" id="px-pager" hidden>
-        <div class="px-pager-scroll">
-          <button class="px-page-btn" type="button" data-p="first" id="px-first">⏮ 首页</button>
-          <span class="px-page-jump">
-            <input class="px-page-input" id="px-page-input" type="text" inputmode="numeric" value="1" aria-label="页码" />
-            <span class="px-page-total" id="px-page-total">/ 共 <em id="px-total">?</em> 页</span>
-          </span>
-          <button class="px-page-btn" type="button" data-p="last" id="px-last" hidden>⏭ 末页</button>
-          <button class="px-page-btn" type="button" data-p="prev" id="px-prev">上一页</button>
-          <button class="px-page-btn" type="button" data-p="next" id="px-next">下一页</button>
-        </div>
-      </div>
+      <div class="px-pager" id="px-pager" data-pager hidden>${pagerHtml()}</div>
       <div class="px-modal" id="pixiv-detail" hidden>
         <div class="px-modal-mask" data-p="detail-close" aria-hidden="true"></div>
         <div class="px-modal-card" id="pixiv-detail-card"></div>
@@ -458,12 +491,12 @@ function bindShell() {
     if (e.target.id === 'px-sort') { S.sort = e.target.value; S.offset = 0; loadList(); }
   });
   el.addEventListener('input', (e) => {
-    if (e.target.id !== 'px-page-input') return;
+    if (!e.target.dataset || e.target.dataset.pg !== 'input') return;
     const digits = e.target.value.replace(/[^\d]/g, '');
     if (digits !== e.target.value) e.target.value = digits;
   });
   el.addEventListener('keydown', (e) => {
-    if (e.target.id === 'px-page-input') {
+    if (e.target.dataset && e.target.dataset.pg === 'input') {
       if (e.key === 'Enter') { e.preventDefault(); jumpToPage(e.target.value); return; }
       if (e.key === 'Escape') {
         e.stopPropagation(); // 只还原页码，不要再顺带关掉设置抽屉
@@ -740,11 +773,26 @@ function openArtist(id, name) {
 }
 
 /* ---------- 数据 ---------- */
-/* 全部不过滤；全年龄只要 x_restrict === 0；R18 只要 x_restrict > 0 */
+/* 不同端点字段不一致：有的包在 illust 里，有的用 is_r18 / illust_content_type.sexual，
+   统一抹平成 isR18，列表 / 筛选 / 角标都只看这个结果 */
+const R18_TAGS = ['r-18', 'r18', 'r-18g', 'r18g'];
+
+function normalizeIllust(raw) {
+  const item = (raw && raw.illust) || raw || {};
+  const ct = item.illust_content_type || {};
+  const tags = (item.tags || []).map((t) => String((t && t.name) || t || '').toLowerCase().replace(/\s+/g, ''));
+  const isR18 = Number(item.x_restrict) > 0
+    || item.is_r18 === true
+    || Number(ct.sexual) > 0
+    || tags.some((t) => R18_TAGS.indexOf(t) >= 0);
+  return { ...item, isR18 };
+}
+
+/* 全部不过滤；全年龄只要 isR18 为假；R18 只要 isR18 为真 */
 function applyAge(items) {
   if (S.age === 'all') return items;
-  if (S.age === 'safe') return items.filter((it) => Number(it.x_restrict) === 0);
-  return items.filter((it) => Number(it.x_restrict) > 0);
+  if (S.age === 'safe') return items.filter((it) => !it.isR18);
+  return items.filter((it) => it.isR18);
 }
 
 function pageInfo(data, items) {
@@ -781,6 +829,7 @@ async function fetchIllustPage(offset = S.offset) {
   }
   if (S.tab === 'bookmarks') {
     const uid = await ensureMyId();
+    if (!uid) throw new Error('读不到账号 ID，请重新保存一次令牌以读取账号信息');
     const d = await apiGet('/v1/user/bookmarks/illust', { user_id: uid, restrict: S.bookmarkRestrict, filter: 'for_ios', offset });
     const items = (d && d.illusts) || [];
     return { items, more: pageInfo(d, items) };
@@ -838,14 +887,22 @@ function pickUsers(d) {
 }
 
 async function usersFromFollowFeed(seenIds) {
-  // 关注列表接口在某些账号 / 区域会返回 403 或空，退一步从关注动态里收集作者
+  // 关注列表接口在某些账号 / 区域会 403 或空，退一步从关注动态里收集作者
   const seen = new Set(seenIds || []);
   const out = [];
   for (let round = 0; round < 3; round++) {
-    const feed = await apiGet('/v1/illust/follow', { restrict: S.followRestrict, offset: round * 30 });
+    let feed = null;
+    try {
+      feed = await apiGet('/v1/illust/follow', { restrict: S.followRestrict, filter: 'for_ios', offset: round * PAGE });
+    } catch (err) {
+      // 私密关注受限时，第一轮先用公开动态兜一次
+      if (round > 0 || S.followRestrict === 'public') throw err;
+      feed = await apiGet('/v1/illust/follow', { restrict: 'public', filter: 'for_ios', offset: 0 });
+    }
     const rows = (feed && feed.illusts) || [];
     for (const ill of rows) {
-      const u = ill && ill.user;
+      const item = normalizeIllust(ill);
+      const u = item.user;
       if (!u || !u.id || seen.has(String(u.id))) continue;
       seen.add(String(u.id));
       out.push({ user: u, is_followed: true, fromFeed: true });
@@ -859,35 +916,51 @@ async function followUsersPage() {
   const key = S.followRestrict + ':' + S.offset;
   const hit = S.usersCache[key];
   if (hit) return hit;
-  let lastErr = null;
-  const uid = await ensureMyId().catch((err) => { lastErr = err; return ''; });
-  const attempts = [];
-  if (uid) {
-    attempts.push(['/v1/user/following', { user_id: uid, restrict: S.followRestrict, offset: S.offset }]);
-    attempts.push(['/v2/user/following', { user_id: uid, restrict: S.followRestrict, offset: S.offset }]);
-  }
-  // 有些版本允许省略 user_id，按自己账号返回
-  attempts.push(['/v1/user/following', { restrict: S.followRestrict, offset: S.offset }]);
 
+  const uid = await ensureMyId();
+  let items = [];
   let d = null;
-  for (const [path, params] of attempts) {
-    try {
-      d = await apiGet(path, params);
-      if (pickUsers(d).length) break;
-    } catch (err) {
-      lastErr = err;
-      d = null;
+  let fromFeed = false;
+
+  if (uid) {
+    const params = { user_id: uid, restrict: S.followRestrict, offset: S.offset };
+    for (const path of ['/v1/user/following', '/v2/user/following']) {
+      try {
+        d = await apiGet(path, params);
+        items = pickUsers(d);
+        if (items.length) break;
+      } catch (err) {
+        d = null;
+        // 私密关注被拒（没开私密关注 / 权限不足）时，退回公开关注再试一次
+        if (S.followRestrict === 'private') {
+          try {
+            d = await apiGet(path, { ...params, restrict: 'public' });
+            items = pickUsers(d);
+            if (items.length) { toast('私密关注取不到，已按公开关注显示', 2400); break; }
+          } catch (err2) {
+            d = null;
+          }
+        }
+      }
     }
   }
-  let items = d ? pickUsers(d) : [];
-  let fromFeed = false;
+
   if (!items.length) {
+    // 没有 uid / 接口失败：从关注动态里收集作者兜底，别把「端点不存在」丢给用户
+    if (!S.fallbackNoted) {
+      S.fallbackNoted = true;
+      toast(uid ? '关注列表接口没返回，先用关注动态里的画师代替' : '读不到账号 ID，先用关注动态里的画师代替', 2600);
+    }
     try {
-      const extra = await usersFromFollowFeed(items.map((it) => String(it.user.id)));
-      if (extra.length) { items = items.concat(extra); fromFeed = true; }
-    } catch (err) { lastErr = err; }
+      const extra = await usersFromFollowFeed([]);
+      if (extra.length) { items = extra; fromFeed = true; }
+    } catch (err) {
+      items = [];
+    }
   }
-  if (!items.length) throw lastErr || new Error('关注列表返回空，可能是接口权限或网络问题');
+
+  if (!items.length) throw new Error('关注列表暂时取不到，点重试或切到公开关注');
+
   const page = { items, more: fromFeed ? false : pageInfo(d, items), fromFeed };
   if (!fromFeed) S.usersCache[key] = page;
   return page;
@@ -910,7 +983,7 @@ function renderCards(items) {
 }
 
 function cardHtml(item) {
-  const r18 = Number(item.x_restrict) > 0;
+  const r18 = !!item.isR18;
   const ugoira = item.type === 'ugoira' || Number(item.illust_type) === 2;
   return `<article class="px-card" data-id="${item.id}" tabindex="0" role="button" aria-label="${esc(item.title || '无题')}">
     <div class="px-cover">
@@ -1006,31 +1079,37 @@ function setPager(visible, more) {
   paintPager();
 }
 
+/* 顶部 / 底部两份分页条状态完全同步：页码、总页数、找末页中的禁用态 */
 function paintPager() {
-  const pager = qs('#px-pager');
-  if (!pager) return;
-  pager.hidden = !S.pagerVisible;
-  if (!S.pagerVisible) return;
+  const bottom = qs('#px-pager');
+  const top = qs('#px-pager-top');
+  const showTop = S.pagerVisible && S.hasItems; // 顶部只在有列表内容时出现
+  if (bottom) bottom.hidden = !S.pagerVisible;
+  if (top) top.hidden = !showTop;
+  if (!bottom && !top) return;
   const page = currentPage();
   const total = S.totalPages;
   const probe = canProbePages();
-  const input = qs('#px-page-input');
-  if (input && document.activeElement !== input) input.value = String(page);
-  const totalBox = qs('#px-page-total');
-  if (totalBox) totalBox.hidden = !probe;
-  const totalEl = qs('#px-total');
-  if (totalEl) totalEl.textContent = total ? String(total) : '?';
-  const first = qs('#px-first');
-  const prev = qs('#px-prev');
-  const next = qs('#px-next');
-  const last = qs('#px-last');
-  if (first) first.disabled = page <= 1;
-  if (prev) prev.disabled = page <= 1;
-  if (next) next.disabled = total ? page >= total : !S.pageMore;
-  if (last) {
-    last.hidden = !probe;
-    last.disabled = S.pageProbing || (!!total && page >= total);
-    last.textContent = S.pageProbing ? '找末页…' : '⏭ 末页';
+  for (const box of [top, bottom]) {
+    if (!box || box.hidden) continue;
+    const input = box.querySelector('[data-pg="input"]');
+    if (input && document.activeElement !== input) input.value = String(page);
+    const totalBox = box.querySelector('[data-pg="totalbox"]');
+    if (totalBox) totalBox.hidden = !probe;
+    const totalEl = box.querySelector('[data-pg="total"]');
+    if (totalEl) totalEl.textContent = total ? String(total) : '?';
+    const first = box.querySelector('[data-pg="first"]');
+    const prev = box.querySelector('[data-pg="prev"]');
+    const next = box.querySelector('[data-pg="next"]');
+    const last = box.querySelector('[data-pg="last"]');
+    if (first) first.disabled = page <= 1;
+    if (prev) prev.disabled = page <= 1;
+    if (next) next.disabled = total ? page >= total : !S.pageMore;
+    if (last) {
+      last.hidden = !probe;
+      last.disabled = S.pageProbing || (!!total && page >= total);
+      last.textContent = S.pageProbing ? '找末页…' : '⏭ 末页';
+    }
   }
 }
 
@@ -1039,10 +1118,9 @@ function jumpToPage(value) {
   let n = parseInt(String(value == null ? '' : value).replace(/[^\d]/g, ''), 10);
   if (!Number.isFinite(n) || n < 1) n = 1;
   if (n > limit) n = limit;
-  const input = qs('#px-page-input');
-  if (input) input.value = String(n);
+  qsAll('[data-pg="input"]').forEach((el) => { el.value = String(n); });
   const offset = (n - 1) * PAGE;
-  if (offset === S.offset) return;
+  if (offset === S.offset) { paintPager(); return; }
   S.offset = offset;
   loadList();
 }
@@ -1120,6 +1198,7 @@ async function loadList() {
   S.loading = true;
   renderSub();
   const userMode = !S.scope && S.tab === 'follow' && S.followMode === 'users';
+  S.hasItems = false;
   renderSkeleton(userMode ? 6 : 12);
   setPager(false, false);
   try {
@@ -1129,7 +1208,7 @@ async function loadList() {
       S.loading = false;
       S.list = page.items;
       if (!page.items.length) renderEmpty(emptyText(), emptyHint());
-      else renderUsers(page.items);
+      else { renderUsers(page.items); S.hasItems = true; }
       if (page.fromFeed) toast('关注列表接口受限，已从关注动态里整理出画师', 2600);
       setPager(page.more || S.offset > 0, page.more);
       return;
@@ -1137,15 +1216,16 @@ async function loadList() {
     const page = await fetchIllustPage();
     if (seq !== reqSeq) return;
     S.loading = false;
-    const items = applyAge(page.items);
+    const items = applyAge((page.items || []).map(normalizeIllust));
     S.list = items;
     if (!items.length) renderEmpty(emptyText(), emptyHint());
-    else renderCards(items);
+    else { renderCards(items); S.hasItems = true; }
     const paged = S.tab !== 'new';
     setPager(paged && (page.more || S.offset > 0), page.more);
   } catch (err) {
     if (seq !== reqSeq) return;
     S.loading = false;
+    S.hasItems = false;
     renderError(err);
     setPager(false, false);
   }
@@ -1176,6 +1256,8 @@ async function reload(showHint = false) {
     paintAccount();
     paintStatus(err && err.message ? err.message : '登录失败', true);
     toggleSettings(true);
+    S.hasItems = false;
+    setPager(false, false);
     renderEmpty('登录失败', (err && err.message) || String(err));
   }
 }
@@ -1370,7 +1452,7 @@ function detailHtml(item) {
             <span>♥ ${fmtNum(item.total_bookmarks || 0)}</span>
             <span>👁 ${fmtNum(item.total_view || 0)}</span>
             <span>${pages.length} 页</span>
-            ${Number(item.x_restrict) > 0 ? '<span class="is-r18">R-18</span>' : ''}
+            ${item.isR18 ? '<span class="is-r18">R-18</span>' : ''}
             ${item.illust_ai_type === 2 ? '<span>AI</span>' : ''}
             <span>${esc((item.create_date || '').slice(0, 10))}</span>
           </div>
@@ -1410,7 +1492,7 @@ async function openDetail(id) {
   try {
     const data = await apiGet('/v1/illust/detail', { illust_id: id });
     if (seq !== detailSeq) return;
-    const item = (data && data.illust) || null;
+    const item = data && data.illust ? normalizeIllust(data.illust) : null;
     if (!item) throw new Error('作品不存在');
     S.detail = item;
     card.innerHTML = detailHtml(item);

@@ -1,9 +1,9 @@
 /* Comic：橙色主视觉漫画页（发现 / 书库 / 下载 / 双图源收藏 / 图源登录 / 一键服务）
    数据来自自建 Comic API：桌面版走 Electron 主进程，手机走 CapacitorHttp，
    浏览器只能依赖对方 CORS，连不上时给友好提示而不是抛错。 */
-import { esc, toast, debounce, download, fmtNum } from './ui.js';
+import { esc, toast, debounce, download } from './ui.js';
 import { getKV, setKV } from './db.js';
-import { netJSON, netRequest } from './net.js';
+import { netJSON, netRequest, netImageURL } from './net.js';
 import { remoteImage } from './remote-ui.js';
 import { openRemoteReader } from './reader.js';
 import { importRemoteComic, refresh } from './library.js';
@@ -458,7 +458,9 @@ function paintHead() {
   if (S.q) {
     const sorts = sortOptions('search');
     head.hidden = false;
-    head.innerHTML = '<p>“' + esc(S.q) + '” 的搜索结果 <em>· ' + (S.total ? fmtNum(S.total) : S.items.length) + ' 条</em></p>'
+    head.innerHTML = '<p>“' + esc(S.q) + '” 的搜索结果 <em>· 第 ' + S.page + ' 页'
+      + (S.totalPages ? ' / 共 ' + S.totalPages + ' 页' : '')
+      + ' · 本页 ' + S.items.length + ' 条</em></p>'
       + '<div class="cx-rhead-act">'
       + (sorts.length
         ? '<select class="cx-select" data-role="search-sort" aria-label="排序"><option value="">默认排序</option>'
@@ -521,7 +523,8 @@ async function loadDiscover() {
     S.items = items;
     // 翻到空页说明上一页就是最后一页，顺手把总页数记下来
     if (!items.length && S.page > 1) S.totalPages = S.page - 1;
-    S.total = Number(payload && (payload.upstream_count || payload.total)) || items.length;
+    // upstream_count 只是本页条数（JM 每页 80），不能当“总结果数”用
+    S.total = items.length;
     paintCards(box, items, { pager: S.quick !== 'random' });
     paintHead();
   } catch (err) {
@@ -532,6 +535,9 @@ async function loadDiscover() {
 }
 
 /* ---------- 封面网格 ---------- */
+const COVER_EAGER = 12;
+let coverTimer = 0;
+
 function cardHtml(item) {
   const src = item.source || S.source || (S.tab.indexOf('fav-') === 0 ? favSource() : '');
   const tags = tagsOf(item).slice(0, 3);
@@ -547,15 +553,16 @@ function cardHtml(item) {
 /* 分页条：⏮ 首页 ｜ [页码] / 共 X 页 ｜ ⏭ 末页 ｜ 上一页 下一页 */
 const PAGE_LIMIT = 300;
 
-function pagerHtml() {
+function pagerHtml(opts) {
   const total = S.totalPages || 0;
   const probing = !!S.probingLast;
   const atEnd = total ? S.page === total : false;
   const overEnd = total ? S.page > total : false;
-  return '<div class="cx-pager" id="cx-pager">'
+  const top = !!(opts && opts.top);
+  return '<div class="cx-pager' + (top ? ' is-top' : '') + '">'
     + '<button class="cx-btn is-sm is-ghost" type="button" data-act="first"' + (S.page <= 1 ? ' disabled' : '') + '>' + ICO.skipStart + '首页</button>'
     + '<span class="cx-page-box">'
-    + '<input class="cx-page-input" id="cx-page-input" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="跳转到页码" value="' + S.page + '" />'
+    + '<input class="cx-page-input" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-label="跳转到页码" value="' + S.page + '" />'
     + '<span class="cx-page-total">/ 共 ' + (total || '?') + ' 页</span>'
     + '</span>'
     + '<button class="cx-btn is-sm is-ghost" type="button" data-act="last"' + (probing || atEnd ? ' disabled' : '') + '>' + ICO.skipEnd + (probing ? '找末页…' : '末页') + '</button>'
@@ -568,23 +575,48 @@ function pagerHtml() {
 function refreshPager() {
   const box = document.getElementById('cx-results');
   if (!box) return;
-  const old = box.querySelector('.cx-pager');
-  if (!old) return;
-  const tpl = document.createElement('div');
-  tpl.innerHTML = pagerHtml();
-  if (tpl.firstElementChild) old.replaceWith(tpl.firstElementChild);
+  box.querySelectorAll('.cx-pager').forEach((old) => {
+    const tpl = document.createElement('div');
+    tpl.innerHTML = pagerHtml({ top: old.classList.contains('is-top') });
+    if (tpl.firstElementChild) old.replaceWith(tpl.firstElementChild);
+  });
 }
 
 function jumpToPage(raw) {
-  const input = document.getElementById('cx-page-input');
   const max = S.totalPages || PAGE_LIMIT;
   let n = parseInt(String(raw == null ? '' : raw).replace(/[^\d]/g, ''), 10);
   if (!Number.isFinite(n) || n < 1) n = 1;
   if (n > max) n = max;
-  if (input) input.value = String(n);
+  document.querySelectorAll('.cx-page-input').forEach((el) => { el.value = String(n); });
   if (n === S.page) return;
   S.page = n;
   loadTab();
+}
+
+/* 列表滚动容器（桌面端是 .content，手机端可能是 body） */
+function scrollHost(el) {
+  let node = el && el.parentElement;
+  while (node && node !== document.body) {
+    const cs = getComputedStyle(node);
+    if (/(auto|scroll|overlay)/.test(cs.overflowY) && node.scrollHeight > node.clientHeight + 4) return node;
+    node = node.parentElement;
+  }
+  return null;
+}
+
+/* 翻页 / 重新搜索后回到列表顶部：一方面符合浏览习惯，另一方面让顶部封面进入观察器范围 */
+function scrollToResults() {
+  const box = document.getElementById('cx-results');
+  if (!box) return;
+  const rect = box.getBoundingClientRect();
+  const host = scrollHost(box);
+  if (host) {
+    const delta = rect.top - host.getBoundingClientRect().top - 8;
+    if (delta < -4) host.scrollTo({ top: Math.max(0, host.scrollTop + delta), behavior: 'smooth' });
+    return;
+  }
+  const delta = rect.top - 72;
+  if (delta < -4) window.scrollTo({ top: Math.max(0, window.scrollY + delta), behavior: 'smooth' });
 }
 
 /* 探测某一页有几条：复用当前上下文的取数分支，只关心返回条数 */
@@ -662,13 +694,51 @@ function paintCards(box, items, opts = {}) {
       + (pager && S.page > 1 ? pagerHtml() : '');
     return;
   }
-  box.innerHTML = '<div class="cx-grid">' + items.map(cardHtml).join('') + '</div>' + (pager ? pagerHtml() : '');
+  box.innerHTML = (pager ? pagerHtml({ top: true }) : '')
+    + '<div class="cx-grid">' + items.map(cardHtml).join('') + '</div>'
+    + (pager ? pagerHtml() : '');
   box.querySelectorAll('.cx-cover img').forEach((img, i) => {
     const item = items[i];
     if (!item) return;
     const src = item.source || S.source || favSource();
-    remoteImage(img, coverSrc(src, item.cover), authHeaders(), 'c:' + src + ':' + item.id);
+    const url = coverSrc(src, item.cover);
+    if (!url) return;
+    const key = 'c:' + src + ':' + item.id;
+    img.dataset.cxCover = url;
+    img.dataset.cxKey = key;
+    remoteImage(img, url, authHeaders(), key);
+    // 首屏几张主动取：长列表里观察器有时半天不回调，顶上一片空白
+    if (i < COVER_EAGER) loadCoverNow(img, url, key);
   });
+  scheduleCoverRetry(box);
+  scrollToResults();
+}
+
+/* 主动取封面（与观察器共用 netImageURL 缓存，不会重复下载） */
+function loadCoverNow(img, url, key) {
+  netImageURL(url, authHeaders(), key).then((u) => {
+    if (!img.isConnected) return;
+    img.classList.remove('is-failed');
+    img.src = u;
+    img.classList.add('is-loaded');
+  }).catch(() => {
+    if (img.isConnected && !img.classList.contains('is-loaded')) img.classList.add('is-failed');
+  });
+}
+
+/* 渲染完兜底：把失败的封面重新挂回观察器再试一次 */
+function scheduleCoverRetry(box) {
+  clearTimeout(coverTimer);
+  coverTimer = setTimeout(() => {
+    if (!box.isConnected) return;
+    box.querySelectorAll('.cx-cover img.is-failed').forEach((img) => {
+      if (img.dataset.cxRetry === '1' || !img.dataset.cxCover) return;
+      if (img.classList.contains('is-loaded')) { img.classList.remove('is-failed'); return; }
+      img.dataset.cxRetry = '1';
+      img.classList.remove('is-failed');
+      remoteImage(img, img.dataset.cxCover, authHeaders(), (img.dataset.cxKey || '') + ':r');
+    });
+  }, 2000);
 }
 
 /* ---------- 书库 ---------- */
