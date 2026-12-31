@@ -74,7 +74,21 @@ const S = {
   inited: false,
 };
 
-const site = () => SITES.find((s) => s.key === S.cfg.site) || SITES[0];
+const CUSTOM_TYPES = ['gelbooru', 'danbooru', 'moebooru', 'e621', 'derpibooru'];
+const customSites = () => (S.cfg.custom || []).map((s) => Object.assign({ custom: true }, s));
+const allSites = () => SITES.concat(customSites());
+const site = () => allSites().find((s) => s.key === S.cfg.site) || SITES[0];
+
+/* 自定义站点只认这几种接口，地址必须是 http(s) */
+function sanitizeCustom(raw) {
+  const name = String((raw && raw.name) || '').trim().slice(0, 24);
+  const base = String((raw && raw.base) || '').trim().replace(/\/+$/, '');
+  if (!name || !/^https?:\/\//i.test(base)) return null;
+  const type = CUSTOM_TYPES.indexOf(raw && raw.type) >= 0 ? raw.type : 'gelbooru';
+  let key = String((raw && raw.key) || '').trim();
+  if (key.indexOf('custom:') !== 0) key = 'custom:' + (key || base.replace(/^https?:\/\//i, '').replace(/[^a-z0-9]+/gi, '-').slice(0, 24));
+  return { key: key, name: name, type: type, base: base };
+}
 /* 每个站点一套独立设置：base / apiKey / userId / login */
 const siteCfg = (key) => (S.cfg.sites && S.cfg.sites[key || S.cfg.site]) || {};
 const base = () => String(siteCfg().base || site().base || '').replace(/\/+$/, '');
@@ -87,8 +101,16 @@ function joinUrl(root, path) {
 
 function normalizeCfg(raw) {
   const src = raw || {};
-  const next = { site: src.site || 'rule34', rating: src.rating || 'all', sites: Object.assign({}, src.sites || {}) };
-  if (!SITES.some((s) => s.key === next.site)) next.site = 'rule34';
+  const next = { site: src.site || 'rule34', rating: src.rating || 'all', sites: Object.assign({}, src.sites || {}), custom: [] };
+  const seen = new Set();
+  (Array.isArray(src.custom) ? src.custom : []).forEach((one) => {
+    const clean = sanitizeCustom(one);
+    if (!clean || seen.has(clean.key)) return;
+    seen.add(clean.key);
+    next.custom.push(clean);
+  });
+  const known = SITES.concat(next.custom);
+  if (!known.some((s) => s.key === next.site)) next.site = 'rule34';
   if (['all', 'safe', 'questionable', 'explicit'].indexOf(next.rating) < 0) next.rating = 'all';
   // 兼容旧版平铺字段
   if ((src.apiKey || src.userId || src.login || src.base) && !next.sites[next.site]) {
@@ -461,10 +483,19 @@ function renderShell() {
     + '<div class="bo-sheet-mask" data-act="sheet-close"></div>'
     + '<div class="bo-sheet-card" role="dialog" aria-modal="true" aria-label="站点设置">'
     + '<div class="bo-sheet-head"><b>站点设置</b><button type="button" data-act="sheet-close" aria-label="收起">' + ICO.close + '</button></div>'
-    + '<label class="bo-field"><span>站点</span><select id="bo-site">' + SITES.map((s) => '<option value="' + s.key + '">' + esc(s.name) + '</option>').join('') + '</select></label>'
+    + '<label class="bo-field"><span>站点</span><select id="bo-site">' + allSites().map((s) => '<option value="' + s.key + '">' + esc(s.name) + '</option>').join('') + '</select></label>'
     + '<p class="bo-note" id="bo-mode-hint"></p>'
     + '<div id="bo-fields"></div>'
     + '<label class="bo-field"><span>接口地址（留空用默认）</span><input id="bo-base" type="url" spellcheck="false" placeholder="https://" /></label>'
+    + '<div class="bo-custom">'
+    + '<div class="bo-custom-head"><span>自定义 Booru</span><button type="button" data-act="custom-add">＋ 添加</button></div>'
+    + '<div id="bo-custom-list"></div>'
+    + '<div id="bo-custom-form" hidden>'
+    + '<label class="bo-field"><span>名称</span><input id="bo-c-name" type="text" spellcheck="false" placeholder="例如 My Booru" /></label>'
+    + '<label class="bo-field"><span>接口类型</span><select id="bo-c-type">' + CUSTOM_TYPES.map((t) => '<option value="' + t + '">' + t + '</option>').join('') + '</select></label>'
+    + '<label class="bo-field"><span>接口地址</span><input id="bo-c-base" type="url" spellcheck="false" placeholder="https://" /></label>'
+    + '<div class="bo-sheet-acts"><button class="bo-btn is-primary" type="button" data-act="custom-save">保存并切换</button><button class="bo-btn" type="button" data-act="custom-cancel">取消</button></div>'
+    + '</div></div>'
     + '<p class="bo-note">每个站点的设置彼此独立，切换站点会立刻换成它自己的填写内容。</p>'
     + '<div class="bo-sheet-acts"><button class="bo-btn is-primary" type="button" data-act="cfg-save">保存并刷新</button><button class="bo-btn" type="button" data-act="sheet-close">取消</button></div>'
     + '</div></div>'
@@ -481,7 +512,7 @@ function renderShell() {
 function paintSites() {
   const box = el('bo-sites');
   if (!box) return;
-  box.innerHTML = SITES.map((s) => '<button type="button" data-site="' + s.key + '" class="' + (s.key === S.cfg.site ? 'is-on' : '') + '">' + esc(s.name) + '</button>').join('');
+  box.innerHTML = allSites().map((s) => '<button type="button" data-site="' + s.key + '" class="' + (s.key === S.cfg.site ? 'is-on' : '') + '">' + esc(s.name) + '</button>').join('');
 }
 
 function paintRating() {
@@ -758,10 +789,13 @@ function fieldsOf(s) {
 
 function fillConfig(key) {
   const target = key || S.cfg.site;
-  const s = SITES.find((x) => x.key === target) || SITES[0];
+  const s = allSites().find((x) => x.key === target) || SITES[0];
   const own = S.cfg.sites[target] || {};
   const siteEl = el('bo-site');
-  if (siteEl) siteEl.value = s.key;
+  if (siteEl) {
+    siteEl.innerHTML = allSites().map((x) => '<option value="' + x.key + '">' + esc(x.name) + '</option>').join('');
+    siteEl.value = s.key;
+  }
   const box = el('bo-fields');
   if (box) {
     box.innerHTML = fieldsOf(s).map((k) => {
@@ -783,7 +817,7 @@ async function saveConfig() {
   const siteEl = el('bo-site');
   const baseEl = el('bo-base');
   const nextSite = siteEl ? siteEl.value : S.cfg.site;
-  const s = SITES.find((x) => x.key === nextSite) || SITES[0];
+  const s = allSites().find((x) => x.key === nextSite) || SITES[0];
   const rawBase = ((baseEl && baseEl.value) || '').trim().replace(/\/+$/, '');
   if (rawBase && !/^https?:\/\//i.test(rawBase)) { toast('接口地址要以 http:// 或 https:// 开头'); return; }
   const keyInput = el('bo-f-apiKey');
@@ -815,7 +849,65 @@ async function saveConfig() {
   loadList();
 }
 
-function openSheet() { fillConfig(S.cfg.site); const s = el('bo-sheet'); if (s) s.hidden = false; }
+/* ---------- 自定义 Booru ---------- */
+function paintCustom() {
+  const box = el('bo-custom-list');
+  if (!box) return;
+  const list = customSites();
+  box.innerHTML = list.length
+    ? list.map((s) => '<div class="bo-custom-item' + (s.key === S.cfg.site ? ' is-on' : '') + '">'
+      + '<button class="bo-custom-pick" type="button" data-act="custom-pick" data-key="' + esc(s.key) + '"><b>' + esc(s.name) + '</b><i>' + esc(s.type) + ' · ' + esc(s.base) + '</i></button>'
+      + '<button class="bo-custom-del" type="button" data-act="custom-del" data-key="' + esc(s.key) + '" aria-label="删除">' + ICO.close + '</button>'
+      + '</div>').join('')
+    : '<p class="bo-note">还没有自定义站点。填名称、接口类型和地址就能加一个。</p>';
+}
+
+function saveCustomSite() {
+  const nameEl = el('bo-c-name');
+  const typeEl = el('bo-c-type');
+  const baseEl = el('bo-c-base');
+  const name = ((nameEl && nameEl.value) || '').trim();
+  let base = ((baseEl && baseEl.value) || '').trim();
+  while (base.endsWith('/')) base = base.slice(0, -1);
+  if (!name) { toast('先给站点起个名字'); return; }
+  if (base.indexOf('http://') !== 0 && base.indexOf('https://') !== 0) { toast('接口地址要以 http:// 或 https:// 开头'); return; }
+  let key = 'custom:' + base.replace('https://', '').replace('http://', '').replace(/[^a-z0-9]+/gi, '-').replace(/-+$/, '').toLowerCase().slice(0, 28);
+  if (customSites().some((s) => s.key === key)) key += '-' + Date.now().toString(36).slice(-4);
+  const type = CUSTOM_TYPES.indexOf(typeEl && typeEl.value) >= 0 ? typeEl.value : 'gelbooru';
+  S.cfg.custom = (S.cfg.custom || []).concat([{ key: key, name: name, type: type, base: base }]);
+  S.cfg.site = key;
+  setKV(CFG_KEY, S.cfg).catch(() => {});
+  const form = el('bo-custom-form');
+  if (form) form.hidden = true;
+  paintSites();
+  paintCustom();
+  fillConfig(key);
+  toast('已添加 ' + name, 1800);
+}
+
+function removeCustomSite(key) {
+  S.cfg.custom = (S.cfg.custom || []).filter((s) => s.key !== key);
+  const sites = Object.assign({}, S.cfg.sites);
+  delete sites[key];
+  S.cfg.sites = sites;
+  if (S.cfg.site === key) S.cfg.site = 'rule34';
+  setKV(CFG_KEY, S.cfg).catch(() => {});
+  paintSites();
+  paintCustom();
+  fillConfig(S.cfg.site);
+  S.page = 1;
+  toast('已删除自定义站点', 1600);
+  loadList();
+}
+
+function openSheet() {
+  fillConfig(S.cfg.site);
+  paintCustom();
+  const form = el('bo-custom-form');
+  if (form) form.hidden = true;
+  const s = el('bo-sheet');
+  if (s) s.hidden = false;
+}
 function closeSheet() { const s = el('bo-sheet'); if (s) s.hidden = true; }
 
 function bindShell() {
@@ -861,6 +953,17 @@ function bindShell() {
     if (name === 'settings') openSheet();
     else if (name === 'sheet-close') closeSheet();
     else if (name === 'cfg-save') saveConfig();
+    else if (name === 'custom-add') {
+      const form = el('bo-custom-form');
+      if (form) form.hidden = false;
+      const n = el('bo-c-name'); if (n) { n.value = ''; n.focus(); }
+      const b = el('bo-c-base'); if (b) b.value = '';
+      const t = el('bo-c-type'); if (t) t.value = 'gelbooru';
+    }
+    else if (name === 'custom-cancel') { const form = el('bo-custom-form'); if (form) form.hidden = true; }
+    else if (name === 'custom-save') saveCustomSite();
+    else if (name === 'custom-pick') { fillConfig(act.dataset.key); paintCustom(); }
+    else if (name === 'custom-del') removeCustomSite(act.dataset.key);
     else if (name === 'retry') loadList();
     else if (name === 'detail-close') { const m = el('bo-detail'); if (m) m.hidden = true; }
     else if (name === 'save') saveItem(act);

@@ -2691,6 +2691,12 @@ body.is-electron .rd-top .rd-win { -webkit-app-region: no-drag; }
   object-fit: contain; background: #000; z-index: 2;
 }
 
+/* 动图覆盖层：预解码后轮换，不依赖 createImageBitmap */
+.rd-anim-layer {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: contain; z-index: 2; pointer-events: none;
+}
+
 /* 动图画布：盖在静帧上，换帧不闪白 */
 .rd-anim-canvas {
   position: absolute; inset: 0; width: 100%; height: 100%; display: block;

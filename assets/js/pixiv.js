@@ -4,9 +4,9 @@
    入口默认隐藏，设置页解锁后由 main.js 调用 initPixivView()。 */
 import { esc, toast, fmtNum } from './ui.js';
 import { getKV, setKV } from './db.js';
-import { netRequest } from './net.js';
+import { netRequest, netImageURL } from './net.js';
 import { remoteImage, remoteError } from './remote-ui.js';
-import { openRemoteReader } from './reader.js';
+import { openRemoteReader, updateRemoteWorks } from './reader.js';
 import { bindSearchHistory } from './searchhistory.js';
 import { importRemoteComic, refresh } from './library.js';
 
@@ -1699,6 +1699,32 @@ function detailHtml(item) {
 
 /* ---------- 动图（ugoira）：下载 ZIP，按帧延迟循环播放 ---------- */
 let detailUgoiraStop = null;
+/* 相邻作品详情 / 首图预取：阅读器里换作品时不用再等接口 */
+const workDetailCache = new Map();
+const workPrefetching = new Set();
+function cacheWorkDetail(item) {
+  if (!item || item.id == null) return;
+  workDetailCache.set(String(item.id), item);
+  if (workDetailCache.size > 16) {
+    const first = workDetailCache.keys().next().value;
+    workDetailCache.delete(first);
+  }
+}
+function prefetchWorkDetail(id) {
+  const key = String(id);
+  if (workDetailCache.has(key) || workPrefetching.has(key)) return;
+  workPrefetching.add(key);
+  apiGet('/v1/illust/detail', { illust_id: id })
+    .then((data) => {
+      const item = data && data.illust ? normalizeIllust(data.illust) : null;
+      if (!item) return;
+      cacheWorkDetail(item);
+      const first = pagesOf(item)[0];
+      if (first) netImageURL(first, imageHeaders(), 'p:' + item.id).catch(() => {});
+    })
+    .catch(() => { /* 预取失败不影响当前 */ })
+    .finally(() => workPrefetching.delete(key));
+}
 
 function zipEntries(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -1944,24 +1970,8 @@ async function openDetail(id) {
     card.querySelectorAll('.px-thumb img').forEach((img, i) => {
       if (thumbs[i]) remoteImage(img, thumbs[i], imageHeaders(), 'p:' + item.id + ':' + i);
     });
-    // 动图：封面位置直接按帧播放，不用再手动下 ZIP
-    if (item.type === 'ugoira' || Number(item.illust_type) === 2) {
-      const big = card.querySelector('.px-dcover img');
-      const coverBox = card.querySelector('.px-dcover');
-      let sp = null;
-      if (coverBox) {
-        sp = document.createElement('div');
-        sp.className = 'px-ugoira-loading';
-        sp.innerHTML = '<i></i>';
-        coverBox.appendChild(sp);
-      }
-      if (big) {
-        startUgoira(big, item)
-          .then((stop) => { detailUgoiraStop = stop; })
-          .catch(() => { /* 失败就留静帧 */ })
-          .then(() => { if (sp) sp.remove(); });
-      } else if (sp) sp.remove();
-    }
+    // 动图不在弹窗里预加载：弹窗只放静帧，点「开始阅读」后由阅读器按需下载播放
+    cacheWorkDetail(item);
   } catch (err) {
     if (seq !== detailSeq) return;
     S.detail = null;
@@ -2006,10 +2016,17 @@ function worksBelongTo(item) {
 
 /* 在阅读器里点胶片条：换作品但不退出阅读器 */
 async function openWorkInReader(id) {
+  const cached = workDetailCache.get(String(id));
+  if (cached) {
+    S.detail = cached;
+    readDetail(0);
+    return;
+  }
   try {
     const data = await apiGet('/v1/illust/detail', { illust_id: id });
     const item = data && data.illust ? normalizeIllust(data.illust) : null;
     if (!item) throw new Error('作品不存在');
+    cacheWorkDetail(item);
     S.detail = item;
     readDetail(0);
   } catch (e) {
@@ -2020,11 +2037,14 @@ async function openWorkInReader(id) {
 async function readDetail(start = 0) {
   const item = S.detail;
   if (!item) return;
-  if (!worksBelongTo(item)) await ensureDetailWorks(item).catch(() => {});
   const ugoira = item.type === 'ugoira' || Number(item.illust_type) === 2;
   // 动图在阅读器里也按帧播放：先把 ZIP 拆帧，播放器自己循环
   const anim = ugoira ? { load: (onProgress) => loadUgoiraFrames(item, onProgress) } : null;
   const works = workStripData();
+  if (works) {
+    prefetchWorkDetail((works.items[works.index + 1] || {}).id);
+    prefetchWorkDetail((works.items[works.index - 1] || {}).id);
+  }
   // 收起详情弹窗，避免左右切换按钮压在阅读器上
   closeDetail();
   // 用程序原版阅读器：翻页手感、缩放、滑条、进度记忆都跟本地漫画一致
@@ -2038,6 +2058,12 @@ async function readDetail(start = 0) {
     anim: anim,
     works: works,
   });
+  /* 列表不是这位作者的作品时，后台补齐后再把胶片条补到阅读器底部 */
+  if (!worksBelongTo(item)) {
+    ensureDetailWorks(item).then(() => {
+      if (S.detail && String(S.detail.id) === String(item.id)) updateRemoteWorks(workStripData());
+    }).catch(() => { /* 拿不到就只留当前 */ });
+  }
 }
 
 /* ---------- 保存到隐私书架：模块级任务，关弹窗 / 切页都不丢进度 ---------- */
