@@ -1,6 +1,11 @@
 /* 隐藏入口（Comic / Pixiv）与远程看图：只在隐私空间解锁后出现 */
 .secret-only { display: none !important; }
 body.secret-on.privacy-space .nav-item.secret-only { display: flex !important; }
+/* 手机端的入口在底栏，同样只在隐私空间解锁后出现 */
+body.secret-on.privacy-space .tabbar .tab.secret-only { display: flex !important; }
+.tabbar .tab.secret-only { display: none !important; }
+.tab .nav-ico { width: 20px; height: 20px; }
+body.secret-on.privacy-space .tabbar .tab span { white-space: nowrap; }
 /* 隐藏入口的图标用图片，不再用字母 */
 .nav-ico {
   width: 18px;

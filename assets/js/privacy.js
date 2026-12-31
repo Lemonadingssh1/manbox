@@ -124,6 +124,10 @@ function buildPin(groupId, slot) {
     el.inputMode = 'numeric';
     el.autocomplete = 'off';
     el.maxLength = 1;
+    el.autocapitalize = 'off';
+    el.spellcheck = false;
+    el.setAttribute('pattern', '[0-9]*');
+    el.setAttribute('enterkeyhint', 'next');
     el.className = 'pin-box';
     el.setAttribute('aria-label', '第 ' + (i + 1) + ' 位数字');
     host.appendChild(el);
@@ -146,6 +150,17 @@ function focusPin(slot, index = 0) {
   const list = pinGroups[slot] || [];
   const el = list[Math.max(0, Math.min(index, list.length - 1))];
   if (el) { try { el.focus(); } catch (e) { /* 忽略 */ } }
+}
+
+/* 手机键盘上的「下一格 / 完成」不该被当成提交，先定位到还没填的那一格 */
+function firstEmpty(slot) {
+  const list = pinGroups[slot] || [];
+  const hit = list.findIndex((el) => !el.value);
+  return hit < 0 ? PIN_LEN - 1 : hit;
+}
+
+function focusEmpty(slot) {
+  focusPin(slot, firstEmpty(slot));
 }
 
 function setPinError(on) {
@@ -187,7 +202,13 @@ function bindPinInput(host, list, el, index) {
     }
     if (e.key === 'ArrowLeft' && index > 0) { e.preventDefault(); list[index - 1].focus(); }
     if (e.key === 'ArrowRight' && index < PIN_LEN - 1) { e.preventDefault(); list[index + 1].focus(); }
-    if (e.key === 'Enter') { e.preventDefault(); submitPin(); }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const slot = host.id === 'privacy-pass-2' ? 2 : 1;
+      // 两排都填满才算提交，否则只是跳到下一格，避免把已输的内容清空
+      if (pinValue(slot).length < PIN_LEN) { focusEmpty(slot); return; }
+      submitPin();
+    }
   });
   el.addEventListener('paste', (e) => {
     const text = (e.clipboardData || window.clipboardData).getData('text');
@@ -214,8 +235,12 @@ function maybeAutoSubmit() {
   const one = pinValue(1).length === PIN_LEN;
   const two = pinValue(2).length === PIN_LEN;
   if (passMode === 'setup') {
-    // 第一排输满就跳到确认排，两排都满再自动提交
-    if (one && !two) { setTimeout(() => focusPin(2, 0), 40); return; }
+    // 第一排刚输满时跳到确认排——只在确认排还空着时跳一次，
+    // 否则确认排每输一位都会被拽回第一格
+    if (one && !two) {
+      if (!pinValue(2)) setTimeout(() => focusPin(2, 0), 40);
+      return;
+    }
     if (!(one && two)) return;
   } else if (!one) {
     return;
@@ -246,8 +271,9 @@ function passError(text) {
 }
 
 function openPin({ mode = 'verify', title = '', sub = '' }) {
+  // 已经有一个密码弹窗在等输入时不要重开，否则用户输到一半会被清空回到第一格
+  if (passResolve) return Promise.resolve(null);
   return new Promise((resolve) => {
-    if (passResolve) finishPass(null);
     passResolve = resolve;
     passMode = mode;
     const passTitle = title || t('private.title');
@@ -275,12 +301,13 @@ async function submitPin() {
   if (pinSubmitting) return;
   const one = pinValue(1);
   if (!/^\d{6}$/.test(one)) {
-    passError(t('private.pinSix'));
+    // 还没输完就点继续：只把光标带到空格子，不整排清空
+    focusEmpty(1);
     return;
   }
   const two = pinValue(2);
   if (passMode === 'setup' && !/^\d{6}$/.test(two)) {
-    passError(t('private.pinSix'));
+    focusEmpty(2);
     return;
   }
   pinSubmitting = true;
