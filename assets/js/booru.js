@@ -3,7 +3,7 @@
    网络统一走 netRequest，桌面走 Electron、手机走 CapacitorHttp。 */
 import { esc, toast, fmtNum } from './ui.js';
 import { getKV, setKV } from './db.js';
-import { netRequest, netImageURL } from './net.js';
+import { netRequest } from './net.js';
 import { importRemoteComic, refresh } from './library.js';
 import { openRemoteReader } from './reader.js';
 import { bindSearchHistory } from './searchhistory.js';
@@ -567,6 +567,23 @@ function imgCandidates(url) {
   return out;
 }
 
+/* Booru 自己的图片地址生命周期：每次重新加载列表时统一回收，
+   不走全局图片缓存，避免缓存淘汰把还显示着的封面回收成「损坏图片」 */
+let liveUrls = [];
+function releaseImgURLs() {
+  liveUrls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
+  liveUrls = [];
+}
+
+async function fetchBlobURL(url) {
+  const res = await netRequest(url, { headers: imgHeaders(), timeout: 45000 });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const type = (res.headers && res.headers['content-type']) || 'image/jpeg';
+  const obj = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: type }));
+  liveUrls.push(obj);
+  return obj;
+}
+
 const imgJobs = new WeakMap();
 const imgIO = (typeof IntersectionObserver === 'function')
   ? new IntersectionObserver((entries) => {
@@ -585,7 +602,7 @@ async function runImgJob(img) {
   const list = imgCandidates(job.src);
   for (let i = 0; i < list.length; i += 1) {
     try {
-      const url = await netImageURL(list[i], imgHeaders(), job.key + '|' + list[i]);
+      const url = await fetchBlobURL(list[i]);
       if (!img.isConnected) return;
       img.src = url;
       img.classList.add('is-loaded');
@@ -599,7 +616,7 @@ async function runImgJob(img) {
   const his = imgCandidates(job.hi);
   for (let i = 0; i < his.length; i += 1) {
     try {
-      const hiUrl = await netImageURL(his[i], imgHeaders(), job.key + '|hi|' + his[i]);
+      const hiUrl = await fetchBlobURL(his[i]);
       if (img.isConnected) img.src = hiUrl;
       return;
     } catch (e) { /* 忽略，保留缩略图 */ }
@@ -636,6 +653,7 @@ function cardHtml(item) {
 async function loadList() {
   const box = el('bo-results');
   if (!box) return;
+  releaseImgURLs();
   S.loading = true;
   paintPagers();
   box.innerHTML = '<div class="bo-grid">' + new Array(12).fill('<div class="bo-skel"></div>').join('') + '</div>';
