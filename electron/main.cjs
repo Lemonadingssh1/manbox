@@ -958,6 +958,66 @@ ipcMain.handle('net:fetch', async (_e, payload = {}) => {
   return wantsReferer ? nodeRequestBuffer(url, payload) : netRequestBuffer(url, payload);
 });
 
+/* 流式下载：Pixiv 动图 ZIP 边下边解析，第一帧不用等整包 */
+const liveStreams = new Map();
+ipcMain.handle('net:stream', async (e, payload = {}) => {
+  const url = String(payload.url || '');
+  const id = String(payload.id || '');
+  if (!id || !/^https?:\/\//i.test(url)) return { ok: false, error: 'bad url' };
+  let target;
+  try { target = new URL(url); } catch (err) { return { ok: false, error: 'bad url' }; }
+  const sender = e.sender;
+  const headers = Object.assign({}, payload.headers || {}, { Host: target.hostname });
+  const timeout = Math.max(5000, Number(payload.timeout) || 180000);
+  const proxy = await systemProxyFor(url);
+  const host = target.hostname;
+  const port = Number(target.port) || (target.protocol === 'https:' ? 443 : 80);
+  let closed = false;
+  const cleanup = () => { closed = true; liveStreams.delete(id); };
+  const send = (type, data) => { if (closed) return; try { sender.send(type, id, data); } catch (err) { /* 忽略 */ } };
+  const sendEnd = () => { try { sender.send('net:stream-end', id); } catch (err) { /* 忽略 */ } };
+  const fail = (msg) => { cleanup(); try { sender.send('net:stream-error', id, msg); } catch (err) { /* 忽略 */ } };
+  const handle = (res) => {
+    send('net:stream-head', { status: res.statusCode || 0, headers: res.headers || {} });
+    res.on('data', (chunk) => send('net:stream-data', Buffer.from(chunk)));
+    res.on('end', () => { cleanup(); sendEnd(); });
+    res.on('error', (err) => fail(String((err && err.message) || err)));
+  };
+  try {
+    let req;
+    if (target.protocol === 'https:' && proxy) {
+      const tunnel = http.request({ host: proxy.host, port: proxy.port, method: 'CONNECT', path: host + ':' + port, headers: { Host: host + ':' + port } });
+      tunnel.on('connect', (res, socket) => {
+        if (res.statusCode !== 200) { socket.destroy(); fail('proxy connect failed'); return; }
+        req = https.request({ host: host, port: port, method: 'GET', path: target.pathname + target.search, headers: headers, socket: socket, agent: false, servername: host }, handle);
+        req.on('error', (err) => fail(String((err && err.message) || err)));
+        req.setTimeout(timeout, () => req.destroy(new Error('timeout')));
+        req.end();
+        liveStreams.set(id, req);
+      });
+      tunnel.on('error', (err) => fail(String((err && err.message) || err)));
+      tunnel.setTimeout(timeout, () => tunnel.destroy(new Error('timeout')));
+      tunnel.end();
+    } else {
+      const lib = target.protocol === 'https:' ? https : http;
+      req = lib.request({ host: host, port: port, method: 'GET', path: target.pathname + target.search, headers: headers }, handle);
+      req.on('error', (err) => fail(String((err && err.message) || err)));
+      req.setTimeout(timeout, () => req.destroy(new Error('timeout')));
+      req.end();
+      liveStreams.set(id, req);
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+
+ipcMain.on('net:stream-abort', (_e, id) => {
+  const req = liveStreams.get(String(id));
+  if (req) { try { req.abort(); } catch (err) { /* 忽略 */ } }
+  liveStreams.delete(String(id));
+});
+
 ipcMain.on('app:hostname', (e) => {
   e.returnValue = os.hostname();
 });

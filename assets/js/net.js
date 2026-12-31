@@ -86,6 +86,51 @@ export async function netRequest(url, opts = {}) {
   }
 }
 
+/* 流式下载（仅桌面 Electron）：动图 ZIP 边下边解析，不用等整包 */
+const streamHandlers = new Map();
+let streamBound = false;
+let streamSeq = 0;
+function bindStream() {
+  if (streamBound || !window.manbox || typeof window.manbox.onNetStream !== 'function') return;
+  streamBound = true;
+  window.manbox.onNetStream((msg) => {
+    const h = streamHandlers.get(msg.id);
+    if (!h) return;
+    if (msg.type === 'head') { if (h.onHead) h.onHead(msg.data); return; }
+    if (msg.type === 'data') { if (h.onData) h.onData(new Uint8Array(msg.data)); return; }
+    streamHandlers.delete(msg.id);
+    if (msg.type === 'end') { if (h.onEnd) h.onEnd(); }
+    else if (msg.type === 'error') { if (h.onError) h.onError(msg.data || 'stream error'); }
+  });
+}
+
+export function streamDownload(url, opts = {}, handlers = {}) {
+  if (!window.manbox || typeof window.manbox.netStream !== 'function') return null;
+  bindStream();
+  const id = 'st' + (++streamSeq) + Date.now().toString(36);
+  streamHandlers.set(id, handlers);
+  window.manbox.netStream({
+    id: id,
+    url: url,
+    headers: opts.headers || {},
+    timeout: opts.timeout || 180000,
+  }).then((res) => {
+    if (!res || res.ok === false) {
+      streamHandlers.delete(id);
+      if (handlers.onError) handlers.onError((res && res.error) || 'stream failed');
+    }
+  }).catch((err) => {
+    streamHandlers.delete(id);
+    if (handlers.onError) handlers.onError(String(err));
+  });
+  return {
+    abort() {
+      streamHandlers.delete(id);
+      try { window.manbox.netStreamAbort(id); } catch (e) { /* 忽略 */ }
+    },
+  };
+}
+
 export async function netJSON(url, opts = {}) {
   const res = await netRequest(url, opts);
   const text = await res.text();

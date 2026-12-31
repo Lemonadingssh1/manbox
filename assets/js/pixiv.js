@@ -4,7 +4,7 @@
    入口默认隐藏，设置页解锁后由 main.js 调用 initPixivView()。 */
 import { esc, toast, fmtNum } from './ui.js';
 import { getKV, setKV, deleteKV } from './db.js';
-import { netRequest, netImageURL } from './net.js';
+import { netRequest, netImageURL, streamDownload } from './net.js';
 import { remoteImage, remoteError } from './remote-ui.js';
 import { openRemoteReader, updateRemoteWorks } from './reader.js';
 import { bindSearchHistory } from './searchhistory.js';
@@ -1884,19 +1884,109 @@ async function extractZipStream(url, wanted, onProgress, onFrame) {
   return { frames: urls, delays: delays };
 }
 
+/* 边下边拆：一条连接顺序读取 ZIP，第一帧到就交给播放器 */
+function streamUgoiraFrames(target, wanted, onProgress, onFrame) {
+  return new Promise((resolve, reject) => {
+    let buf = new Uint8Array(0);
+    let ended = false;
+    let closed = false;
+    let chain = Promise.resolve();
+    const urls = [];
+    const delays = [];
+    const buffers = [];
+    const finish = (err) => {
+      if (closed) return;
+      closed = true;
+      if (err) reject(new Error(err));
+      else resolve({ frames: urls, delays: delays, buffers: buffers });
+    };
+    const consume = (n) => {
+      const part = buf.subarray(0, n);
+      buf = buf.subarray(n);
+      return part;
+    };
+    const pump = async () => {
+      while (!closed) {
+        if (buf.length < 30) break;
+        const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+        if (dv.getUint32(0, true) !== 0x04034b50) { finish('bad zip'); return; }
+        const flags = dv.getUint16(6, true);
+        const method = dv.getUint16(8, true);
+        const compSize = dv.getUint32(18, true);
+        const nameLen = dv.getUint16(26, true);
+        const extraLen = dv.getUint16(28, true);
+        if (flags & 0x08) { finish('zip descriptor'); return; }
+        const headLen = 30 + nameLen + extraLen;
+        if (buf.length < headLen + compSize) break;
+        const name = new TextDecoder().decode(buf.subarray(30, 30 + nameLen));
+        consume(headLen);
+        const data = consume(compSize).slice();
+        if (wanted.has(name)) {
+          let raw = data;
+          if (method === 8) raw = await inflateRawBytes(data);
+          else if (method !== 0) continue;
+          const url = URL.createObjectURL(new Blob([raw], { type: 'image/jpeg' }));
+          urls.push(url);
+          delays.push(wanted.get(name).delay);
+          buffers.push(raw);
+          if (onFrame) onFrame(url, wanted.get(name).delay);
+          if (onProgress) onProgress(urls.length, wanted.size);
+          if (urls.length >= wanted.size) { finish(''); return; }
+        }
+      }
+      if (ended && !closed) {
+        if (urls.length >= wanted.size) finish('');
+        else finish('incomplete zip');
+      }
+    };
+    const schedule = () => { chain = chain.then(pump).catch((e) => finish(String((e && e.message) || e))); };
+    const stream = streamDownload(target, {
+      headers: Object.assign({ Accept: 'application/zip' }, imageHeaders()),
+      timeout: 300000,
+    }, {
+      onHead: (head) => { if (!(head && head.status >= 200 && head.status < 300)) finish('HTTP ' + (head && head.status)); },
+      onData: (chunk) => {
+        const merged = new Uint8Array(buf.length + chunk.length);
+        merged.set(buf, 0);
+        merged.set(chunk, buf.length);
+        buf = merged;
+        schedule();
+      },
+      onEnd: () => { ended = true; schedule(); },
+      onError: (msg) => finish(msg || 'stream error'),
+    });
+    if (!stream) finish('no stream');
+  });
+}
+
 /* 真正下载并拆帧 */
 async function buildUgoiraFrames(item, onProgress, onFrame) {
   const meta = await apiGet('/v1/ugoira/metadata', { illust_id: item.id });
   const md = (meta && meta.ugoira_metadata) || {};
-  /* 走用户配置的图片代理（如果配了）：代理服务器通常比直连 pximg 快得多 */
-  const target = proxied(String((md.zip_urls && (md.zip_urls.medium || md.zip_urls.large)) || ''));
+  /* 走用户配置的图片代理（如果配了）：代理服务器通常比直连 pximg 快得多。
+     优先用最小的 600×600 包，ZIP 能小一半以上 */
+  const target = proxied(String(
+    (md.zip_urls && (md.zip_urls.medium || md.zip_urls.large))
+    || md.src
+    || md.originalSrc
+    || ''
+  ));
   if (!target) throw new Error('没有动图地址');
   const wanted = new Map();
   (md.frames || []).forEach((f) => {
     wanted.set(f.file, { delay: Math.max(20, Number(f.delay) || 100) });
   });
   if (!wanted.size) throw new Error('动图没有帧');
-  /* 一次整包下载：分段请求在代理网络里反而更慢，还容易拿到坏帧 */
+  /* 桌面端：一条连接边下边拆，第一帧到手就能播 */
+  try {
+    const streamed = await streamUgoiraFrames(target, wanted, onProgress, onFrame);
+    if (streamed && streamed.frames.length === wanted.size) {
+      ugoiraCache.set(String(item.id), { frames: streamed.frames, delays: streamed.delays, at: Date.now() });
+      trimUgoiraCache(item.id);
+      saveUgoiraToDB(item.id, streamed.buffers, streamed.delays).catch(() => {});
+      return { frames: streamed.frames, delays: streamed.delays, keep: true };
+    }
+  } catch (e) { /* 流式失败就退回整包 */ }
   const res = await netRequest(target, { headers: imageHeaders(), timeout: 300000 });
   if (!res.ok) throw new Error('动图下载失败 HTTP ' + res.status);
   const entries = await unzipEntries(new Uint8Array(await res.arrayBuffer()));

@@ -27,6 +27,15 @@ contextBridge.exposeInMainWorld('manbox', {
   },
   /* 跨域请求：封面 / 图片 / 第三方接口，桌面版不受 CORS 限制 */
   netFetch: (payload) => ipcRenderer.invoke('net:fetch', payload),
+  /* 流式请求：动图 ZIP 边下边播 */
+  netStream: (payload) => ipcRenderer.invoke('net:stream', payload),
+  netStreamAbort: (id) => ipcRenderer.send('net:stream-abort', id),
+  onNetStream: (cb) => {
+    ipcRenderer.on('net:stream-head', (_e, id, data) => cb({ type: 'head', id, data }));
+    ipcRenderer.on('net:stream-data', (_e, id, data) => cb({ type: 'data', id, data }));
+    ipcRenderer.on('net:stream-end', (_e, id) => cb({ type: 'end', id }));
+    ipcRenderer.on('net:stream-error', (_e, id, msg) => cb({ type: 'error', id, data: msg }));
+  },
   /* 自动找本机正在跑的同步服务 */
   syncDetect: () => ipcRenderer.invoke('sync:detect'),
   syncInfo: () => ipcRenderer.invoke('sync:info'),

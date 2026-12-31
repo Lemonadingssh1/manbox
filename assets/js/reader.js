@@ -1346,15 +1346,42 @@ async function startRemoteAnim(page, img) {
     const ticker = setInterval(() => {
       if (Date.now() - lastProgress < 1200) return;
       const secs = Math.round((Date.now() - startedAt) / 1000);
-      setBusy('动图加载中 ' + secs + 's' + (secs >= 8 ? ' · 第一次要下载整段动图' : '') + '…');
+      setBusy('动图加载中 ' + secs + 's' + (secs >= 8 ? ' · 正在边下边播' : '') + '…');
     }, 500);
+    const live = { frames: [], delays: [], playing: false, i: 0, timer: 0, stopped: false, layer: null };
+    const startPlaying = () => {
+      if (live.playing || !zoom || !live.frames.length) return;
+      live.playing = true;
+      if (busy) { busy.remove(); busy = null; }
+      const layer = document.createElement('img');
+      layer.className = 'rd-anim-layer';
+      layer.alt = '';
+      layer.draggable = false;
+      zoom.appendChild(layer);
+      live.layer = layer;
+      img.style.visibility = 'hidden';
+      const tick = () => {
+        if (live.stopped || !layer.isConnected || !live.frames.length) return;
+        const at = live.i % live.frames.length;
+        layer.src = live.frames[at];
+        const delay = Math.max(20, Number(live.delays[at]) || 100);
+        live.timer = setTimeout(() => { live.i = (live.i + 1) % live.frames.length; tick(); }, delay);
+      };
+      tick();
+    };
+    const onFrame = (url, delay) => {
+      preload(url).catch(() => {});
+      live.frames.push(url);
+      live.delays.push(delay);
+      startPlaying();
+    };
     let out = null;
     try {
       out = await Promise.race([
         REMOTE.anim.load((done, total) => {
           lastProgress = Date.now();
           setBusy(total ? '动图帧 ' + done + '/' + total : '动图加载中…');
-        }),
+        }, onFrame),
         new Promise((resolve, reject) => {
           setTimeout(() => reject(new Error('anim timeout')), 300000);
         }),
@@ -1362,84 +1389,32 @@ async function startRemoteAnim(page, img) {
     } finally {
       clearInterval(ticker);
     }
-    if (!out || !Array.isArray(out.frames) || !out.frames.length) throw new Error('no frames');
+    if (out && Array.isArray(out.frames) && out.frames.length) {
+      live.frames = out.frames;
+      live.delays = out.delays || live.delays;
+      startPlaying();
+    }
+    if (!live.playing) throw new Error('no frames');
     if (!img.isConnected || !S.active) {
-      if (!out.keep) out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
+      live.stopped = true;
+      clearTimeout(live.timer);
+      if (live.layer) live.layer.remove();
       if (busy) busy.remove();
+      if (out && !out.keep) out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
       return;
     }
-    let stopped = false;
-    let timer = 0;
-    let canvas = null;
-    let bitmaps = [];
-    const stop = () => {
-      stopped = true;
-      clearTimeout(timer);
-      if (canvas) { canvas.remove(); canvas = null; }
+    REMOTE.animStop = () => {
+      live.stopped = true;
+      clearTimeout(live.timer);
+      if (live.layer) live.layer.remove();
       if (img.isConnected) img.style.visibility = '';
-      bitmaps.forEach((b) => { if (b.close) b.close(); });
-      bitmaps = [];
-      if (!out.keep) out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
+      if (out && !out.keep) out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
     };
-    /* 首选 canvas：帧先全部解码再逐帧画，换帧不闪 */
-    if (zoom && typeof createImageBitmap === 'function') {
-      try {
-        for (let i = 0; i < out.frames.length; i++) {
-          const blob = await (await fetch(out.frames[i])).blob();
-          bitmaps.push(await createImageBitmap(blob));
-          setBusy('动图解码 ' + (i + 1) + '/' + out.frames.length + ' 帧');
-        }
-      } catch (e) {
-        bitmaps.forEach((b) => { if (b.close) b.close(); });
-        bitmaps = [];
-      }
-      if (bitmaps.length && img.isConnected && S.active) {
-        if (busy) { busy.remove(); busy = null; }
-        canvas = document.createElement('canvas');
-        canvas.className = 'rd-anim-canvas';
-        canvas.width = img.naturalWidth || bitmaps[0].width;
-        canvas.height = img.naturalHeight || bitmaps[0].height;
-        const ctx = canvas.getContext('2d');
-        zoom.appendChild(canvas);
-        img.style.visibility = 'hidden';
-        let i = 0;
-        const draw = () => {
-          if (stopped || !canvas || !canvas.isConnected) return;
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(bitmaps[i], 0, 0, canvas.width, canvas.height);
-          const delay = Math.max(20, Number(out.delays && out.delays[i]) || 100);
-          timer = setTimeout(() => { i = (i + 1) % bitmaps.length; draw(); }, delay);
-        };
-        draw();
-        REMOTE.animStop = stop;
-        return;
-      }
-      if (busy) { busy.remove(); busy = null; }
-    }
-    /* 兜底：canvas 不可用时用预解码图层轮换 */
-    for (let i = 0; i < out.frames.length; i++) await preload(out.frames[i]);
-    if (!img.isConnected || !S.active) { stop(); return; }
-    const layer = document.createElement('img');
-    layer.className = 'rd-anim-layer';
-    layer.alt = '';
-    layer.draggable = false;
-    zoom.appendChild(layer);
-    img.style.visibility = 'hidden';
-    let i = 0;
-    const tick = () => {
-      if (stopped || !layer.isConnected) return;
-      layer.src = out.frames[i];
-      const delay = Math.max(20, Number(out.delays && out.delays[i]) || 100);
-      timer = setTimeout(() => { i = (i + 1) % out.frames.length; tick(); }, delay);
-    };
-    tick();
-    REMOTE.animStop = () => { stop(); layer.remove(); };
   } catch (e) {
     if (busy) busy.remove();
     /* 动图准备失败就保留静帧，不影响阅读 */
   }
 }
-
 
 /* ---------- 缩放：整个画面一起放大，排版保持不动 ---------- */
 function applyZoom(animate = false) {
