@@ -29,12 +29,21 @@ function makeResponse(status, headers, bytes) {
 }
 
 /* 统一的请求入口：返回 { ok, status, headers, text(), json(), arrayBuffer() } */
+function hasHeader(headers, name) {
+  const want = name.toLowerCase();
+  return Object.keys(headers).some((k) => k.toLowerCase() === want);
+}
+
 export async function netRequest(url, opts = {}) {
   const method = String(opts.method || 'GET').toUpperCase();
-  const headers = opts.headers || {};
-  const body = opts.body == null
+  const headers = { ...(opts.headers || {}) };
+  const raw = opts.body == null ? null : opts.body;
+  const jsonBody = raw != null && typeof raw === 'object' && !(raw instanceof Uint8Array) && !(raw instanceof ArrayBuffer);
+  const body = raw == null
     ? null
-    : (typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body));
+    : (typeof raw === 'string' ? raw : JSON.stringify(raw));
+  /* 服务端按 application/json 解析请求体，缺这个头会被判成参数无效（422） */
+  if (jsonBody && !hasHeader(headers, 'content-type')) headers['Content-Type'] = 'application/json';
   const timeout = opts.timeout || 30000;
 
   if (window.manbox && window.manbox.netFetch) {
