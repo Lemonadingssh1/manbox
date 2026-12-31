@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="./assets/css/remote.css" />
 <link rel="stylesheet" href="./assets/css/comic.css" />
 <link rel="stylesheet" href="./assets/css/pixiv.css" />
-<link rel="stylesheet" href="./assets/css/rule34.css" />
+<link rel="stylesheet" href="./assets/css/booru.css" />
 <link rel="stylesheet" href="./assets/css/tour.css" />
 </head>
 <body data-theme="light" data-motion="on">
@@ -82,9 +82,9 @@
           <i class="nav-ico nav-ico-pixiv" aria-hidden="true"></i>
           <span>Pixiv</span>
         </button>
-        <button class="nav-item secret-only" data-nav="rule">
-          <i class="nav-ico nav-ico-rule" aria-hidden="true"></i>
-          <span>Rule</span>
+        <button class="nav-item secret-only" data-nav="booru">
+          <i class="nav-ico nav-ico-booru" aria-hidden="true"></i>
+          <span>Booru</span>
         </button>
         <button class="nav-item" data-nav="settings">
           <svg viewBox="0 0 24 24" fill="none"><path d="M10.4 3.7a1.65 1.65 0 0 1 3.2 0l.1.65a1.3 1.3 0 0 0 1.9.9l.58-.3a1.65 1.65 0 0 1 2.26 2.26l-.3.58a1.3 1.3 0 0 0 .9 1.9l.65.1a1.65 1.65 0 0 1 0 3.2l-.65.1a1.3 1.3 0 0 0-.9 1.9l.3.58a1.65 1.65 0 0 1-2.26 2.26l-.58-.3a1.3 1.3 0 0 0-1.9.9l-.1.65a1.65 1.65 0 0 1-3.2 0l-.1-.65a1.3 1.3 0 0 0-1.9-.9l-.58.3a1.65 1.65 0 0 1-2.26-2.26l.3-.58a1.3 1.3 0 0 0-.9-1.9l-.65-.1a1.65 1.65 0 0 1 0-3.2l.65-.1a1.3 1.3 0 0 0 .9-1.9l-.3-.58A1.65 1.65 0 0 1 7.9 4.9l.58.3a1.3 1.3 0 0 0 1.9-.9z" stroke="currentColor" stroke-width="1.35"/><circle cx="12" cy="12" r="2.7" stroke="currentColor" stroke-width="1.35"/></svg>
@@ -239,7 +239,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.6.9 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.6.10 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -912,7 +912,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.6.9</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.6.10</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / macOS / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>
@@ -943,8 +943,8 @@
         <div class="remote-shell" id="pixiv-shell"></div>
       </section>
 
-      <section class="view remote-view" id="view-rule">
-        <div class="remote-shell" id="rule-shell"></div>
+      <section class="view remote-view" id="view-booru">
+        <div class="remote-shell" id="booru-shell"></div>
       </section>
 
     </main>
@@ -970,8 +970,8 @@
     <button class="tab secret-only" data-nav="pixiv">
       <i class="nav-ico nav-ico-pixiv" aria-hidden="true"></i><span>Pixiv</span>
     </button>
-    <button class="tab secret-only" data-nav="rule">
-      <i class="nav-ico nav-ico-rule" aria-hidden="true"></i><span>Rule</span>
+    <button class="tab secret-only" data-nav="booru">
+      <i class="nav-ico nav-ico-booru" aria-hidden="true"></i><span>Booru</span>
     </button>
     <button class="tab" data-nav="settings">
       <svg viewBox="0 0 24 24" fill="none"><path d="M10.4 3.7a1.65 1.65 0 0 1 3.2 0l.1.65a1.3 1.3 0 0 0 1.9.9l.58-.3a1.65 1.65 0 0 1 2.26 2.26l-.3.58a1.3 1.3 0 0 0 .9 1.9l.65.1a1.65 1.65 0 0 1 0 3.2l-.65.1a1.3 1.3 0 0 0-.9 1.9l.3.58a1.65 1.65 0 0 1-2.26 2.26l-.58-.3a1.3 1.3 0 0 0-1.9.9l-.1.65a1.65 1.65 0 0 1-3.2 0l-.1-.65a1.3 1.3 0 0 0-1.9-.9l-.58.3a1.65 1.65 0 0 1-2.26-2.26l.3-.58a1.3 1.3 0 0 0-.9-1.9l-.65-.1a1.65 1.65 0 0 1 0-3.2l.65-.1a1.3 1.3 0 0 0 .9-1.9l-.3-.58A1.65 1.65 0 0 1 7.9 4.9l.58.3a1.3 1.3 0 0 0 1.9-.9z" stroke="currentColor" stroke-width="1.35"/><circle cx="12" cy="12" r="2.7" stroke="currentColor" stroke-width="1.35"/></svg><span data-i18n="nav.settings">设置</span>

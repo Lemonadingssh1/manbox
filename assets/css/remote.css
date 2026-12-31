@@ -19,7 +19,7 @@ body.secret-on.privacy-space .tabbar .tab span { white-space: nowrap; }
 }
 .nav-ico-comic { --nav-ico: url(../icons/secret-comic.png); }
 .nav-ico-pixiv { --nav-ico: url(../icons/secret-pixiv.png); }
-.nav-ico-rule { --nav-ico: url(../icons/secret-rule.png); }
+.nav-ico-booru { --nav-ico: url(../icons/secret-booru.png); }
 .nav-item .nav-ico { color: var(--text-2); }
 .nav-item.is-active .nav-ico { color: var(--accent); }
 .tab.is-active .nav-ico { color: var(--accent); }

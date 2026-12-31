@@ -1223,7 +1223,7 @@ section[id] { scroll-margin-top: 86px; }
   pointer-events: none;
 }
 .update-band::after {
-  content: "1.6.9";
+  content: "1.6.10";
   position: absolute;
   right: 24px;
   bottom: -32px;
@@ -1334,8 +1334,8 @@ section[id] { scroll-margin-top: 86px; }
   -webkit-mask: var(--os-ico) center / contain no-repeat;
   mask: var(--os-ico) center / contain no-repeat;
 }
-.os-ico-macos { --os-ico: url("./assets/icons/site-macos.png"); }
-.os-ico-android { --os-ico: url("./assets/icons/site-android.png"); }
+.os-ico-macos { --os-ico: url("./assets/icons/site-macos.png"); transform: scale(1.1); }
+.os-ico-android { --os-ico: url("./assets/icons/site-android.png"); transform: scale(1.34); }
 .dl-badge {
   padding: 3px 8px;
   border-radius: 999px;

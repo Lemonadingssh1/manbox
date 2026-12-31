@@ -1019,26 +1019,107 @@ function cardHtml(item) {
   </article>`;
 }
 
+/* 画师列表：左边账号信息，右边四张近期作品，按 Pixiv 用户页的排法 */
+const userWorksCache = {};
+async function loadUserWorks(uid) {
+  if (userWorksCache[uid]) return userWorksCache[uid];
+  let d = null;
+  try {
+    d = await apiGet('/v1/user/illusts', { user_id: uid, type: 'illust', filter: 'for_ios', offset: 0 });
+  } catch (err) {
+    d = await apiGet('/v2/user/illusts', { user_id: uid, type: 'illust', filter: 'for_ios', offset: 0 });
+  }
+  const items = ((d && d.illusts) || []).map(normalizeIllust).slice(0, 4);
+  userWorksCache[uid] = items;
+  return items;
+}
+
+function workTile(item) {
+  const r18 = !!item.isR18;
+  const count = Number(item.page_count) > 1 ? item.page_count + 'P' : '';
+  const likes = Number(item.total_bookmarks) || 0;
+  return '<span class="px-uwork">'
+    + '<span class="px-uwork-img"><img alt="" />'
+    + (r18 ? '<span class="px-ubadge is-r18">R-18</span>' : '')
+    + (count ? '<span class="px-ubadge is-count">' + count + '</span>' : '')
+    + '<span class="px-uheart" aria-hidden="true">♡</span></span>'
+    + '<em>' + esc(item.title || '无题') + '</em>'
+    + (likes ? '<i>♥ ' + fmtNum(likes) + '</i>' : '')
+    + '</span>';
+}
+
 function renderUsers(items) {
   const body = qs('#px-body');
   if (!body) return;
-  const badge = S.followRestrict === 'private' ? '私密关注' : '公开关注';
-  body.innerHTML = `<div class="px-users">${items.map((row) => {
-    const user = (row && row.user) || row || {};
-    const name = user.name || user.account || `uid ${user.id}`;
-    return `<button class="px-user" type="button" data-uid="${user.id}" data-uname="${esc(name)}">
-      <span class="px-avatar is-lg"><img alt="" /><i>${esc((name || 'P').slice(0, 1).toUpperCase())}</i></span>
-      <span class="px-user-txt"><b>${esc(name)}</b><i>@${esc(user.account || '')}</i></span>
-      <span class="px-tag ${S.followRestrict === 'private' ? 'is-private' : ''}">${badge}</span>
-      <span class="px-user-go" aria-hidden="true">›</span>
-    </button>`;
-  }).join('')}</div>`;
-  const imgs = body.querySelectorAll('.px-user img');
-  items.forEach((row, i) => {
-    const user = (row && row.user) || row || {};
+  S.userWorks = S.userWorks || {};
+  body.innerHTML =
+    '<div class="px-users-head"><b>用户</b><span class="px-users-count">' + items.length + '</span>'
+    + '<label class="px-users-toggle"><input type="checkbox" id="px-posting-only" /><i></i>仅显示正在投稿的用户</label></div>'
+    + '<div class="px-ulist">' + items.map((row) => {
+      const user = (row && row.user) || row || {};
+      const name = user.name || user.account || ('uid ' + user.id);
+      const comment = String(user.comment || '').trim();
+      const works = S.userWorks[user.id];
+      const list = works && works.length
+        ? works.map(workTile).join('')
+        : '<span class="px-uwork is-skeleton"></span>'.repeat(4);
+      return '<article class="px-urow" data-uid="' + user.id + '" data-uname="' + esc(name) + '" tabindex="0" role="button">'
+        + '<div class="px-uleft">'
+        + '<span class="px-avatar is-xl"><img alt="" /><i>' + esc((name || 'P').slice(0, 1).toUpperCase()) + '</i></span>'
+        + '<div class="px-uinfo"><b>' + esc(name) + '</b>'
+        + '<p>' + esc(comment || ('@' + (user.account || ''))) + '</p>'
+        + '<div class="px-uacts"><span class="px-upill">已关注</span><button class="px-udots" type="button" aria-label="更多">···</button></div>'
+        + '</div></div>'
+        + '<div class="px-uworks" data-works="' + user.id + '">' + list + '</div>'
+        + '</article>';
+    }).join('') + '</div>';
+
+  const rows = Array.prototype.slice.call(body.querySelectorAll('.px-urow'));
+  const avatarImgs = rows.map((r) => r.querySelector('.px-avatar img'));
+  rows.forEach((row, i) => {
+    const user = (items[i] && items[i].user) || items[i] || {};
     const url = avatarOf(user);
-    if (url) remoteImage(imgs[i], url, imageHeaders(), 'u:' + user.id);
+    if (url && avatarImgs[i]) remoteImage(avatarImgs[i], url, imageHeaders(), 'u:' + user.id);
   });
+
+  const fill = async (row) => {
+    const uid = row.dataset.works || row.dataset.uid;
+    const host = row.querySelector('[data-works]');
+    if (!host || host.dataset.loaded) return;
+    host.dataset.loaded = '1';
+    try {
+      const works = await loadUserWorks(uid);
+      if (!works.length) { host.innerHTML = '<span class="px-uempty">最近没有公开作品</span>'; return; }
+      host.innerHTML = works.map(workTile).join('');
+      const imgs = host.querySelectorAll('.px-uwork-img img');
+      works.forEach((it, i) => { if (imgs[i]) remoteImage(imgs[i], imageOf(it), imageHeaders(), 'p:' + it.id); });
+    } catch (err) {
+      host.innerHTML = '<span class="px-uempty">作品读取失败</span>';
+    }
+  };
+
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((en) => { if (en.isIntersecting) { fill(en.target); io.unobserve(en.target); } });
+    }, { rootMargin: '240px' });
+    rows.forEach((row) => io.observe(row));
+  } else {
+    rows.forEach(fill);
+  }
+
+  const toggle = body.querySelector('#px-posting-only');
+  if (toggle) {
+    toggle.checked = !!S.artistsPostingOnly;
+    toggle.addEventListener('change', () => {
+      S.artistsPostingOnly = toggle.checked;
+      rows.forEach((row) => {
+        const uid = row.dataset.uid;
+        const works = userWorksCache[uid];
+        const has = !works || works.length > 0;
+        row.hidden = S.artistsPostingOnly && works && !works.length ? true : (!S.artistsPostingOnly ? false : !has);
+      });
+    });
+  }
 }
 
 /* 个人空间：顶部资料卡（头像 / 名字 / 简介 / 数据）+ 作品网格 */
@@ -1550,6 +1631,79 @@ function detailHtml(item) {
     </div>`;
 }
 
+/* ---------- 动图（ugoira）：下载 ZIP，按帧延迟循环播放 ---------- */
+let detailUgoiraStop = null;
+
+function zipEntries(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('不是有效的 ZIP');
+  const count = view.getUint16(eocd + 10, true);
+  let off = view.getUint32(eocd + 16, true);
+  const out = {};
+  for (let i = 0; i < count; i++) {
+    if (view.getUint32(off, true) !== 0x02014b50) break;
+    const method = view.getUint16(off + 10, true);
+    const size = view.getUint32(off + 20, true);
+    const nameLen = view.getUint16(off + 28, true);
+    const extraLen = view.getUint16(off + 30, true);
+    const commentLen = view.getUint16(off + 32, true);
+    const local = view.getUint32(off + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(off + 46, off + 46 + nameLen));
+    const lName = view.getUint16(local + 26, true);
+    const lExtra = view.getUint16(local + 28, true);
+    const start = local + 30 + lName + lExtra;
+    out[name] = { data: bytes.subarray(start, start + size), method };
+    off += 46 + nameLen + extraLen + commentLen;
+  }
+  return out;
+}
+
+async function unzipEntries(bytes) {
+  const raw = zipEntries(bytes);
+  const out = {};
+  for (const name of Object.keys(raw)) {
+    const entry = raw[name];
+    if (entry.method === 0) { out[name] = entry.data; continue; }
+    if (typeof DecompressionStream !== 'function') throw new Error('系统不支持解压动图');
+    const stream = new Blob([entry.data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    out[name] = new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  return out;
+}
+
+async function startUgoira(img, item) {
+  const meta = await apiGet('/v1/ugoira/metadata', { illust_id: item.id });
+  const md = (meta && meta.ugoira_metadata) || {};
+  const zipUrl = (md.zip_urls && (md.zip_urls.medium || md.zip_urls.large)) || '';
+  if (!zipUrl) throw new Error('没有动图地址');
+  const res = await netRequest(proxied(zipUrl), { headers: imageHeaders(), timeout: 60000 });
+  if (!res.ok) throw new Error('动图下载失败 HTTP ' + res.status);
+  const entries = await unzipEntries(new Uint8Array(await res.arrayBuffer()));
+  const frames = (md.frames || [])
+    .map((f) => ({ name: f.file, delay: Math.max(20, Number(f.delay) || 100) }))
+    .filter((f) => entries[f.name]);
+  if (!frames.length) throw new Error('动图没有帧');
+  const urls = frames.map((f) => URL.createObjectURL(new Blob([entries[f.name]], { type: 'image/jpeg' })));
+  let i = 0;
+  let stopped = false;
+  let timer = 0;
+  const tick = () => {
+    if (stopped || !img.isConnected) return;
+    img.src = urls[i];
+    timer = setTimeout(() => { i = (i + 1) % frames.length; tick(); }, frames[i].delay);
+  };
+  tick();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    urls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
+  };
+}
+
 async function openDetail(id) {
   const modal = qs('#pixiv-detail');
   const card = qs('#pixiv-detail-card');
@@ -1576,6 +1730,13 @@ async function openDetail(id) {
     card.querySelectorAll('.px-thumb img').forEach((img, i) => {
       if (thumbs[i]) remoteImage(img, thumbs[i], imageHeaders(), 'p:' + item.id + ':' + i);
     });
+    // 动图：封面位置直接按帧播放，不用再手动下 ZIP
+    if (item.type === 'ugoira' || Number(item.illust_type) === 2) {
+      const big = card.querySelector('.px-dcover img');
+      if (big) {
+        startUgoira(big, item).then((stop) => { detailUgoiraStop = stop; }).catch(() => { /* 失败就留静帧 */ });
+      }
+    }
   } catch (err) {
     if (seq !== detailSeq) return;
     S.detail = null;
@@ -1587,6 +1748,7 @@ async function openDetail(id) {
 function closeDetail() {
   const modal = qs('#pixiv-detail');
   const card = qs('#pixiv-detail-card');
+  if (detailUgoiraStop) { detailUgoiraStop(); detailUgoiraStop = null; }
   if (modal) modal.hidden = true;
   if (card) card.innerHTML = '';
   S.detail = null;

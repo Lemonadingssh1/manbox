@@ -358,6 +358,59 @@
 .px-user-txt b { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .px-user-txt i { font-style: normal; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .px-user-go { flex: 0 0 auto; font-size: 15px; color: var(--text-3); }
+
+/* ── 画师列表（对齐 Pixiv 用户页：左资料 + 右四张近期作品） ── */
+.px-users-head { display: flex; align-items: center; gap: 10px; padding: 14px 4px 8px; }
+.px-users-head b { font-size: 16px; }
+.px-users-count { font-size: 11px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 2px 9px; }
+.px-users-toggle { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-3); cursor: pointer; user-select: none; }
+.px-users-toggle input { display: none; }
+.px-users-toggle i { width: 32px; height: 18px; border-radius: 999px; background: var(--stroke-strong); position: relative; transition: background .2s; }
+.px-users-toggle i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); transition: transform .2s; }
+.px-users-toggle input:checked + i { background: var(--accent); }
+.px-users-toggle input:checked + i::after { transform: translateX(14px); }
+
+.px-ulist { display: flex; flex-direction: column; }
+.px-urow { display: flex; gap: 34px; padding: 22px 4px; border-top: 1px solid var(--stroke); cursor: pointer; }
+.px-urow:first-child { border-top: 0; }
+.px-urow:hover { background: color-mix(in srgb, var(--accent) 3%, transparent); }
+.px-uleft { display: flex; gap: 12px; width: 300px; flex: 0 0 auto; }
+.px-avatar.is-xl { width: 56px; height: 56px; font-size: 18px; }
+.px-uinfo { min-width: 0; flex: 1; }
+.px-uinfo b { display: block; font-size: 13.5px; line-height: 1.35; }
+.px-uinfo p {
+  margin: 4px 0 0; font-size: 11.5px; line-height: 1.55; color: var(--text-2);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line;
+}
+.px-uacts { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.px-upill { font-size: 11px; color: var(--text-2); background: var(--surface-sunken); border-radius: 999px; padding: 4px 12px; }
+.px-udots {
+  width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--stroke-strong);
+  background: var(--surface); color: var(--text-3); font-size: 12px; line-height: 1; cursor: pointer;
+}
+.px-uworks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; flex: 1; max-width: 640px; }
+.px-uwork { display: flex; flex-direction: column; min-width: 0; }
+.px-uwork-img { position: relative; display: block; aspect-ratio: 3 / 4; border-radius: 10px; overflow: hidden; background: var(--surface-sunken); }
+.px-uwork-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.px-ubadge { position: absolute; font-size: 9px; font-weight: 700; border-radius: 5px; padding: 2px 5px; line-height: 1.2; }
+.px-ubadge.is-r18 { left: 5px; top: 5px; color: #fff; background: rgba(240, 75, 91, .94); }
+.px-ubadge.is-count { right: 5px; top: 5px; color: #fff; background: rgba(15, 23, 42, .58); }
+.px-uheart { position: absolute; right: 5px; bottom: 5px; color: #fff; font-size: 13px; text-shadow: 0 1px 4px rgba(0,0,0,.45); }
+.px-uwork em { margin-top: 6px; font-style: normal; font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.px-uwork i { font-style: normal; font-size: 10px; color: var(--text-3); margin-top: 1px; }
+.px-uwork.is-skeleton { aspect-ratio: 3 / 4; border-radius: 10px; background: var(--surface-sunken); animation: pxPulse 1.4s ease-in-out infinite; }
+.px-uempty { font-size: 11.5px; color: var(--text-3); }
+
+@media (max-width: 900px) {
+  .px-urow { flex-direction: column; gap: 12px; padding: 16px 2px; }
+  .px-uleft { width: auto; }
+  .px-uinfo p { -webkit-line-clamp: 2; }
+  .px-uworks { max-width: none; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .px-uwork em, .px-uwork i { display: none; }
+  .px-uwork:nth-child(4) { display: none; }
+  .px-uworks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@keyframes pxPulse { 0%, 100% { opacity: .55; } 50% { opacity: .9; } }
 .px-user .px-avatar.is-lg { width: 44px; height: 44px; font-size: 15px; }
 .px-user-txt b { font-size: 13.5px; }
 .px-user-txt i { font-size: 11.5px; }
