@@ -980,15 +980,20 @@ function toggleDesc(btn) {
 async function toggleLibrary(btn) {
   const ctx = detailCtx();
   if (!ctx) return;
+  const next = !ctx.isLib;
   btn.disabled = true;
   try {
     const path = '/api/library/' + encodeURIComponent(ctx.source) + '/' + encodeURIComponent(ctx.id);
-    if (ctx.isLib) await api(path, { method: 'DELETE' });
-    else await api(path, { method: 'PUT', body: { category: '' } });
-    toast(ctx.isLib ? '已移出书库' : '已加入书库', 1600);
-    await openDetail(ctx.source, ctx.id);
+    if (next) await api(path, { method: 'PUT', body: { category: '' } });
+    else await api(path, { method: 'DELETE' });
+    // 只改这一个按钮的状态，不再整块重拉详情
+    ctx.isLib = next;
+    btn.classList.toggle('is-on', next);
+    btn.textContent = next ? '移出书库' : '加入书库';
+    toast(next ? '已加入书库' : '已移出书库', 1600);
   } catch (err) {
     toast(errText(err));
+  } finally {
     btn.disabled = false;
   }
 }
@@ -996,16 +1001,21 @@ async function toggleLibrary(btn) {
 async function toggleFavorite(btn) {
   const ctx = detailCtx();
   if (!ctx) return;
+  const next = !ctx.fav;
   btn.disabled = true;
   try {
     await api('/api/' + encodeURIComponent(ctx.source) + '/favorites/' + encodeURIComponent(ctx.id), {
-      method: ctx.fav ? 'DELETE' : 'POST',
+      method: next ? 'POST' : 'DELETE',
       body: {},
     });
-    toast(ctx.fav ? '已取消收藏' : '已收藏', 1600);
-    await openDetail(ctx.source, ctx.id);
+    // 同样原地更新，不刷新整个二级菜单
+    ctx.fav = next;
+    btn.classList.toggle('is-on', next);
+    btn.textContent = next ? '已收藏' : '收藏';
+    toast(next ? '已收藏' : '已取消收藏', 1600);
   } catch (err) {
     toast(errText(err));
+  } finally {
     btn.disabled = false;
   }
 }

@@ -64,6 +64,7 @@ const S = {
   hint: false, // 抽屉的新手自动弹出是否已经用过
   selfId: '', // 只在本地存过 refresh_token 时，用 /v1/user/me/state 补回来的 uid
   usersCache: {}, // key = restrict:offset，公开 / 私密切换不重复拉取
+  artistCache: {}, // user_id -> /v1/user/detail，个人空间头部只拉一次
   dl: { key: '', title: '', done: 0, total: 0, state: 'idle', error: '' }, // 保存到隐私书架的全局任务
   totalPages: 0, // 0 = 还没探测
   pageKey: '', // 当前列表指纹，变了就清空 totalPages
@@ -464,6 +465,7 @@ function bindShell() {
     if (frEl) {
       S.followRestrict = frEl.dataset.frestrict;
       S.usersCache = {};
+      S.artistCache = {};
       S.offset = 0;
       renderSub();
       loadList();
@@ -659,8 +661,8 @@ function renderSub() {
   if (!sub) return;
   const rows = [];
   if (S.scope) {
-    const label = S.scope.name || (S.scope.kind === 'related' ? '相关作品' : '画师作品');
-    const tag = S.scope.kind === 'related' ? '相关作品' : '画师作品';
+    const label = S.scope.name || (S.scope.kind === 'related' ? '相关作品' : '画师');
+    const tag = S.scope.kind === 'related' ? '相关作品' : '个人空间';
     rows.push(`<div class="px-sub-row">
       <button class="px-back" type="button" data-p="back">← 返回</button>
       <span class="px-sub-title">${esc(label)}</span>
@@ -770,6 +772,19 @@ function openArtist(id, name) {
   S.offset = 0;
   syncUI();
   loadList();
+}
+
+/* 个人空间头部：作品、关注、粉丝数这些都在 /v1/user/detail 里 */
+async function loadArtistProfile(id) {
+  const hit = S.artistCache[id];
+  if (hit) return hit;
+  try {
+    const d = await apiGet('/v1/user/detail', { user_id: id, filter: 'for_ios' });
+    if (d) S.artistCache[id] = d;
+    return d || null;
+  } catch (err) {
+    return null;
+  }
 }
 
 /* ---------- 数据 ---------- */
@@ -1012,7 +1027,7 @@ function renderUsers(items) {
     const user = (row && row.user) || row || {};
     const name = user.name || user.account || `uid ${user.id}`;
     return `<button class="px-user" type="button" data-uid="${user.id}" data-uname="${esc(name)}">
-      <span class="px-avatar"><img alt="" /><i>${esc((name || 'P').slice(0, 1).toUpperCase())}</i></span>
+      <span class="px-avatar is-lg"><img alt="" /><i>${esc((name || 'P').slice(0, 1).toUpperCase())}</i></span>
       <span class="px-user-txt"><b>${esc(name)}</b><i>@${esc(user.account || '')}</i></span>
       <span class="px-tag ${S.followRestrict === 'private' ? 'is-private' : ''}">${badge}</span>
       <span class="px-user-go" aria-hidden="true">›</span>
@@ -1024,6 +1039,45 @@ function renderUsers(items) {
     const url = avatarOf(user);
     if (url) remoteImage(imgs[i], url, imageHeaders(), 'u:' + user.id);
   });
+}
+
+/* 个人空间：顶部资料卡（头像 / 名字 / 简介 / 数据）+ 作品网格 */
+function renderArtist(profile, items, fallbackName) {
+  const body = qs('#px-body');
+  if (!body) return;
+  const user = (profile && profile.user) || {};
+  const prof = (profile && profile.profile) || {};
+  const name = user.name || fallbackName || '画师';
+  const account = user.account || '';
+  const comment = String(user.comment || prof.introduction || '').trim();
+  const num = (v) => Number(v) || 0;
+  const stats = [];
+  if (num(prof.total_illusts)) stats.push([fmtNum(num(prof.total_illusts)), '作品']);
+  if (num(prof.total_manga)) stats.push([fmtNum(num(prof.total_manga)), '漫画']);
+  if (num(prof.total_follow_users)) stats.push([fmtNum(num(prof.total_follow_users)), '关注']);
+  const cover = prof.background_image_url || '';
+  body.innerHTML = `
+    <section class="px-artist">
+      <div class="px-artist-cover${cover ? '' : ' is-plain'}">${cover ? '<img alt="" />' : ''}</div>
+      <div class="px-artist-main">
+        <span class="px-artist-avatar"><img alt="" /><i>${esc((name || 'P').slice(0, 1).toUpperCase())}</i></span>
+        <div class="px-artist-txt">
+          <h3>${esc(name)}${user.is_followed ? '<em>已关注</em>' : ''}</h3>
+          ${account ? `<span class="px-artist-account">@${esc(account)}</span>` : ''}
+          ${comment ? `<p>${esc(comment)}</p>` : ''}
+        </div>
+        ${stats.length ? `<div class="px-artist-stats">${stats.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>` : ''}
+      </div>
+    </section>
+    <div class="px-artist-works"><b>作品</b><span>${items.length ? '按最新发布' : ''}</span></div>
+    ${items.length
+      ? `<div class="px-grid">${items.map(cardHtml).join('')}</div>`
+      : '<div class="px-artist-empty">这个画师的空间里还没有能显示的作品。</div>'}`;
+  const av = body.querySelector('.px-artist-avatar img');
+  const au = avatarOf(user);
+  if (av && au) remoteImage(av, au, imageHeaders(), 'u:' + (user.id || fallbackName || ''));
+  const coverImg = body.querySelector('.px-artist-cover img');
+  if (coverImg) remoteImage(coverImg, cover, imageHeaders(), 'uc:' + (user.id || fallbackName || ''));
 }
 
 function renderEmpty(title, hint) {
@@ -1217,11 +1271,20 @@ async function loadList() {
       setPager(page.more || S.offset > 0, page.more);
       return;
     }
+    const artistMode = !!(S.scope && S.scope.kind === 'user');
     const page = await fetchIllustPage();
     if (seq !== reqSeq) return;
     S.loading = false;
     const items = applyAge((page.items || []).map(normalizeIllust));
     S.list = items;
+    if (artistMode) {
+      const profile = await loadArtistProfile(S.scope.id);
+      if (seq !== reqSeq) return;
+      renderArtist(profile, items, S.scope.name);
+      S.hasItems = items.length > 0;
+      setPager(page.more || S.offset > 0, page.more);
+      return;
+    }
     if (!items.length) renderEmpty(emptyText(), emptyHint());
     else { renderCards(items); S.hasItems = true; }
     const paged = S.tab !== 'new';
@@ -1252,6 +1315,7 @@ async function reload(showHint = false) {
     await ensureToken();
     S.opened = true;
     S.usersCache = {};
+    S.artistCache = {};
     paintAccount();
     if (showHint) toast('已刷新', 1400);
     await loadList();
@@ -1303,6 +1367,7 @@ async function logout() {
   S.list = [];
   S.selfId = '';
   S.usersCache = {};
+  S.artistCache = {};
   S.offset = 0;
   S.scope = null;
   S.tab = 'recommend';
