@@ -72,7 +72,11 @@
     },
     mac: {
       url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.6.13/Manbox-1.6.13-arm64.dmg',
-      label: 'macOS 安装包 · 约 100 MB',
+      label: 'macOS 安装包（Apple Silicon）· 约 100 MB',
+    },
+    macX64: {
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.6.13/Manbox-1.6.13-x64.dmg',
+      label: 'macOS 安装包（Intel）· 约 100 MB',
     },
     android: {
       url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.6.13/Manbox-1.6.13.apk',
@@ -102,4 +106,13 @@
     heroDownload.setAttribute('rel', 'noopener');
   }
   if (heroFile && picked) heroFile.textContent = picked.label;
+  /* Mac 上再按架构细化一次：能读到 x86 就换成 Intel 包 */
+  if (os === 'mac' && heroDownload && navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+    navigator.userAgentData.getHighEntropyValues(['architecture']).then((v) => {
+      if (v && v.architecture === 'x86') {
+        heroDownload.href = files.macX64.url;
+        if (heroFile) heroFile.textContent = files.macX64.label;
+      }
+    }).catch(() => {});
+  }
 })();

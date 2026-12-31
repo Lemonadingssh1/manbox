@@ -1390,6 +1390,25 @@ section[id] { scroll-margin-top: 86px; }
   font-size: 13px;
   box-shadow: 3px 3px 0 color-mix(in srgb, var(--blue) 80%, transparent);
 }
+/* macOS 两个架构各一个按钮 */
+.dl-acts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 2px;
+}
+.dl-acts .btn-download { margin-top: 0; }
+.btn-download.is-alt {
+  background: transparent;
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 55%, transparent);
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--ink) 16%, transparent);
+}
+.btn-download.is-alt:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  box-shadow: 2px 2px 0 color-mix(in srgb, var(--ink) 16%, transparent);
+}
 .dl-card code {
   display: block;
   margin-top: 14px;
@@ -1400,6 +1419,8 @@ section[id] { scroll-margin-top: 86px; }
   font-size: 8.5px;
   color: var(--muted);
 }
+.dl-files { margin-top: 14px; display: flex; flex-direction: column; gap: 2px; }
+.dl-files code { margin-top: 0; }
 .download-note {
   max-width: 72em;
   margin: 24px 0 0;
