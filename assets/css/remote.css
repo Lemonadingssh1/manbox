@@ -7,14 +7,22 @@ body.secret-on.privacy-space .tabbar .tab.secret-only { display: flex !important
 .tab .nav-ico { width: 20px; height: 20px; }
 body.secret-on.privacy-space .tabbar .tab span { white-space: nowrap; }
 /* 隐藏入口的图标用图片，不再用字母 */
+/* 图标用蒙版上色：跟其它线性图标同色，选中时一起变主题色 */
 .nav-ico {
-  width: 18px;
-  height: 18px;
+  width: 19px;
+  height: 19px;
   flex: 0 0 auto;
-  object-fit: contain;
-  opacity: .86;
+  display: inline-block;
+  background: currentColor;
+  -webkit-mask: var(--nav-ico) center / contain no-repeat;
+  mask: var(--nav-ico) center / contain no-repeat;
 }
-body[data-theme="dark"] .nav-ico { filter: invert(1); opacity: .9; }
+.nav-ico-comic { --nav-ico: url(../icons/secret-comic.png); }
+.nav-ico-pixiv { --nav-ico: url(../icons/secret-pixiv.png); }
+.nav-ico-rule { --nav-ico: url(../icons/secret-rule.png); }
+.nav-item .nav-ico { color: var(--text-2); }
+.nav-item.is-active .nav-ico { color: var(--accent); }
+.tab.is-active .nav-ico { color: var(--accent); }
 .nav-letter {
   width: 18px; height: 18px; flex: 0 0 auto;
   display: grid; place-items: center;

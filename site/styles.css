@@ -1325,6 +1325,17 @@ section[id] { scroll-margin-top: 86px; }
 }
 .os-icon { color: var(--ink-soft); }
 .os-icon svg, .os-icon img { width: 26px; height: 26px; object-fit: contain; display: block; }
+/* 手绘图标用蒙版上色，跟其它系统图标同色，暗色主题自动跟着变亮 */
+.os-ico {
+  width: 26px;
+  height: 26px;
+  display: block;
+  background: currentColor;
+  -webkit-mask: var(--os-ico) center / contain no-repeat;
+  mask: var(--os-ico) center / contain no-repeat;
+}
+.os-ico-macos { --os-ico: url("./assets/icons/site-macos.png"); }
+.os-ico-android { --os-ico: url("./assets/icons/site-android.png"); }
 .dl-badge {
   padding: 3px 8px;
   border-radius: 999px;
