@@ -822,26 +822,6 @@
   overscroll-behavior: contain;
 }
 
-/* 详情底部胶片条：当前作者左右两边的作品，横向滚动无限加载 */
-.px-ws {
-  position: relative; z-index: 2; flex: 0 0 auto;
-  border-top: 1px solid var(--stroke); background: var(--surface-solid);
-  padding: 8px 10px 9px;
-}
-.px-ws[hidden] { display: none; }
-.px-ws-track { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 3px; scrollbar-width: thin; scroll-behavior: smooth; }
-.px-ws-item {
-  flex: 0 0 auto; width: 54px; height: 72px; padding: 0; border-radius: 8px; overflow: hidden;
-  border: 2px solid transparent; background: var(--surface-sunken); cursor: pointer; opacity: .72;
-  transition: opacity .18s var(--px-ease), border-color .18s var(--px-ease);
-}
-.px-ws-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.px-ws-item:hover { opacity: 1; }
-.px-ws-item.is-on { border-color: var(--accent); opacity: 1; box-shadow: 0 0 0 2px var(--accent-soft); }
-@media (max-width: 720px) {
-  .px-ws { padding: 7px 8px 8px; }
-  .px-ws-item { width: 46px; height: 62px; }
-}
 
 .px-dhead { display: flex; align-items: flex-start; gap: 16px; }
 .px-dcover {

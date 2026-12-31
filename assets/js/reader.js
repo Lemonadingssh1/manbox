@@ -1,5 +1,5 @@
 /* 阅读器：左滑 / 右滑 / 上下滚动，双指缩放，整页译制 */
-import { $, $$, clamp, toast, debounce, setSelector, confirmDialog } from './ui.js';
+import { $, $$, clamp, toast, debounce, setSelector, confirmDialog, esc } from './ui.js';
 import { getComic, getPage as getLocalPage, putPage, putComic, getTr, putTr, deleteTr, getTrPage, getColorPage, putColorPage, listTrPages, listTr, listColorPages, listWmBackups, deleteColorPage, deleteTrPage, deleteWmBackup, listComics, listSeriesMeta, deletePage, clearComicCaches, clearTrFor, listPageKeys } from './db.js';
 import { prefs, savePrefs } from './prefs.js';
 import { paintOverlay, clearOverlay, translatePage } from './translate.js';
@@ -10,6 +10,7 @@ import { rebuildCover } from './cover.js';
 import { t, tf } from './i18n.js';
 import { displayTitle, isTitlePending } from './titles.js';
 import { netRequest } from './net.js';
+import { remoteImage } from './remote-ui.js';
 
 const S = {
   comic: null,
@@ -183,6 +184,8 @@ const REMOTE = {
   anim: null,
   animStarted: false,
   animStop: null,
+  // 作者作品胶片条：items / index / onPick
+  works: null,
 };
 
 const REMOTE_PROGRESS_KEY = 'manbox:remote-reader';
@@ -244,6 +247,7 @@ export async function openRemoteReader(opts = {}) {
   REMOTE.animStop = null;
   REMOTE.animStarted = false;
   REMOTE.anim = opts.anim || null;
+  REMOTE.works = opts.works || null;
   const comic = {
     id,
     title: opts.title || '',
@@ -260,6 +264,34 @@ export async function openRemoteReader(opts = {}) {
     lastPage: remoteProgress(id),
   };
   await startReading(comic, opts.start != null ? opts.start : remoteProgress(id));
+  paintWorkStrip();
+}
+
+/* 阅读器底部：当前作者左右相邻的作品，点一下就换过去 */
+function paintWorkStrip() {
+  const old = document.getElementById('rd-works');
+  if (old) old.remove();
+  const works = REMOTE.works;
+  if (!REMOTE.active || !works || !Array.isArray(works.items) || works.items.length < 2) return;
+  const box = document.createElement('div');
+  box.id = 'rd-works';
+  box.className = 'rd-works';
+  box.innerHTML = works.items.map((w, i) => '<button type="button" class="rd-work' + (i === (Number(works.index) || 0) ? ' is-on' : '')
+    + '" data-work="' + esc(w.id) + '" aria-label="' + esc(w.title || '') + '"><img alt="" /></button>').join('');
+  el.reader.appendChild(box);
+  const imgs = box.querySelectorAll('img');
+  works.items.forEach((w, i) => {
+    if (imgs[i] && w.thumb) remoteImage(imgs[i], w.thumb, REMOTE.headers, 'rw:' + w.id);
+  });
+  box.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-work]');
+    if (!btn) return;
+    const idx = Number(works.index) || 0;
+    if (String(btn.dataset.work) === String((works.items[idx] || {}).id)) return;
+    if (typeof works.onPick === 'function') works.onPick(btn.dataset.work);
+  });
+  const cur = box.querySelector('.is-on');
+  if (cur && cur.scrollIntoView) cur.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 
 export async function openReader(comicId, startPage) {
@@ -568,6 +600,9 @@ export async function closeReader() {
     if (REMOTE.animStop) { try { REMOTE.animStop(); } catch (e) { /* 忽略 */ } REMOTE.animStop = null; }
   }
   if (S.io) { S.io.disconnect(); S.io = null; }
+  const workStrip = document.getElementById('rd-works');
+  if (workStrip) workStrip.remove();
+  REMOTE.works = null;
   if (wasRemote && remoteClose) { try { remoteClose(); } catch (e) { /* 忽略 */ } }
   el.flip.innerHTML = '';
   el.scroll.innerHTML = '';
@@ -1241,7 +1276,7 @@ function paintPageReady(page, img, idx) {
   if (!S.colorShown.has(idx)) maybeColorPage(page, img, idx).catch(() => {});
 }
 
-/* ---------- 远程动图：先出静帧，帧准备好后原地循环播放 ---------- */
+/* ---------- 远程动图：静帧先垫着，帧全部解码后用 canvas 播放（换帧不闪白） ---------- */
 async function startRemoteAnim(page, img) {
   if (!REMOTE.anim || REMOTE.animStarted) return;
   REMOTE.animStarted = true;
@@ -1263,29 +1298,55 @@ async function startRemoteAnim(page, img) {
       setBusy(total ? '动图解码 ' + done + '/' + total + ' 帧' : '动图加载中…');
     });
     if (!out || !Array.isArray(out.frames) || !out.frames.length) throw new Error('no frames');
+    /* 先把每一帧解码成位图：直接换 img.src 会在解码间隙闪出白底 */
+    const bitmaps = [];
+    for (let i = 0; i < out.frames.length; i++) {
+      try {
+        const blob = await (await fetch(out.frames[i])).blob();
+        bitmaps.push(await createImageBitmap(blob));
+      } catch (e) { /* 跳过坏帧 */ }
+      setBusy('动图解码 ' + (i + 1) + '/' + out.frames.length + ' 帧');
+    }
+    if (!bitmaps.length) throw new Error('no frames');
     if (!img.isConnected || !S.active) {
+      bitmaps.forEach((b) => { if (b.close) b.close(); });
       out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
       if (busy) busy.remove();
       return;
     }
     if (busy) busy.remove();
-    let i = 0;
-    let stopped = false;
-    let timer = 0;
-    const tick = () => {
-      if (stopped || !img.isConnected) return;
-      img.src = out.frames[i];
-      img.classList.add('is-ready');
-      const delay = Math.max(20, Number(out.delays && out.delays[i]) || 100);
-      timer = setTimeout(() => { i = (i + 1) % out.frames.length; tick(); }, delay);
-    };
-    img.classList.add('is-anim');
-    tick();
-    REMOTE.animStop = () => {
-      stopped = true;
-      clearTimeout(timer);
-      out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
-    };
+    if (zoom) {
+      const canvas = document.createElement('canvas');
+      canvas.className = 'rd-anim-canvas';
+      const w = img.naturalWidth || bitmaps[0].width;
+      const h = img.naturalHeight || bitmaps[0].height;
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      zoom.appendChild(canvas);
+      img.style.visibility = 'hidden';
+      let i = 0;
+      let stopped = false;
+      let timer = 0;
+      const draw = () => {
+        if (stopped) return;
+        try {
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(bitmaps[i], 0, 0, w, h);
+        } catch (e) { /* 单帧失败不打断播放 */ }
+        const delay = Math.max(20, Number(out.delays && out.delays[i]) || 100);
+        timer = setTimeout(() => { i = (i + 1) % bitmaps.length; draw(); }, delay);
+      };
+      draw();
+      REMOTE.animStop = () => {
+        stopped = true;
+        clearTimeout(timer);
+        canvas.remove();
+        if (img.isConnected) img.style.visibility = '';
+        bitmaps.forEach((b) => { if (b.close) b.close(); });
+        out.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
+      };
+    }
   } catch (e) {
     if (busy) busy.remove();
     /* 动图准备失败就保留静帧，不影响阅读 */

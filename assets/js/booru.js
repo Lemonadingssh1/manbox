@@ -201,8 +201,11 @@ function normalize(raw) {
     height = Number(raw.height) || 0;
     tags = splitTags(raw.tags);
     rating = raw.rating || '';
-    score = Number(raw.score) || 0;
-    favorites = Number(raw.favorite_count || raw.fav_count) || 0;
+    /* 老接口不一定带收藏数：缺字段就记 null，不要一律显示成 0 */
+    score = raw.score == null || raw.score === '' ? null : Number(raw.score) || 0;
+    favorites = raw.favorite_count == null && raw.fav_count == null
+      ? null
+      : Number(raw.favorite_count != null ? raw.favorite_count : raw.fav_count) || 0;
     created = raw.created_at || '';
     postUrl = b + '/index.php?page=post&s=view&id=' + encodeURIComponent(id);
   } else if (type === 'danbooru') {
@@ -214,8 +217,8 @@ function normalize(raw) {
     height = Number(raw.image_height) || 0;
     tags = splitTags(raw.tag_string);
     rating = raw.rating || '';
-    score = Number(raw.score) || 0;
-    favorites = Number(raw.fav_count) || 0;
+    score = raw.score == null ? null : Number(raw.score) || 0;
+    favorites = raw.fav_count == null ? null : Number(raw.fav_count) || 0;
     created = raw.created_at || '';
     postUrl = b + '/posts/' + id;
   } else if (type === 'moebooru') {
@@ -227,8 +230,8 @@ function normalize(raw) {
     height = Number(raw.height) || 0;
     tags = splitTags(raw.tags);
     rating = raw.rating || '';
-    score = Number(raw.score) || 0;
-    favorites = Number(raw.fav_count) || 0;
+    score = raw.score == null ? null : Number(raw.score) || 0;
+    favorites = raw.fav_count == null ? null : Number(raw.fav_count) || 0;
     created = raw.created_at || '';
     postUrl = b + '/post/show/' + id;
   } else if (type === 'e621') {
@@ -245,8 +248,9 @@ function normalize(raw) {
     const t = raw.tags || {};
     tags = typeof t === 'string' ? splitTags(t) : Object.keys(t).reduce((acc, k) => acc.concat(t[k] || []), []);
     rating = raw.rating || '';
-    score = Number((raw.score && raw.score.total) || raw.score) || 0;
-    favorites = Number(raw.fav_count) || 0;
+    const scoreVal = raw.score && raw.score.total != null ? raw.score.total : raw.score;
+    score = scoreVal == null ? null : Number(scoreVal) || 0;
+    favorites = raw.fav_count == null ? null : Number(raw.fav_count) || 0;
     created = raw.created_at || '';
     postUrl = b + '/posts/' + id;
   } else {
@@ -258,8 +262,8 @@ function normalize(raw) {
     height = Number(raw.height) || 0;
     tags = (raw.tags || []).map((t) => t.name || t);
     rating = raw.safety || '';
-    score = Number(raw.score) || 0;
-    favorites = Number(raw.favorites) || 0;
+    score = raw.score == null ? null : Number(raw.score) || 0;
+    favorites = raw.favorites == null ? null : Number(raw.favorites) || 0;
     created = raw.created_at || '';
     postUrl = b + '/images/' + id;
   }
@@ -433,6 +437,7 @@ const imgIO = (typeof IntersectionObserver === 'function')
 async function runImgJob(img) {
   const job = imgJobs.get(img);
   if (!job) return;
+  let shown = false;
   const list = imgCandidates(job.src);
   for (let i = 0; i < list.length; i += 1) {
     try {
@@ -440,17 +445,37 @@ async function runImgJob(img) {
       if (!img.isConnected) return;
       img.src = url;
       img.classList.add('is-loaded');
-      return;
+      shown = true;
+      break;
     } catch (e) { /* 换下一个域名 */ }
   }
-  img.classList.add('is-failed');
+  if (!shown) { img.classList.add('is-failed'); return; }
+  /* 缩略图先出来，再把 sample 换上：网格不再糊成一片 */
+  if (!job.hi || job.hi === job.src) return;
+  const his = imgCandidates(job.hi);
+  for (let i = 0; i < his.length; i += 1) {
+    try {
+      const hiUrl = await netImageURL(his[i], imgHeaders(), job.key + '|hi|' + his[i]);
+      if (img.isConnected) img.src = hiUrl;
+      return;
+    } catch (e) { /* 忽略，保留缩略图 */ }
+  }
 }
 
-function lazyImg(img, src, key) {
+function lazyImg(img, src, key, hi) {
   if (!img || !src) return;
-  imgJobs.set(img, { src: src, key: key });
+  imgJobs.set(img, { src: src, key: key, hi: hi || '' });
   if (imgIO) imgIO.observe(img);
   else runImgJob(img);
+}
+
+/* 接口没给的数字不硬凑成 0：有收藏才显示爱心，有分数才显示星星 */
+function metaLine(item) {
+  const parts = [];
+  if (item.favorites != null) parts.push('♥ ' + fmtNum(item.favorites));
+  if (item.score != null) parts.push('★ ' + fmtNum(item.score));
+  if (!parts.length) return esc(item.rating || '');
+  return parts.join(' · ');
 }
 
 function cardHtml(item) {
@@ -460,7 +485,7 @@ function cardHtml(item) {
     + '<span class="bo-badge' + (r18 ? ' is-r18' : '') + '">' + (item.video ? 'VIDEO' : (r18 ? 'R-18' : esc(item.rating || 'ALL'))) + '</span>'
     + '</span>'
     + '<div class="bo-meta"><b>' + esc((item.tags[0] || '#') + (item.tags[1] ? ' ' + item.tags[1] : '')) + '</b>'
-    + '<span>♥ ' + fmtNum(item.favorites) + ' · ★ ' + fmtNum(item.score) + '</span></div>'
+    + '<span>' + metaLine(item) + '</span></div>'
     + '</article>';
 }
 
@@ -481,10 +506,8 @@ async function loadList() {
     box.innerHTML = '<div class="bo-grid">' + S.items.map(cardHtml).join('') + '</div>';
     const imgs = box.querySelectorAll('.bo-card img');
     S.items.forEach((item, i) => {
-      /* 长图（竖长条）用 sample，预览图太小一放大就糊 */
-      const tall = item.width && item.height && item.height / item.width > 1.6;
-      const src = tall ? (item.sample || item.preview || item.file) : (item.preview || item.sample || item.file);
-      lazyImg(imgs[i], src, 'b:' + item.site + ':' + item.id);
+      /* 先用缩略图占位，随后自动升级到 sample；长图更是需要 sample 才不糊 */
+      lazyImg(imgs[i], item.preview || item.sample || item.file, 'b:' + item.site + ':' + item.id, item.sample || item.file);
     });
     const count = el('bo-count');
     if (count) count.textContent = '第 ' + S.page + ' 页 · ' + S.items.length + ' 张';

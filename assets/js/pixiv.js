@@ -580,7 +580,6 @@ function onAction(name, el) {
     case 'related': openRelated(); break;
     case 'prev-work': stepWork(-1); break;
     case 'next-work': stepWork(1); break;
-    case 'ws': if (el.dataset.id) openDetail(el.dataset.id); break;
     case 'ugoira': downloadUgoira(el); break;
     default: break;
   }
@@ -1218,6 +1217,12 @@ function renderArtist(profile, items, fallbackName) {
       const src = n && ((n.image_urls && (n.image_urls.medium || n.image_urls.square_medium)) || '');
       if (img && src) remoteImage(img, src, imageHeaders(), 'n:' + n.id);
     });
+  } else {
+    /* 个人空间的作品网格也要补图：之前只画了骨架，封面一直是空的 */
+    const imgs = body.querySelectorAll('.px-grid .px-card img');
+    items.forEach((it, i) => {
+      if (imgs[i]) remoteImage(imgs[i], imageOf(it), imageHeaders(), 'p:' + it.id);
+    });
   }
 }
 
@@ -1853,30 +1858,6 @@ async function appendMoreWorks() {
   }
   wsState.loading = false;
   paintDetailNav(qs('#pixiv-detail-card'));
-  renderWorkstrip();
-}
-
-function renderWorkstrip() {
-  const box = qs('#px-ws');
-  const track = qs('#px-ws-track');
-  if (!box || !track || !S.detail) return;
-  const list = S.detailList || [];
-  if (list.length < 2) { box.hidden = true; return; }
-  box.hidden = false;
-  track.innerHTML = list.map((it) => {
-    const on = String(it.id) === String(S.detail.id) ? ' is-on' : '';
-    return '<button class="px-ws-item' + on + '" type="button" data-p="ws" data-id="' + esc(it.id) + '" aria-label="' + esc(it.title || '') + '"><img alt="" /></button>';
-  }).join('');
-  const imgs = track.querySelectorAll('img');
-  list.forEach((it, i) => {
-    const src = (thumbsOf(it)[0]) || imageOf(it);
-    if (src) remoteImage(imgs[i], src, imageHeaders(), 'ws:' + it.id);
-  });
-  track.onscroll = () => {
-    if (track.scrollLeft + track.clientWidth > track.scrollWidth - 140) appendMoreWorks();
-  };
-  const cur = track.querySelector('.is-on');
-  if (cur && cur.scrollIntoView) cur.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 
 function paintDetailNav(card) {
@@ -1904,17 +1885,8 @@ async function openDetail(id) {
     if (!item) throw new Error('作品不存在');
     S.detail = item;
     card.innerHTML = detailHtml(item);
-    if (!card.querySelector('#px-ws')) {
-      const ws = document.createElement('div');
-      ws.className = 'px-ws';
-      ws.id = 'px-ws';
-      ws.hidden = true;
-      ws.innerHTML = '<div class="px-ws-track" id="px-ws-track"></div>';
-      card.appendChild(ws);
-    }
     paintDetailNav(card);
-    renderWorkstrip();
-    ensureDetailWorks(item).then(() => { paintDetailNav(card); renderWorkstrip(); }).catch(() => { /* 画师作品拿不到就只留当前 */ });
+    ensureDetailWorks(item).then(() => { paintDetailNav(card); }).catch(() => { /* 画师作品拿不到就只留当前 */ });
     syncSaveUI(); // 同一作品的任务还在跑时，直接接着显示进度
     const cover = imageOf(item);
     remoteImage(card.querySelector('.px-modal-bg img'), cover, imageHeaders(), 'p:' + item.id);
@@ -1968,12 +1940,45 @@ function toggleDesc(btn) {
   btn.textContent = clamped ? '展开简介' : '收起简介';
 }
 
-function readDetail(start = 0) {
+/* 阅读器底部胶片条的数据：当前作者的作品 + 当前序号 */
+function workStripData() {
+  const list = (S.detailList || []).filter((it) => it && it.id != null);
+  if (list.length < 2 || !S.detail || !worksBelongTo(S.detail)) return null;
+  const items = list.map((it) => ({
+    id: it.id,
+    title: it.title || '',
+    thumb: proxied((it.image_urls && (it.image_urls.square_medium || it.image_urls.medium || it.image_urls.large)) || ''),
+  }));
+  const at = items.findIndex((w) => String(w.id) === String(S.detail.id));
+  return { items: items, index: at < 0 ? 0 : at, onPick: (id) => openWorkInReader(id) };
+}
+
+/* 列表是不是这个作者的作品：不是就先补齐，免得胶片条串成别人的作品 */
+function worksBelongTo(item) {
+  return !!(item && item.user && Number(S.detailListUid) === Number(item.user.id));
+}
+
+/* 在阅读器里点胶片条：换作品但不退出阅读器 */
+async function openWorkInReader(id) {
+  try {
+    const data = await apiGet('/v1/illust/detail', { illust_id: id });
+    const item = data && data.illust ? normalizeIllust(data.illust) : null;
+    if (!item) throw new Error('作品不存在');
+    S.detail = item;
+    readDetail(0);
+  } catch (e) {
+    toast('这个作品暂时打不开');
+  }
+}
+
+async function readDetail(start = 0) {
   const item = S.detail;
   if (!item) return;
+  if (!worksBelongTo(item)) await ensureDetailWorks(item).catch(() => {});
   const ugoira = item.type === 'ugoira' || Number(item.illust_type) === 2;
   // 动图在阅读器里也按帧播放：先把 ZIP 拆帧，播放器自己循环
   const anim = ugoira ? { load: (onProgress) => loadUgoiraFrames(item, onProgress) } : null;
+  const works = workStripData();
   // 收起详情弹窗，避免左右切换按钮压在阅读器上
   closeDetail();
   // 用程序原版阅读器：翻页手感、缩放、滑条、进度记忆都跟本地漫画一致
@@ -1985,6 +1990,7 @@ function readDetail(start = 0) {
     headers: imageHeaders(),
     start: Math.max(0, Number(start) || 0),
     anim: anim,
+    works: works,
   });
 }
 
