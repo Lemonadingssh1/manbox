@@ -632,6 +632,20 @@ async function probePageCount(page) {
 
 /* 先按 2,4,8…256（封顶 300）指数探测找到第一个空页，再在 有数据页 与 空页 之间二分 */
 async function detectLastPage() {
+  /* 收藏类接口带 total / page_size 就直接算，别去探测——超出末页会重复返回最后一页 */
+  if (S.tab !== 'discover') {
+    const src = favSource();
+    if (src) {
+      try {
+        const params = new URLSearchParams({ page: '1' });
+        if (src === 'bika' && S.sort) params.set('sort', S.sort);
+        const data = await api('/api/' + src + '/favorites?' + params.toString());
+        const total = Number(data && data.total);
+        const size = Number(data && data.page_size);
+        if (total > 0 && size > 0) return Math.max(1, Math.ceil(total / size));
+      } catch (err) { /* 拿不到就退回原探测 */ }
+    }
+  }
   let lo = 1;
   let hi = 0;
   const probes = [2, 4, 8, 16, 32, 64, 128, 256, PAGE_LIMIT];
@@ -863,6 +877,16 @@ async function loadFavorites(src) {
     if (src === 'bika' && S.sort) params.set('sort', S.sort);
     const data = await api('/api/' + src + '/favorites?' + params.toString());
     const items = pickList(data);
+    /* JM 的收藏接口会在超出末页后一直重复返回最后一页：
+       优先用服务端给的 total / page_size 算总页数，别让「末页」探测跑到 300 页 */
+    const total = Number(data && data.total);
+    const pageSize = Number(data && data.page_size);
+    if (total > 0 && pageSize > 0) S.totalPages = Math.max(1, Math.ceil(total / pageSize));
+    if (S.totalPages && S.page > S.totalPages) {
+      S.page = S.totalPages;
+      loadFavorites(src);
+      return;
+    }
     S.favorites[src] = items;
     S.items = items;
     if (!items.length && S.page > 1) S.totalPages = S.page - 1;

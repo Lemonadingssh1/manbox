@@ -576,7 +576,7 @@ function onAction(name, el) {
     case 'thumb': readDetail(el.dataset.idx); break;
     case 'desc': toggleDesc(el); break;
     case 'bookmark': toggleBookmark(el); break;
-    case 'save': saveToLibrary(el); break;
+    case 'save-work': saveToLibrary(el); break;
     case 'related': openRelated(); break;
     case 'prev-work': stepWork(-1); break;
     case 'next-work': stepWork(1); break;
@@ -1681,7 +1681,7 @@ function detailHtml(item) {
         <button class="px-btn is-primary" type="button" data-p="read">开始阅读</button>
         <button class="px-btn${item.is_bookmarked ? ' is-on' : ''}" type="button" data-p="bookmark">${item.is_bookmarked ? '已收藏' : '收藏'}</button>
         <div class="px-dsave" id="px-dsave">
-          <button class="px-btn" type="button" data-p="save">保存到隐私书架</button>
+          <button class="px-btn" type="button" data-p="save-work">保存到隐私书架</button>
           <div class="px-dsave-bar" hidden>
             <span class="px-dsave-track"><i></i></span>
             <em class="px-dsave-num"></em>
@@ -2367,7 +2367,7 @@ function renderFloat() {
 function syncSaveUI() {
   const box = qs('#px-dsave');
   if (!box) return;
-  const btn = box.querySelector('[data-p="save"]');
+  const btn = box.querySelector('[data-p="save-work"]');
   const bar = box.querySelector('.px-dsave-bar');
   if (!btn) return;
   const item = S.detail;
