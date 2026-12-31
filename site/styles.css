@@ -1223,7 +1223,7 @@ section[id] { scroll-margin-top: 86px; }
   pointer-events: none;
 }
 .update-band::after {
-  content: "1.6.18";
+  content: "1.6.19";
   position: absolute;
   right: 24px;
   bottom: -32px;
