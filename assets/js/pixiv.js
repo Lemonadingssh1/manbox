@@ -3,7 +3,7 @@
    排在搜索下面；「关注」做成独立药丸按钮放在标签右侧，进入后整块搜索区隐藏。
    入口默认隐藏，设置页解锁后由 main.js 调用 initPixivView()。 */
 import { esc, toast, fmtNum } from './ui.js';
-import { getKV, setKV } from './db.js';
+import { getKV, setKV, deleteKV } from './db.js';
 import { netRequest, netImageURL } from './net.js';
 import { remoteImage, remoteError } from './remote-ui.js';
 import { openRemoteReader, updateRemoteWorks } from './reader.js';
@@ -1888,23 +1888,16 @@ async function extractZipStream(url, wanted, onProgress, onFrame) {
 async function buildUgoiraFrames(item, onProgress, onFrame) {
   const meta = await apiGet('/v1/ugoira/metadata', { illust_id: item.id });
   const md = (meta && meta.ugoira_metadata) || {};
-  const target = proxied((md.zip_urls && (md.zip_urls.medium || md.zip_urls.large)) || '');
+  /* 直接用原始 zip 地址：不要再套图片代理，几十 MB 的包走代理会慢到离谱 */
+  const target = String((md.zip_urls && (md.zip_urls.medium || md.zip_urls.large)) || '');
   if (!target) throw new Error('没有动图地址');
   const wanted = new Map();
   (md.frames || []).forEach((f) => {
     wanted.set(f.file, { delay: Math.max(20, Number(f.delay) || 100) });
   });
   if (!wanted.size) throw new Error('动图没有帧');
-  try {
-    const streamed = await extractZipStream(target, wanted, onProgress, onFrame);
-    if (streamed && streamed.frames.length === wanted.size) {
-      ugoiraCache.set(String(item.id), { frames: streamed.frames, delays: streamed.delays, at: Date.now() });
-      trimUgoiraCache(item.id);
-      return { frames: streamed.frames, delays: streamed.delays, keep: true };
-    }
-    if (streamed) streamed.frames.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
-  } catch (e) { /* 退回整包下载 */ }
-  const res = await netRequest(target, { headers: imageHeaders(), timeout: 180000 });
+  /* 一次整包下载：分段请求在代理网络里反而更慢，还容易拿到坏帧 */
+  const res = await netRequest(target, { headers: imageHeaders(), timeout: 300000 });
   if (!res.ok) throw new Error('动图下载失败 HTTP ' + res.status);
   const entries = await unzipEntries(new Uint8Array(await res.arrayBuffer()));
   const frames = (md.frames || [])
@@ -1913,14 +1906,44 @@ async function buildUgoiraFrames(item, onProgress, onFrame) {
   if (!frames.length) throw new Error('动图没有帧');
   const urls = [];
   const delays = [];
+  const buffers = [];
   for (let i = 0; i < frames.length; i++) {
-    urls.push(URL.createObjectURL(new Blob([entries[frames[i].name]], { type: 'image/jpeg' })));
+    const data = entries[frames[i].name];
+    buffers.push(data);
+    urls.push(URL.createObjectURL(new Blob([data], { type: 'image/jpeg' })));
     delays.push(frames[i].delay);
     if (onProgress) onProgress(i + 1, frames.length);
   }
   ugoiraCache.set(String(item.id), { frames: urls, delays: delays, at: Date.now() });
   trimUgoiraCache(item.id);
+  saveUgoiraToDB(item.id, buffers, delays).catch(() => {});
   return { frames: urls, delays: delays, keep: true };
+}
+
+/* ---------- 动图帧持久缓存：第二次打开不用再下整包 ---------- */
+const UGOIRA_IDS_KEY = 'pixiv.ugoira.ids';
+async function saveUgoiraToDB(id, buffers, delays) {
+  try {
+    await setKV('pixiv.ugoira.' + id, { at: Date.now(), delays: delays, bufs: buffers });
+    const old = (await getKV(UGOIRA_IDS_KEY, [])) || [];
+    const ids = [String(id)].concat((Array.isArray(old) ? old : []).map(String).filter((x) => x !== String(id))).slice(0, 2);
+    await setKV(UGOIRA_IDS_KEY, ids);
+    (Array.isArray(old) ? old : []).map(String).forEach((x) => {
+      if (ids.indexOf(x) < 0) deleteKV('pixiv.ugoira.' + x).catch(() => {});
+    });
+  } catch (e) { /* 存不下就算了 */ }
+}
+
+async function loadUgoiraFromDB(id) {
+  try {
+    const row = await getKV('pixiv.ugoira.' + id, null);
+    if (!row || !Array.isArray(row.bufs) || !row.bufs.length) return null;
+    if (Date.now() - (Number(row.at) || 0) > 7 * 24 * 3600 * 1000) return null;
+    const frames = row.bufs.map((b) => URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })));
+    return { frames: frames, delays: row.delays || [], at: Number(row.at) || Date.now() };
+  } catch (e) {
+    return null;
+  }
 }
 
 /* 只留两份缓存，避免动图把内存吃满 */
@@ -1941,6 +1964,13 @@ async function loadUgoiraFrames(item, onProgress, onFrame) {
   if (hit) {
     if (onProgress) onProgress(hit.frames.length, hit.frames.length);
     return { frames: hit.frames, delays: hit.delays, keep: true };
+  }
+  const stored = await loadUgoiraFromDB(item.id);
+  if (stored) {
+    ugoiraCache.set(String(item.id), { frames: stored.frames, delays: stored.delays, at: stored.at });
+    trimUgoiraCache(item.id);
+    if (onProgress) onProgress(stored.frames.length, stored.frames.length);
+    return { frames: stored.frames, delays: stored.delays, keep: true };
   }
   const key = String(item.id);
   if (ugoiraPending.has(key)) return ugoiraPending.get(key);
