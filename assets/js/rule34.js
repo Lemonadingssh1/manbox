@@ -80,8 +80,20 @@ function detectWrapper(url, mode) {
   return /\/booru(\/|$)/i.test(String(url || '').toLowerCase());
 }
 
+/* 官方 booru 只有 /index.php 的 dapi；/booru/rule34/posts 是自建 Rule-34/API 的路由，
+   填 api.rule34.xxx 时即使选了「自建 API」也按直连走，免得拿到 404。 */
+const OFFICIAL_HOST = /(^|\.)(api\.)?rule34\.xxx$/i;
+function hostOf(url) {
+  try { return new URL(url).hostname.toLowerCase(); } catch (e) { return ''; }
+}
+function isOfficial(url) {
+  return OFFICIAL_HOST.test(hostOf(url));
+}
+
 function isWrapper() {
-  return detectWrapper(base(), S.cfg.mode);
+  const url = base();
+  if (isOfficial(url)) return false;
+  return detectWrapper(url, S.cfg.mode);
 }
 
 /* 搜索上下文指纹：探测末页 / 翻页时用它判断条件有没有变 */
@@ -93,6 +105,11 @@ function errText(err) {
   const raw = String((err && err.message) || err || '未知错误');
   if (/\b(401|403)\b/.test(raw) || /forbidden|unauthor/i.test(raw)) {
     return '接口被拒绝（401/403）：rule34.xxx 的 API 需要成对的 API Key 与 User ID，去「接口设置」里填好再试；用自建 API 则不需要这两项。';
+  }
+  if (/\b404\b/.test(raw) || /not found/i.test(raw)) {
+    return isWrapper()
+      ? '接口返回 404：/booru/rule34/posts 只有部署了 Rule-34/API 的地址才有，确认这个地址不是官方 api.rule34.xxx。'
+      : '接口返回 404：这个地址没有 booru 数据接口，确认接口地址有没有写错。';
   }
   if (/^(network|networkerror|failed to fetch|load failed|network request failed|aborterror)$/i.test(raw)
     || /timed?\s?out|timeout|aborted/i.test(raw)) {
@@ -815,6 +832,13 @@ function paintModeHint() {
   const url = ((urlEl && urlEl.value) || base() || DEFAULT_BASE).trim();
   const mode = (modeEl && modeEl.value) || S.cfg.mode;
   const clean = url.replace(/\/+$/, '');
+  if (isOfficial(clean)) {
+    const root = clean.replace(/\/+booru(\/rule34)?\/?$/i, '').replace(/\/+$/, '');
+    hint.textContent = (mode === 'wrapper' || /\/booru(\/|$)/i.test(clean))
+      ? 'api.rule34.xxx 是官方 booru，没有 /booru 路由（浏览器直连也会 404）。保存后会自动按 booru 直连访问：' + root + '/index.php?page=dapi&s=post'
+      : '按 booru 直连访问：' + root + '/index.php?page=dapi&s=post';
+    return;
+  }
   if (detectWrapper(clean, mode)) {
     const root = clean.replace(/\/+booru(\/rule34)?\/?$/i, '').replace(/\/+$/, '');
     hint.textContent = '按自建 API 访问：' + root + '/booru/rule34/posts';
@@ -846,8 +870,11 @@ async function saveConfig() {
   const mode = modeEl ? modeEl.value : 'auto';
   const keyEl = el('rl-key');
   const uidEl = el('rl-uid');
+  // 官方域名后面不会挂 /booru，保存时去掉，防止拼出 404 的地址
+  let clean = raw.replace(/\/+$/, '');
+  if (isOfficial(clean)) clean = clean.replace(/\/+booru(\/rule34)?\/?$/i, '').replace(/\/+$/, '');
   S.cfg = {
-    base: raw.replace(/\/+$/, ''),
+    base: clean,
     mode: mode === 'wrapper' || mode === 'booru' ? mode : 'auto',
     apiKey: keyEl ? keyEl.value.trim() : '',
     userId: uidEl ? uidEl.value.trim() : '',

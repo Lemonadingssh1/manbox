@@ -859,14 +859,18 @@ async function searchPage(offset = S.offset) {
   return { items, more: pageInfo(d, items) };
 }
 
-async function followWorksPage(offset = S.offset) {
-  const params = { restrict: S.followRestrict, filter: 'for_ios', offset };
-  let d = null;
+/* 关注动态：v1 在部分账号 / 区域已经下线，统一按 v1 → v2 依次尝试 */
+async function followFeed(restrict, offset) {
+  const params = { restrict, filter: 'for_ios', offset };
   try {
-    d = await apiGet('/v1/illust/follow', params);
+    return await apiGet('/v1/illust/follow', params);
   } catch (err) {
-    d = await apiGet('/v2/illust/follow', params);
+    return await apiGet('/v2/illust/follow', params);
   }
+}
+
+async function followWorksPage(offset = S.offset) {
+  const d = await followFeed(S.followRestrict, offset);
   const items = (d && d.illusts) || [];
   return { items, more: pageInfo(d, items) };
 }
@@ -893,11 +897,11 @@ async function usersFromFollowFeed(seenIds) {
   for (let round = 0; round < 3; round++) {
     let feed = null;
     try {
-      feed = await apiGet('/v1/illust/follow', { restrict: S.followRestrict, filter: 'for_ios', offset: round * PAGE });
+      feed = await followFeed(S.followRestrict, round * PAGE);
     } catch (err) {
       // 私密关注受限时，第一轮先用公开动态兜一次
       if (round > 0 || S.followRestrict === 'public') throw err;
-      feed = await apiGet('/v1/illust/follow', { restrict: 'public', filter: 'for_ios', offset: 0 });
+      feed = await followFeed('public', 0);
     }
     const rows = (feed && feed.illusts) || [];
     for (const ill of rows) {
