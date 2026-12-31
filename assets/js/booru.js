@@ -4,7 +4,7 @@
 import { esc, toast, fmtNum } from './ui.js';
 import { getKV, setKV } from './db.js';
 import { netRequest } from './net.js';
-import { importRemoteComic, refresh } from './library.js';
+import { importRemoteComic, refresh, invalidateLibraryCache, setLibrarySpace } from './library.js';
 import { openRemoteReader } from './reader.js';
 import { bindSearchHistory } from './searchhistory.js';
 
@@ -781,6 +781,8 @@ async function saveItem(btn) {
       images: [blob],
       cover: blob,
     });
+    setLibrarySpace('private');
+    invalidateLibraryCache();
     await refresh();
     toast('已保存到隐私书架', 2200);
   } catch (err) {

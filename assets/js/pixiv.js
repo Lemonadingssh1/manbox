@@ -8,7 +8,7 @@ import { netRequest, netImageURL, streamDownload } from './net.js';
 import { remoteImage, remoteError } from './remote-ui.js';
 import { openRemoteReader, updateRemoteWorks } from './reader.js';
 import { bindSearchHistory } from './searchhistory.js';
-import { importRemoteComic, refresh, invalidateLibraryCache } from './library.js';
+import { importRemoteComic, refresh, invalidateLibraryCache, setLibrarySpace } from './library.js';
 
 const CFG_KEY = 'pixiv.cfg';
 const AUTH_KEY = 'pixiv.auth';
@@ -2457,7 +2457,8 @@ async function startDownload(item) {
         renderDl();
       },
     });
-    /* 存完立刻把书架缓存清掉再刷新，避免隐私书架还显示旧列表 */
+    /* 存完把书架切到隐私空间并强制刷新，避免「提示已保存但书架看不到」 */
+    setLibrarySpace('private');
     invalidateLibraryCache();
     await refresh();
     savedIds.add(String(item.id));
