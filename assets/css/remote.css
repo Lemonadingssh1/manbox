@@ -6,10 +6,10 @@ body.secret-on.privacy-space .nav-item.secret-only { display: flex !important; }
   width: 18px;
   height: 18px;
   flex: 0 0 auto;
-  border-radius: 5px;
-  object-fit: cover;
-  background: var(--surface-sunken);
+  object-fit: contain;
+  opacity: .86;
 }
+body[data-theme="dark"] .nav-ico { filter: invert(1); opacity: .9; }
 .nav-letter {
   width: 18px; height: 18px; flex: 0 0 auto;
   display: grid; place-items: center;

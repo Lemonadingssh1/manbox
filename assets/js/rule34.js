@@ -91,6 +91,9 @@ function ctxKey() {
 
 function errText(err) {
   const raw = String((err && err.message) || err || '未知错误');
+  if (/\b(401|403)\b/.test(raw) || /forbidden|unauthor/i.test(raw)) {
+    return '接口被拒绝（401/403）：rule34.xxx 的 API 需要成对的 API Key 与 User ID，去「接口设置」里填好再试；用自建 API 则不需要这两项。';
+  }
   if (/^(network|networkerror|failed to fetch|load failed|network request failed|aborterror)$/i.test(raw)
     || /timed?\s?out|timeout|aborted/i.test(raw)) {
     return nativePlatform()
@@ -121,7 +124,7 @@ function listUrl(page, tags) {
     pid: String(index),
   });
   if (keyword) p.set('tags', keyword);
-  return base() + '/index.php?' + p.toString();
+  return base() + '/index.php?' + withApiAuth(p).toString();
 }
 
 function tagsUrl() {
@@ -129,13 +132,13 @@ function tagsUrl() {
   const p = new URLSearchParams({
     page: 'dapi', s: 'tag', q: 'index', json: '1', limit: '48', orderby: 'count',
   });
-  return base() + '/index.php?' + p.toString();
+  return base() + '/index.php?' + withApiAuth(p).toString();
 }
 
 function postUrl(id) {
   if (isWrapper()) return apiRoot() + '/booru/rule34/posts/' + encodeURIComponent(id);
   const p = new URLSearchParams({ page: 'dapi', s: 'post', q: 'index', json: '1', id: String(id) });
-  return base() + '/index.php?' + p.toString();
+  return base() + '/index.php?' + withApiAuth(p).toString();
 }
 
 /* ---------- 网络 ---------- */
@@ -361,8 +364,14 @@ function renderShell() {
     + '          <option value="booru">booru 直连</option>'
     + '        </select>'
     + '      </label>'
+    + '      <label class="rl-field"><span>API Key（booru 直连时必填）</span>'
+    + '        <input id="rl-key" type="password" spellcheck="false" autocomplete="off" placeholder="rule34.xxx 账号设置页生成的 api_key" />'
+    + '      </label>'
+    + '      <label class="rl-field"><span>User ID</span>'
+    + '        <input id="rl-uid" type="text" spellcheck="false" autocomplete="off" placeholder="与 API Key 配对的一组 user_id" />'
+    + '      </label>'
     + '      <p class="rl-note" id="rl-mode-hint"></p>'
-    + '      <p class="rl-note">地址里带 <code>/booru</code> 会按自建 API 走；浏览器版直连 booru 常被跨域挡住，桌面版与手机 App 不受影响。</p>'
+    + '      <p class="rl-note">直连 booru 需要在 rule34.xxx 的「账号设置 → API Access」里生成 API Key 与 User ID，两者要成对填写；自建 Rule-34/API 不需要这两项。</p>'
     + '      <div class="rl-field-acts">'
     + '        <button class="rl-btn is-primary" type="button" data-act="cfg-save">保存并刷新</button>'
     + '        <button class="rl-btn" type="button" data-act="sheet-close">取消</button>'
@@ -789,8 +798,12 @@ async function saveCurrent() {
 function fillConfig() {
   const urlEl = el('rl-base');
   const modeEl = el('rl-mode');
+  const keyEl = el('rl-key');
+  const uidEl = el('rl-uid');
   if (urlEl) urlEl.value = S.cfg.base || DEFAULT_BASE;
   if (modeEl) modeEl.value = S.cfg.mode || 'auto';
+  if (keyEl) keyEl.value = S.cfg.apiKey || '';
+  if (uidEl) uidEl.value = S.cfg.userId || '';
   paintModeHint();
 }
 
@@ -831,9 +844,13 @@ async function saveConfig() {
     return;
   }
   const mode = modeEl ? modeEl.value : 'auto';
+  const keyEl = el('rl-key');
+  const uidEl = el('rl-uid');
   S.cfg = {
     base: raw.replace(/\/+$/, ''),
     mode: mode === 'wrapper' || mode === 'booru' ? mode : 'auto',
+    apiKey: keyEl ? keyEl.value.trim() : '',
+    userId: uidEl ? uidEl.value.trim() : '',
   };
   try {
     await setKV(CFG_KEY, S.cfg);
@@ -981,10 +998,26 @@ function viewActive() {
 }
 
 function normalizeCfg(raw) {
-  if (!raw || typeof raw !== 'object') return { base: DEFAULT_BASE, mode: 'auto' };
+  if (!raw || typeof raw !== 'object') return { base: DEFAULT_BASE, mode: 'auto', apiKey: '', userId: '' };
   const url = String(raw.base == null ? DEFAULT_BASE : raw.base).trim();
   const mode = raw.mode === 'wrapper' || raw.mode === 'booru' ? raw.mode : 'auto';
-  return { base: url.replace(/\/+$/, ''), mode: mode };
+  return {
+    base: url.replace(/\/+$/, ''),
+    mode,
+    apiKey: String(raw.apiKey || ''),
+    userId: String(raw.userId || ''),
+  };
+}
+
+/* booru 直连现在要成对的 API Key / User ID，缺了就会被 401/403 挡住 */
+function withApiAuth(params) {
+  const key = String(S.cfg.apiKey || '').trim();
+  const uid = String(S.cfg.userId || '').trim();
+  if (key && uid) {
+    params.set('api_key', key);
+    params.set('user_id', uid);
+  }
+  return params;
 }
 
 async function boot() {

@@ -24,7 +24,7 @@ import { initTours } from './tour.js';
 import { initSecretSync } from './secretsync.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv', rule: 'Rule' });
-const APP_VERSION = '1.6.7';
+const APP_VERSION = '1.6.8';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;
