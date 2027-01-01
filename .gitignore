@@ -26,3 +26,7 @@ android/signing.gradle
 ios/App/Pods/
 ios/App/App.xcworkspace/xcuserdata/
 ios/App/App.xcodeproj/xcuserdata/
+
+# 内部交接文档（含隐藏入口说明，禁止公开）
+HANDOFF.md
+_comic_api_src/

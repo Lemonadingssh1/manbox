@@ -25,7 +25,7 @@ import { initSecretSync } from './secretsync.js';
 import { bindSearchHistory } from './searchhistory.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv', booru: 'Booru' });
-const APP_VERSION = '1.6.14';
+const APP_VERSION = '1.6.22';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;
@@ -1190,7 +1190,10 @@ async function boot() {
   await loadSecretState();
   bindSecretTap($('#settings-title'));
   /* 三个隐藏入口各管各的：任何一个初始化慢或失败，都不能拖着另外两个空白 */
-  await Promise.allSettled([initComicView(), initPixivView(), initBooruView()]);
+  const secretInits = await Promise.allSettled([initComicView(), initPixivView(), initBooruView()]);
+  secretInits.forEach((r, i) => {
+    if (r.status === 'rejected') console.warn('[secret-view] 初始化失败 ' + i + '：', r.reason);
+  });
   initSecretSync();
   initTours().catch(() => { /* 教程失败不影响使用 */ });
   initPrivacySession(() => { if (getSpace() === 'private') exitPrivacySpace(true); });
