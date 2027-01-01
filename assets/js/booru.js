@@ -588,10 +588,30 @@ function releaseImgURLs() {
 async function fetchBlobURL(url) {
   const res = await netRequest(url, { headers: imgHeaders(), timeout: 45000 });
   if (!res.ok) throw new Error('HTTP ' + res.status);
-  const type = (res.headers && res.headers['content-type']) || 'image/jpeg';
-  const obj = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: type }));
+  const type = String((res.headers && (res.headers['content-type'] || res.headers['Content-Type'])) || '').toLowerCase();
+  /* 站点限流 / 防盗链时会回一个 200 的错误页，直接当图用就会变成「损坏图片」 */
+  if (type && !type.startsWith('image/')) throw new Error('not an image: ' + type);
+  const obj = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: type || 'image/jpeg' }));
   liveUrls.add(obj);
   return obj;
+}
+
+/* 真能解出来才算数：内容不对就不要挂到 <img> 上 */
+function decodes(url) {
+  return new Promise((resolve) => {
+    const probe = new Image();
+    probe.onload = () => resolve(probe.naturalWidth > 0);
+    probe.onerror = () => resolve(false);
+    probe.src = url;
+  });
+}
+
+async function usableBlobURL(url) {
+  const obj = await fetchBlobURL(url);
+  if (await decodes(obj)) return obj;
+  try { URL.revokeObjectURL(obj); } catch (e) { /* 忽略 */ }
+  liveUrls.delete(obj);
+  throw new Error('图片解不出来');
 }
 
 const imgJobs = new WeakMap();
@@ -620,7 +640,7 @@ async function runImgJob(img) {
   const list = imgCandidates(job.src);
   for (let i = 0; i < list.length; i += 1) {
     try {
-      const url = await fetchBlobURL(list[i]);
+      const url = await usableBlobURL(list[i]);
       if (!img.isConnected) return;
       img.src = url;
       img.classList.add('is-loaded');
@@ -628,13 +648,13 @@ async function runImgJob(img) {
       break;
     } catch (e) { /* 换下一个域名 */ }
   }
-  if (!shown) { img.classList.add('is-failed'); return; }
+  if (!shown) { img.removeAttribute('src'); img.classList.add('is-failed'); return; }
   /* 缩略图先出来，再把 sample 换上：网格不再糊成一片 */
   if (!job.hi || job.hi === job.src) return;
   const his = imgCandidates(job.hi);
   for (let i = 0; i < his.length; i += 1) {
     try {
-      const hiUrl = await fetchBlobURL(his[i]);
+      const hiUrl = await usableBlobURL(his[i]);
       if (img.isConnected) img.src = hiUrl;
       return;
     } catch (e) { /* 忽略，保留缩略图 */ }

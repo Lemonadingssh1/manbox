@@ -1,109 +1,23 @@
-/* 老板模式新外壳与三个主力应用（表格 / 记事本 / 计算器）。
-   只在老板模式打开时生效；旧的外壳与应用样式仍在 app.css 里。 */
+/* 老板模式伪装界面：三个主力应用（表格 / 记事本 / 计算器）。
+   界面直接铺满窗口——没有桌面壁纸、没有窗口边框、没有任务栏。
+   旧的外壳与应用样式仍在 app.css 里。 */
 
-.boss-desktop { position: relative; overflow: hidden; }
-.boss-wall { position: absolute; inset: 0; }
-.boss-wall[data-wall="1"] {
-  background:
-    radial-gradient(90% 80% at 20% 20%, rgba(43, 88, 118, .9) 0%, transparent 60%),
-    linear-gradient(140deg, #1f2a44 0%, #3a4a6b 50%, #6a7f9f 100%);
+/* 铺满：盖掉 app.css 里 .boss-desktop 的蓝色渐变与阴影 */
+.boss-desktop.boss-full {
+  min-height: 100vh; padding: 0; background: #fff;
 }
-.boss-wall[data-wall="2"] {
-  background:
-    radial-gradient(80% 70% at 80% 20%, rgba(122, 92, 255, .28) 0%, transparent 60%),
-    linear-gradient(160deg, #22313f 0%, #2f4b5a 55%, #7fa3a8 100%);
+.boss-desktop.boss-full::before { display: none; }
+.boss-desktop.boss-full .boss-app {
+  min-height: 100vh; box-shadow: none;
 }
-
-.boss-deskicons {
-  position: absolute; left: 12px; top: 12px; z-index: 2;
-  display: flex; flex-direction: column; gap: 6px;
+.boss-desktop.boss-full .boss-app.boss-sheet { height: 100vh; }
+.boss-desktop.boss-full .boss-notepad-area { min-height: 0; }
+.boss-desktop.boss-full .boss-calc {
+  min-height: 0; width: 340px; max-width: 100%; margin: 8vh auto 0; box-shadow: none;
 }
-.boss-deskicons button {
-  display: flex; flex-direction: column; align-items: center; gap: 4px;
-  width: 76px; padding: 8px 4px; border: 0; border-radius: 6px;
-  background: transparent; color: #fff; font-size: 11px; cursor: pointer;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
-}
-.boss-deskicons button i { font-style: normal; font-size: 26px; line-height: 1; }
-.boss-deskicons button:hover { background: rgba(255, 255, 255, .16); }
-.boss-deskicons.is-flash button { animation: boss-flash .5s var(--ease); }
-
-.boss-window {
-  position: absolute; left: 104px; top: 26px; right: 26px; bottom: 74px; z-index: 5;
-  display: flex; flex-direction: column; border-radius: 10px; overflow: hidden;
-  background: #fff;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, .08), 0 26px 70px rgba(0, 0, 0, .34);
-  transition: transform .22s var(--ease), opacity .18s var(--ease);
-}
-.boss-window.is-min { transform: translateY(40px) scale(.92); opacity: 0; pointer-events: none; }
-.boss-window.is-max { left: 0; top: 0; right: 0; bottom: 48px; border-radius: 0; }
-
-.boss-titlebar {
-  flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
-  height: 34px; padding: 0 6px 0 10px;
-  background: #f3f4f6; border-bottom: 1px solid rgba(0, 0, 0, .07);
-  font-size: 12px; color: #333;
-}
-.boss-wintitle { font-weight: 600; }
-.boss-winbtns { margin-left: auto; display: flex; gap: 2px; }
-.boss-winbtns button {
-  width: 34px; height: 26px; border: 0; border-radius: 5px;
-  background: transparent; color: #444; font-size: 12px; cursor: pointer;
-}
-.boss-winbtns button:hover { background: rgba(0, 0, 0, .08); }
-.boss-winbtns button[data-boss-win="close"]:hover { background: #e81123; color: #fff; }
-
-/* 窗口里的应用不再撑满整屏 */
-.boss-window .boss-app {
-  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
-  overflow: hidden; box-shadow: none;
-}
-.boss-window .boss-notepad-area { flex: 1 1 auto; min-height: 0; }
-.boss-window .boss-calc {
-  width: 340px; max-width: 100%; min-height: 0; margin: auto;
-  box-shadow: none;
-}
-
-.boss-task-current {
-  display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px;
-  border: 0; border-radius: 5px; background: rgba(255, 255, 255, .08); color: #eef4fb;
-  font-size: 12px; cursor: pointer; max-width: 46vw;
-}
-.boss-task-current span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.boss-task-current:hover { background: rgba(255, 255, 255, .14); }
-
-.boss-search { flex: 0 1 220px; margin-left: 6px; }.boss-search input {
-  width: 100%; height: 30px; border-radius: 15px;
-  border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .1);
-  color: #fff; padding: 0 12px; font-size: 12px; outline: none;
-}
-.boss-search input::placeholder { color: rgba(255, 255, 255, .6); }
-.boss-start-search {
-  width: 100%; height: 32px; margin-bottom: 12px; border-radius: 6px;
-  border: 1px solid rgba(0, 0, 0, .12); padding: 0 10px; font-size: 12px; outline: none;
-}
-.boss-start-grid button i { font-style: normal; }
-.boss-start-foot {
-  display: flex; align-items: center; justify-content: space-between;
-  margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(0, 0, 0, .08);
-  font-size: 11px; color: #555;
-}
-.boss-start-foot button { width: 34px; height: 30px; color: #333; }
-
-.boss-ctx {
-  position: absolute; z-index: 30; min-width: 168px; padding: 6px; border-radius: 8px;
-  background: rgba(250, 251, 253, .98);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, .3), 0 0 0 1px rgba(0, 0, 0, .08);
-}
-.boss-ctx[hidden] { display: none; }
-.boss-ctx button {
-  display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 5px;
-  background: transparent; text-align: left; font-size: 12px; color: #222; cursor: pointer;
-}
-.boss-ctx button:hover { background: rgba(0, 0, 0, .07); }
 
 /* ---------- 表格 ---------- */
-.boss-sheet { background: #fff; }
+.boss-sheet { background: #fff; display: flex; flex-direction: column; }
 .boss-sheet-tabs {
   display: flex; gap: 2px; padding: 6px 10px 0; flex: 0 0 auto;
   background: #217346; color: rgba(255, 255, 255, .82); font-size: 12px;
@@ -195,7 +109,7 @@
   color: #9aa; font: 12px/1.6 var(--mono);
 }
 .boss-np-gutter i { display: block; font-style: normal; }
-.boss-window .boss-notepad-area {
+.boss-desktop.boss-full .boss-notepad-area {
   flex: 1 1 auto; min-height: 0; border: 0; outline: none; resize: none;
   padding: 10px 12px; font: 14px/1.6 var(--mono); background: #fff; color: #1e1e1e;
 }
@@ -212,11 +126,6 @@
 .boss-calc-tape-row:hover { background: rgba(0, 0, 0, .06); }
 .boss-calc-tape-empty { text-align: center; color: #99a; }
 
-@keyframes boss-flash { 0% { opacity: .3; } 100% { opacity: 1; } }
-
 @media (max-width: 720px) {
-  .boss-window { left: 8px; top: 8px; right: 8px; bottom: 58px; }
-  .boss-deskicons { display: none; }
-  .boss-search { flex-basis: 120px; }
   .boss-colhead, .boss-cell { min-width: 64px; }
 }

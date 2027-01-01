@@ -18,7 +18,7 @@ import { bindSearchHistory } from './searchhistory.js';
 import { initKeepAwake } from './keepawake.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv', booru: 'Booru', kumo: 'Kumo' });
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.7.3';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;

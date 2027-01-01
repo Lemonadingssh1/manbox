@@ -1354,7 +1354,9 @@ const videoUrls = new Set();
 async function loadRemoteVideo(page, idx) {
   const zoom = page.querySelector('.rd-zoom');
   if (!zoom) { renderMissing(page, idx); return; }
-  /* 同一页重复加载：先清掉上一次的遮罩和 video，避免两个加载动画 / 两个视频叠在一起 */
+  /* 同一页重复加载：先清掉上一次的遮罩和 video，并用令牌让上一次的任务自己作废 */
+  const token = (page._videoToken = (page._videoToken || 0) + 1);
+  const alive = () => page._videoToken === token;
   zoom.querySelectorAll('.rd-anim-busy, .rd-video').forEach((node) => node.remove());
   const prev = page.dataset.videoUrl;
   if (prev) {
@@ -1364,6 +1366,9 @@ async function loadRemoteVideo(page, idx) {
   }
   const img = page.querySelector('img');
   if (img) img.style.visibility = '';
+  /* 视频页没有静帧撑着，容器要自己给高度，否则播放器塌成 0×0 就是一块黑 */
+  page.classList.add('is-video');
+  page.classList.remove('is-missing');
   const busy = document.createElement('div');
   busy.className = 'rd-anim-busy';
   busy.innerHTML = '<i></i><em>视频加载中…</em><b class="rd-video-bar"><span></span></b>';
@@ -1371,7 +1376,7 @@ async function loadRemoteVideo(page, idx) {
   const bar = busy.querySelector('.rd-video-bar span');
   const label = busy.querySelector('em');
   const setProgress = (done, total) => {
-    if (!busy.isConnected) return;
+    if (!busy.isConnected || !alive()) return;
     if (total > 0) {
       const pct = Math.min(100, Math.round((done / total) * 100));
       if (bar) bar.style.width = pct + '%';
@@ -1382,7 +1387,7 @@ async function loadRemoteVideo(page, idx) {
   };
   try {
     const blob = await fetchVideoBlob(REMOTE.images[idx], REMOTE.headers, setProgress);
-    if (!page.isConnected || !S.active) { busy.remove(); return; }
+    if (!page.isConnected || !S.active || !alive()) { busy.remove(); return; }
     const url = URL.createObjectURL(blob);
     /* 不写进 S.urls：那是图片页的地址表，会被按页回收，视频被回收就变黑 */
     videoUrls.add(url);
@@ -1394,27 +1399,33 @@ async function loadRemoteVideo(page, idx) {
     video.loop = true;
     video.muted = true;
     video.playsInline = true;
-    video.controls = true;
+    /* 先藏起来、不给控件：浏览器自己的缓冲转圈会和加载动画叠成两个 */
+    video.style.visibility = 'hidden';
+    video.controls = false;
     video.setAttribute('playsinline', '');
     video.setAttribute('webkit-playsinline', '');
     let shown = false;
     let guardA = 0;
     let guardB = 0;
     function show() {
-      if (shown) return;
+      if (shown || !alive()) return;
       shown = true;
       clearTimeout(guardA);
       clearTimeout(guardB);
+      video.style.visibility = '';
+      video.controls = true;
       if (img) img.style.visibility = 'hidden';
       page.classList.add('is-ready');
       busy.remove();
     }
     function fail() {
+      if (!alive()) return;
       clearTimeout(guardA);
       clearTimeout(guardB);
       busy.remove();
       video.remove();
       if (img) img.style.visibility = '';
+      page.classList.remove('is-video');
       renderMissing(page, idx);
     }
     video.addEventListener('loadeddata', show);
@@ -1430,10 +1441,12 @@ async function loadRemoteVideo(page, idx) {
     zoom.appendChild(video);
     tryPlay();
     /* 兜底：8 秒还没出画面就重新加载一次，20 秒仍然不行就退回静帧，不留一块黑 */
-    guardA = setTimeout(() => { if (!shown) { try { video.load(); tryPlay(); } catch (e) { /* 忽略 */ } } }, 8000);
+    guardA = setTimeout(() => { if (!shown && alive()) { try { video.load(); tryPlay(); } catch (e) { /* 忽略 */ } } }, 8000);
     guardB = setTimeout(() => { if (!shown) fail(); }, 20000);
   } catch (e) {
     busy.remove();
+    if (!alive()) return;
+    page.classList.remove('is-video');
     renderMissing(page, idx);
   }
 }

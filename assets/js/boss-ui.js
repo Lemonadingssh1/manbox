@@ -1,5 +1,5 @@
-/* 老板模式的伪装界面：外壳（壁纸 / 窗口 / 任务栏 / 开始菜单 / 右键菜单）
-   加三个主力应用（表格 / 记事本 / 计算器）。其它应用沿用 boss.js 里的旧实现。
+/* 老板模式的伪装界面：三个主力应用（表格 / 记事本 / 计算器），各自独立、直接铺满窗口。
+   其它应用沿用 boss.js 里的旧实现。
    目标：看起来像真的在干活，而且能真的操作——单元格能改、能求和排序，编辑器能查字，计算器有历史。 */
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -9,20 +9,6 @@ export const BOSS_STYLE_TITLES = {
   notepad: '无标题 - 记事本',
   calculator: '计算器',
 };
-
-const APPS = [
-  { id: 'sheet', name: '表格', icon: '▦' },
-  { id: 'notepad', name: '记事本', icon: '▤' },
-  { id: 'calculator', name: '计算器', icon: '▣' },
-  { id: 'terminal', name: '终端', icon: '▸' },
-  { id: 'code', name: 'VS Code', icon: '◇' },
-  { id: 'explorer', name: '文件资源管理器', icon: '▤' },
-  { id: 'weather', name: '天气', icon: '☀' },
-  { id: 'calendar', name: '日历', icon: '▦' },
-  { id: 'settingsapp', name: '设置', icon: '⚙' },
-];
-
-const clockText = () => new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 
 /* ---------- 表格数据 ---------- */
 const SHEETS = [
@@ -468,80 +454,17 @@ export function renderBossDesktop(style, renderLegacyApp) {
   else if (style === 'notepad') app = renderNotepad();
   else if (style === 'calculator') app = renderCalc();
   else app = renderLegacyApp ? renderLegacyApp(style) : '';
-  const title = BOSS_STYLE_TITLES[style] || APPS.find((a) => a.id === style)?.name || '应用';
-  const icon = APPS.find((a) => a.id === style)?.icon || '▤';
-  /* 每个样式都是独立的一套界面：没有开始菜单、没有应用切换，任务栏只显示当前这一个 */
-  return `
-    <div class="boss-desktop">
-      <div class="boss-wall"></div>
-      <div class="boss-window" data-boss-win>
-        <div class="boss-titlebar">
-          <span class="boss-appicon">${icon}</span>
-          <b class="boss-wintitle">${esc(title)}</b>
-          <div class="boss-winbtns">
-            <button type="button" data-boss-win="min" aria-label="最小化">—</button>
-            <button type="button" data-boss-win="max" aria-label="最大化">▢</button>
-            <button type="button" data-boss-win="close" aria-label="关闭">×</button>
-          </div>
-        </div>
-        ${app}
-      </div>
-      <div class="boss-ctx" data-boss-ctx hidden>
-        <button type="button" data-boss-ctx="refresh">刷新</button>
-        <button type="button" data-boss-ctx="wall">切换壁纸</button>
-      </div>
-    </div>
-    <div class="boss-taskbar">
-      <button type="button" class="boss-task-current" data-boss-win="restore" title="${esc(title)}">${icon}<span>${esc(title)}</span></button>
-      <div class="boss-tray"><span>▮</span><span>▰</span><span data-boss-clock>${clockText()}</span></div>
-    </div>`;
+  /* 每个样式都是独立的一套界面，直接铺满窗口：没有桌面壁纸、没有窗口边框、没有任务栏 */
+  return `<div class="boss-desktop boss-full">${app}</div>`;
 }
 
 export function afterBossRender(root) {
-  const clock = root.querySelector('[data-boss-clock]');
-  if (clock) {
-    clearInterval(root._clockTimer);
-    root._clockTimer = setInterval(() => { clock.textContent = clockText(); }, 15000);
-  }
   if (root.querySelector('.boss-sheet')) paintSelection();
   if (root.querySelector('.boss-notepad')) notepadSync();
-  const wall = root.querySelector('.boss-wall');
-  if (wall) {
-    const idx = Number(root.dataset.wall || 0) % 3;
-    wall.dataset.wall = String(idx);
-  }
 }
 
 /* 点击：返回 true 表示已处理，外层不用再走旧逻辑 */
 export function handleBossClick(root, e) {
-  const winBtn = e.target.closest('button[data-boss-win]');
-  if (winBtn) {
-    const box = root.querySelector('.boss-window');
-    if (box) {
-      const act = winBtn.dataset.bossWin;
-      if (act === 'min' || act === 'close') box.classList.add('is-min');
-      else if (act === 'max') box.classList.toggle('is-max');
-      else if (act === 'restore') box.classList.remove('is-min');
-    }
-    return true;
-  }
-  if (e.target.closest('[data-boss-ctx]')) {
-    const btn = e.target.closest('[data-boss-ctx] button');
-    if (btn && btn.dataset.bossCtx === 'wall') {
-      const wall = root.querySelector('.boss-wall');
-      if (wall) {
-        const next = (Number(wall.dataset.wall || 0) + 1) % 3;
-        wall.dataset.wall = String(next);
-        root.dataset.wall = String(next);
-      }
-      return true;
-    }
-    if (btn && btn.dataset.bossCtx === 'refresh') { root.querySelector('.boss-wall')?.classList.remove('is-flash'); return true; }
-    return true;
-  }
-  const ctx = root.querySelector('[data-boss-ctx]');
-  if (ctx && !e.target.closest('[data-boss-ctx]') && !e.target.closest('.boss-window') && !e.target.closest('.boss-taskbar')) ctx.hidden = true;
-
   const cell = e.target.closest('[data-sheet-cell]');
   if (cell) {
     const r = Number(cell.dataset.r);
@@ -646,18 +569,5 @@ export function handleBossKeydown(root, e) {
 
 export function handleBossInput(root, e) {
   if (e.target.closest('[data-np-area]')) { notepadSync(); return true; }
-  const search = e.target.closest('[data-boss-search], [data-boss-startsearch]');
-  if (search) {
-    const key = search.value.trim().toLowerCase();
-    const start = root.querySelector('#boss-start');
-    if (search.dataset.bossStartsearch !== undefined && start && start.hidden) start.hidden = false;
-    root.querySelectorAll('[data-boss-startgrid] button').forEach((btn) => {
-      const name = (btn.dataset.name || '').toLowerCase();
-      btn.hidden = !!key && !name.includes(key);
-    });
-    return true;
-  }
   return false;
 }
-
-export { state as bossUiState, COLS as bossCols, readCell as bossReadCell, writeCell as bossWriteCell, TOTAL_ROWS as bossTotalRows };

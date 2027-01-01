@@ -92,8 +92,9 @@ function countTap(e) {
   if (!prefs().bossEnabled || prefs().bossTapEnabled === false) return;
   if (e && e.target && e.target.closest) {
     if (isInteractive(e.target)) return;
-    /* 伪装界面里要点交互：只有点壁纸 / 任务栏 / 标题栏才计数，退出靠连点空白处 */
-    if (active && e.target.closest('.boss-app, #boss-start')) return;
+    /* 伪装界面里要能正常操作：输入框、按钮、表格单元格都不计数，
+       点空白处（行号栏、状态栏、工具栏空隙）连点才退出 */
+    if (active && e.target.closest('button, a, .boss-cell, .boss-calc-tape-row')) return;
   }
   const now = Date.now();
   if (now - lastTapAt < 70) return;
@@ -212,14 +213,6 @@ function bindBossEvents() {
   el.dataset.bound = '1';
   el.addEventListener('keydown', onBossKeydown);
   el.addEventListener('input', (e) => { handleBossInput(el, e); });
-  el.addEventListener('contextmenu', (e) => {
-    const ctx = el.querySelector('[data-boss-ctx]');
-    if (!ctx || e.target.closest('.boss-window') || e.target.closest('.boss-taskbar')) return;
-    e.preventDefault();
-    ctx.hidden = false;
-    ctx.style.left = Math.min(e.clientX, window.innerWidth - 180) + 'px';
-    ctx.style.top = Math.min(e.clientY, window.innerHeight - 150) + 'px';
-  });
 }
 
 export function initBoss() {
