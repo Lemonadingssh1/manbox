@@ -567,12 +567,22 @@ function imgCandidates(url) {
   return out;
 }
 
-/* Booru 自己的图片地址生命周期：每次重新加载列表时统一回收，
-   不走全局图片缓存，避免缓存淘汰把还显示着的封面回收成「损坏图片」 */
-let liveUrls = [];
+/* Booru 自己的图片地址生命周期：
+   还在画面上用的地址一律不回收——之前每次重载列表都整批 revoke，
+   详情 / 阅读器里回来后封面就全变成损坏图片。 */
+const liveUrls = new Set();
+function usedImgUrls() {
+  const used = new Set();
+  document.querySelectorAll('img[src^="blob:"]').forEach((img) => used.add(img.src));
+  return used;
+}
 function releaseImgURLs() {
-  liveUrls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ } });
-  liveUrls = [];
+  const used = usedImgUrls();
+  liveUrls.forEach((u) => {
+    if (used.has(u)) return;
+    try { URL.revokeObjectURL(u); } catch (e) { /* 忽略 */ }
+    liveUrls.delete(u);
+  });
 }
 
 async function fetchBlobURL(url) {
@@ -580,7 +590,7 @@ async function fetchBlobURL(url) {
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const type = (res.headers && res.headers['content-type']) || 'image/jpeg';
   const obj = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: type }));
-  liveUrls.push(obj);
+  liveUrls.add(obj);
   return obj;
 }
 
@@ -599,6 +609,14 @@ async function runImgJob(img) {
   const job = imgJobs.get(img);
   if (!job) return;
   let shown = false;
+  /* 地址被回收过就自动重取一次，别让封面一直坏着 */
+  img.onerror = () => {
+    const tries = Number(img.dataset.retried) || 0;
+    if (tries >= 2 || !img.isConnected) return;
+    img.dataset.retried = String(tries + 1);
+    img.classList.remove('is-loaded', 'is-failed');
+    runImgJob(img);
+  };
   const list = imgCandidates(job.src);
   for (let i = 0; i < list.length; i += 1) {
     try {
@@ -1030,5 +1048,17 @@ export async function initBooruView() {
   });
   const sub = el('bo-sub');
   if (sub) sub.textContent = site().name + ' · 多站点图片库';
+  /* 从详情 / 阅读器回来时，把已经坏掉的封面重取一遍 */
+  window.addEventListener('manbox:view', (e) => {
+    if (!e.detail || e.detail.view !== 'booru') return;
+    const box = el('bo-results');
+    if (!box) return;
+    box.querySelectorAll('.bo-card img').forEach((img) => {
+      if (img.complete && img.naturalWidth === 0 && imgJobs.has(img)) {
+        img.dataset.retried = '';
+        runImgJob(img);
+      }
+    });
+  });
   loadList();
 }

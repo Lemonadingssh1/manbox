@@ -1034,6 +1034,8 @@ function dropURLs() {
   S.urls.clear();
   S.colorUrls.forEach((url) => URL.revokeObjectURL(url));
   S.colorUrls.clear();
+  videoUrls.forEach((url) => { try { URL.revokeObjectURL(url); } catch (e) { /* 忽略 */ } });
+  videoUrls.clear();
   decoded.clear();
   pageCache.clear();
   anchor = null;
@@ -1347,9 +1349,21 @@ function fetchVideoBlob(url, headers, onProgress) {
   });
 }
 
+const videoUrls = new Set();
+
 async function loadRemoteVideo(page, idx) {
   const zoom = page.querySelector('.rd-zoom');
   if (!zoom) { renderMissing(page, idx); return; }
+  /* 同一页重复加载：先清掉上一次的遮罩和 video，避免两个加载动画 / 两个视频叠在一起 */
+  zoom.querySelectorAll('.rd-anim-busy, .rd-video').forEach((node) => node.remove());
+  const prev = page.dataset.videoUrl;
+  if (prev) {
+    try { URL.revokeObjectURL(prev); } catch (e) { /* 忽略 */ }
+    videoUrls.delete(prev);
+    delete page.dataset.videoUrl;
+  }
+  const img = page.querySelector('img');
+  if (img) img.style.visibility = '';
   const busy = document.createElement('div');
   busy.className = 'rd-anim-busy';
   busy.innerHTML = '<i></i><em>视频加载中…</em><b class="rd-video-bar"><span></span></b>';
@@ -1370,7 +1384,9 @@ async function loadRemoteVideo(page, idx) {
     const blob = await fetchVideoBlob(REMOTE.images[idx], REMOTE.headers, setProgress);
     if (!page.isConnected || !S.active) { busy.remove(); return; }
     const url = URL.createObjectURL(blob);
-    S.urls.set(idx, { url: url, promise: Promise.resolve(url) });
+    /* 不写进 S.urls：那是图片页的地址表，会被按页回收，视频被回收就变黑 */
+    videoUrls.add(url);
+    page.dataset.videoUrl = url;
     const video = document.createElement('video');
     video.className = 'rd-video';
     video.preload = 'auto';
@@ -1382,22 +1398,28 @@ async function loadRemoteVideo(page, idx) {
     video.setAttribute('playsinline', '');
     video.setAttribute('webkit-playsinline', '');
     let shown = false;
-    const show = () => {
+    let guardA = 0;
+    let guardB = 0;
+    function show() {
       if (shown) return;
       shown = true;
-      const img = page.querySelector('img');
+      clearTimeout(guardA);
+      clearTimeout(guardB);
       if (img) img.style.visibility = 'hidden';
       page.classList.add('is-ready');
       busy.remove();
-    };
-    video.addEventListener('loadeddata', show);
-    video.addEventListener('playing', show);
-    video.addEventListener('error', () => {
-      /* 播不了（编码不支持等）就退回静帧，别留一块黑 */
+    }
+    function fail() {
+      clearTimeout(guardA);
+      clearTimeout(guardB);
       busy.remove();
       video.remove();
+      if (img) img.style.visibility = '';
       renderMissing(page, idx);
-    });
+    }
+    video.addEventListener('loadeddata', show);
+    video.addEventListener('playing', show);
+    video.addEventListener('error', fail);
     const tryPlay = () => {
       const p = video.play();
       if (p && p.catch) p.catch(() => { /* 自动播放被拦：点一下画面即可播放 */ });
@@ -1407,6 +1429,9 @@ async function loadRemoteVideo(page, idx) {
     video.src = url;
     zoom.appendChild(video);
     tryPlay();
+    /* 兜底：8 秒还没出画面就重新加载一次，20 秒仍然不行就退回静帧，不留一块黑 */
+    guardA = setTimeout(() => { if (!shown) { try { video.load(); tryPlay(); } catch (e) { /* 忽略 */ } } }, 8000);
+    guardB = setTimeout(() => { if (!shown) fail(); }, 20000);
   } catch (e) {
     busy.remove();
     renderMissing(page, idx);

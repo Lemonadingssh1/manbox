@@ -470,12 +470,10 @@ export function renderBossDesktop(style, renderLegacyApp) {
   else app = renderLegacyApp ? renderLegacyApp(style) : '';
   const title = BOSS_STYLE_TITLES[style] || APPS.find((a) => a.id === style)?.name || '应用';
   const icon = APPS.find((a) => a.id === style)?.icon || '▤';
+  /* 每个样式都是独立的一套界面：没有开始菜单、没有应用切换，任务栏只显示当前这一个 */
   return `
     <div class="boss-desktop">
       <div class="boss-wall"></div>
-      <div class="boss-deskicons">
-        ${APPS.slice(0, 5).map((a) => `<button type="button" data-boss-open="${a.id}"><i>${a.icon}</i><span>${esc(a.name)}</span></button>`).join('')}
-      </div>
       <div class="boss-window" data-boss-win>
         <div class="boss-titlebar">
           <span class="boss-appicon">${icon}</span>
@@ -489,28 +487,13 @@ export function renderBossDesktop(style, renderLegacyApp) {
         ${app}
       </div>
       <div class="boss-ctx" data-boss-ctx hidden>
-        <button type="button" data-boss-open="sheet">打开 表格</button>
-        <button type="button" data-boss-open="notepad">打开 记事本</button>
         <button type="button" data-boss-ctx="refresh">刷新</button>
-        <button type="button" data-boss-ctx="sort">排序方式</button>
         <button type="button" data-boss-ctx="wall">切换壁纸</button>
       </div>
     </div>
     <div class="boss-taskbar">
-      <button class="boss-start-btn" type="button" data-boss-start aria-label="开始">⊞</button>
-      <div class="boss-search"><input data-boss-search spellcheck="false" placeholder="在此键入以搜索" /></div>
-      <div class="boss-task-apps">
-        ${APPS.slice(0, 6).map((a) => `<button type="button" data-boss-open="${a.id}" title="${esc(a.name)}" class="${style === a.id ? 'is-on' : ''}">${a.icon}</button>`).join('')}
-      </div>
+      <button type="button" class="boss-task-current" data-boss-win="restore" title="${esc(title)}">${icon}<span>${esc(title)}</span></button>
       <div class="boss-tray"><span>▮</span><span>▰</span><span data-boss-clock>${clockText()}</span></div>
-      <div class="boss-start" id="boss-start" hidden>
-        <input class="boss-start-search" data-boss-startsearch spellcheck="false" placeholder="搜索应用" />
-        <div class="boss-start-head"><b>已固定</b><span>所有应用 ›</span></div>
-        <div class="boss-start-grid" data-boss-startgrid>
-          ${APPS.map((a) => `<button type="button" data-boss-open="${a.id}" data-name="${esc(a.name)}"><i>${a.icon}</i><span>${esc(a.name)}</span></button>`).join('')}
-        </div>
-        <div class="boss-start-foot"><span>本地账户</span><button type="button" data-boss-power aria-label="电源">⏻</button></div>
-      </div>
     </div>`;
 }
 
@@ -531,21 +514,15 @@ export function afterBossRender(root) {
 
 /* 点击：返回 true 表示已处理，外层不用再走旧逻辑 */
 export function handleBossClick(root, e) {
-  const win = e.target.closest('[data-boss-win]');
-  if (win && e.target.closest('button[data-boss-win]')) {
-    const btn = e.target.closest('button[data-boss-win]');
+  const winBtn = e.target.closest('button[data-boss-win]');
+  if (winBtn) {
     const box = root.querySelector('.boss-window');
     if (box) {
-      if (btn.dataset.bossWin === 'min') box.classList.toggle('is-min');
-      else if (btn.dataset.bossWin === 'max') box.classList.toggle('is-max');
-      else { box.classList.remove('is-min', 'is-max'); root.querySelector('.boss-deskicons')?.classList.add('is-flash'); }
+      const act = winBtn.dataset.bossWin;
+      if (act === 'min' || act === 'close') box.classList.add('is-min');
+      else if (act === 'max') box.classList.toggle('is-max');
+      else if (act === 'restore') box.classList.remove('is-min');
     }
-    return true;
-  }
-  if (e.target.closest('[data-boss-power]')) {
-    const start = root.querySelector('#boss-start');
-    if (start) start.hidden = true;
-    root.querySelector('.boss-window')?.classList.add('is-min');
     return true;
   }
   if (e.target.closest('[data-boss-ctx]')) {
