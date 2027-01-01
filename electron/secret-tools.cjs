@@ -374,6 +374,20 @@ function createTools({ app, ipcMain, BrowserWindow, netRequest }) {
 
   return {
     stopComic,
+    /* Kumo 线路开关时调用：把代理写进服务配置，服务在跑就重启一次让它生效 */
+    async setComicProxy(proxy) {
+      const value = String(proxy || '').trim();
+      try {
+        writeJson(path.join(comicData(), 'config.json'), { ...comicConfig(), proxy: value });
+      } catch (e) {
+        return { ok: false, error: e.message };
+      }
+      if (await probe('http://127.0.0.1:' + COMIC_PORT + '/health')) {
+        await stopComic();
+        return startComic();
+      }
+      return { ok: true };
+    },
     stopAll() {
       stopComic();
       if (state.pixiv.proc) {

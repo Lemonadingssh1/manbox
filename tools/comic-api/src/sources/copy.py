@@ -30,7 +30,13 @@ API_DOMAIN_BASE_MAP = {
     "热辣漫画线路7": "https://mapi.fgjfghkkcenter.club/api/v3",
 }
 CUSTOM_DOMAIN = "自定义"
-DEFAULT_API_DOMAIN = "国际服2"
+DEFAULT_API_DOMAIN = "热辣漫画线路1"
+
+# 当前线路连不上或被上游拒绝时依次尝试的其它线路
+# （实测热辣线路列表与详情都正常，国际服列表正常但详情会被反盗版拦截）
+FALLBACK_ORDER = ["热辣漫画线路1", "国际服", "国际服1", "国际服2", "大陆专线1", "大陆专线2",
+                  "大陆专线3", "大陆专线新站", "热辣漫画线路2"]
+PROBE_TIMEOUT = 8
 
 # 参考插件的 api.platform 选项：会放进请求头，查询参数仍按各接口固定值。
 PLATFORM_OPTIONS = [{"value": v, "label": n} for v, n in
@@ -103,6 +109,10 @@ class CopyPlugin(SourcePlugin):
         self._page_cache = {}
         self._theme_cache = None
         self._theme_lock = threading.Lock()
+        self._line_lock = threading.Lock()
+        # 上次自动换线成功的地址：下次启动直接用它，省掉一次超时等待
+        hint = (saved.get("auto_base") or "").strip().rstrip("/")
+        self._live_base = hint if _valid_api_base(hint) else None
 
     def _resolve_domain(self, saved):
         domain = saved.get("api_domain")
@@ -178,9 +188,10 @@ class CopyPlugin(SourcePlugin):
         replacement._chapter_clock = self._chapter_clock
         return replacement
 
-    def _api_headers(self):
+    def _api_headers(self, base=None):
         """参考插件：热辣漫画线路用独立 UA 特征，platform 走请求头。"""
-        if _is_hot_manga_base(self.base):
+        base = base or self.base
+        if _is_hot_manga_base(base):
             headers = {"Accept": "application/json", "version": "2025.02.12",
                        "Origin": "https://m.relamanhua.org", "webp": "1"}
         else:
@@ -190,9 +201,38 @@ class CopyPlugin(SourcePlugin):
             headers["platform"] = self.platform
         return headers
 
-    def _get(self, path, _app_fallback=False, **params):
-        headers = APP_FALLBACK_HEADERS if _app_fallback else self._api_headers()
-        response = self.client.request("GET", self.base + "/" + path, params=params, headers=headers)
+    def _active_base(self):
+        with self._line_lock:
+            return self._live_base or self.base
+
+    def _candidate_bases(self):
+        """当前线路连不上时依次尝试的其它线路。"""
+        current = self._active_base()
+        seen = {current}
+        out = []
+        for name in FALLBACK_ORDER:
+            base = API_DOMAIN_BASE_MAP.get(name)
+            if base and base not in seen:
+                seen.add(base)
+                out.append(base)
+        return out
+
+    def _remember_line(self, base):
+        with self._line_lock:
+            self._live_base = base
+        try:
+            saved = self.store.source_settings(self.id)
+            saved["auto_base"] = base
+            self.store.save_source_settings(self.id, saved)
+        except Exception:
+            pass  # 记不住就下次再探一次，不影响本次请求
+
+    def _fetch(self, base, path, app_fallback, timeout, **params):
+        headers = APP_FALLBACK_HEADERS if app_fallback else self._api_headers(base)
+        kwargs = {"params": params, "headers": headers}
+        if timeout:
+            kwargs["timeout"] = timeout
+        response = self.client.request("GET", base + "/" + path, **kwargs)
         status = response.status_code
         if status >= 400:
             raise ComicApiError(f"拷贝漫画返回 HTTP {status}", status if status in (401,403,404,429) else 502,
@@ -203,9 +243,9 @@ class CopyPlugin(SourcePlugin):
             if code != 200:
                 # Surface upstream's own explanation (e.g. code 210 temporary IP restriction).
                 reason = str(payload.get("message") or "").strip()[:200]
-                if not _app_fallback and _is_anti_piracy_message(reason):
+                if not app_fallback and _is_anti_piracy_message(reason):
                     # 参考插件：命中反盗版提示时换 APP 请求头重试一次。
-                    return self._get(path, _app_fallback=True, **params)
+                    return self._fetch(base, path, True, timeout, **params)
                 message = f"拷贝漫画拒绝请求：{reason}" if reason else "拷贝漫画接口拒绝请求"
                 raise ComicApiError(message, code if code in (401,403,404,429) else 502, "upstream_error", self.id)
             result = payload["results"]
@@ -214,6 +254,29 @@ class CopyPlugin(SourcePlugin):
             return result
         except (KeyError, ValueError, TypeError) as exc:
             raise ComicApiError("拷贝漫画响应格式已变化", 502, "invalid_response", self.id) from exc
+
+    def _retryable(self, exc):
+        """网络类失败与「请到官网更新 APP」这类拒绝都值得换一条线路再试。"""
+        if exc.code in ("upstream_timeout", "upstream_network", "upstream_forbidden"):
+            return True
+        return exc.code == "upstream_error" and _is_anti_piracy_message(str(exc))
+
+    def _get(self, path, _app_fallback=False, **params):
+        base = self._active_base()
+        try:
+            return self._fetch(base, path, _app_fallback, None, **params)
+        except ComicApiError as exc:
+            if not self._retryable(exc):
+                raise
+        # 当前线路连不上或被拒绝：自动换线，成功后一直用可用线路
+        for candidate in self._candidate_bases():
+            try:
+                result = self._fetch(candidate, path, _app_fallback, PROBE_TIMEOUT, **params)
+            except ComicApiError:
+                continue
+            self._remember_line(candidate)
+            return result
+        raise ComicApiError("拷贝漫画所有线路都连不上，请在图源设置里换一个接口域名", 502, "upstream_network", self.id)
 
     def _comic(self, item):
         authors = comic_authors(item.get("author"))
@@ -302,7 +365,7 @@ class CopyPlugin(SourcePlugin):
             self._chapter_clock["next"] = time.monotonic() + 6
             cid, chapter = quote(comic_id, safe=""), quote(chapter_id, safe="")
             # 热辣漫画线路优先 chapter，其余线路优先 chapter2（参考插件行为）。
-            primary, secondary = ("chapter", "chapter2") if _is_hot_manga_base(self.base) else ("chapter2", "chapter")
+            primary, secondary = ("chapter", "chapter2") if _is_hot_manga_base(self._active_base()) else ("chapter2", "chapter")
             try:
                 data = self._get(f"comic/{cid}/{primary}/{chapter}", platform=1)
             except ComicApiError as exc:
@@ -332,7 +395,7 @@ class CopyPlugin(SourcePlugin):
         elif action == "latest":
             try:
                 # 热辣漫画线路没有 update/newest，先按 comics 排序接口取（参考插件行为）。
-                if _is_hot_manga_base(self.base):
+                if _is_hot_manga_base(self._active_base()):
                     raise ComicApiError("skip", 404, "not_found", self.id)
                 data = self._get("update/newest", **params)
             except ComicApiError as exc:

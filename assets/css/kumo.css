@@ -1,0 +1,84 @@
+/* Kumo：线路节点。风格跟三个隐藏入口一致：卡片 + 细描边 + 蓝色主题色 */
+.km { display: flex; flex-direction: column; gap: 14px; padding-bottom: 30px; }
+
+.km-head { display: flex; align-items: center; gap: 12px; }
+.km-ico {
+  width: 34px; height: 34px; flex: 0 0 auto; background: var(--accent);
+  -webkit-mask: url(../icons/secret-kumo.png) center / contain no-repeat;
+  mask: url(../icons/secret-kumo.png) center / contain no-repeat;
+}
+.km-title { font: 600 18px/1.2 var(--font-display); }
+.km-sub { color: var(--text-3); font-size: 12px; margin-top: 3px; }
+.km-pill {
+  margin-left: auto; padding: 4px 12px; border-radius: 999px; font-size: 12px;
+  background: var(--surface-sunken); color: var(--text-2); border: 1px solid var(--stroke);
+}
+.km-pill.is-on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+
+.km-card {
+  background: var(--surface); border: 1px solid var(--stroke); border-radius: var(--r-md);
+  padding: 14px 16px; box-shadow: var(--shadow-1);
+}
+.km-card h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+
+.km-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.km-btn {
+  appearance: none; border: 1px solid var(--stroke-strong); background: var(--surface-solid);
+  color: var(--text); font: inherit; font-size: 13px; padding: 7px 14px; border-radius: var(--r);
+  cursor: pointer; transition: background .16s var(--ease), border-color .16s var(--ease), transform .12s var(--ease);
+}
+.km-btn:hover { background: var(--surface-hover); }
+.km-btn:active { transform: scale(.98); }
+.km-btn.is-primary { background: var(--accent); border-color: transparent; color: var(--accent-text); }
+.km-btn.is-primary:hover { background: var(--accent-hover); }
+.km-btn[disabled] { opacity: .5; cursor: default; }
+
+.km-stat { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; margin-top: 12px; }
+.km-stat div { background: var(--surface-sunken); border-radius: var(--r); padding: 9px 12px; }
+.km-stat b { display: block; font-size: 11.5px; font-weight: 500; color: var(--text-3); }
+.km-stat span { display: block; margin-top: 3px; font: 600 15px/1.2 var(--mono); }
+
+.km-switch { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; color: var(--text-2); cursor: pointer; }
+.km-switch input { width: 16px; height: 16px; accent-color: var(--accent); }
+.km-busy { margin-top: 10px; font-size: 12.5px; color: var(--text-2); }
+
+.km-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow: auto; }
+.km-node {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--r);
+  border: 1px solid var(--stroke); background: var(--surface-2); cursor: pointer;
+  transition: background .14s var(--ease), border-color .14s var(--ease);
+}
+.km-node:hover { background: var(--surface-hover); }
+.km-node.is-on { border-color: var(--accent); background: var(--accent-soft); }
+.km-proto {
+  flex: 0 0 auto; min-width: 52px; text-align: center; font: 600 11px/1 var(--mono);
+  padding: 4px 6px; border-radius: var(--r-sm); background: var(--surface-sunken); color: var(--text-2);
+}
+.km-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.km-meta { flex: 0 0 auto; color: var(--text-3); font: 11.5px/1 var(--mono); }
+.km-ms {
+  flex: 0 0 auto; min-width: 62px; text-align: center; font: 12px/1 var(--mono);
+  padding: 4px 8px; border-radius: 999px; background: var(--surface-sunken); color: var(--text-2);
+}
+.km-ms.is-good { color: #1a7f37; }
+.km-ms.is-mid { color: #b26b00; }
+.km-ms.is-bad { color: var(--danger); }
+
+.km-text {
+  width: 100%; min-height: 76px; resize: vertical; box-sizing: border-box;
+  font: 12px/1.5 var(--mono); color: var(--text); background: var(--surface-solid);
+  border: 1px solid var(--stroke-strong); border-radius: var(--r); padding: 8px 10px;
+}
+.km-text + .km-row { margin-top: 8px; }
+
+.km-core { font-size: 13px; color: var(--text-2); margin-right: auto; }
+.km-log {
+  margin-top: 10px; font: 11.5px/1.5 var(--mono); color: var(--text-3);
+  white-space: pre-wrap; word-break: break-all; max-height: 150px; overflow: auto;
+}
+.km-empty { color: var(--text-3); font-size: 13px; padding: 18px 0; text-align: center; }
+
+@media (max-width: 640px) {
+  .km-meta { display: none; }
+  .km-stat { grid-template-columns: repeat(2, 1fr); }
+}

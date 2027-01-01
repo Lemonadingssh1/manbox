@@ -1954,30 +1954,41 @@ function trimUgoiraCache(activeId) {
   }
 }
 
-/* 预览和阅读器共用：命中缓存直接返回，正在下载就等同一份结果 */
-const ugoiraPending = new Map();
+/* 预览和阅读器共用：命中缓存直接返回；正在下载就订阅同一个任务，
+   谁订阅谁都能拿到边下边播的帧（详情页已经在预热时，阅读器也能立刻开播） */
+const ugoiraJobs = new Map(); // id -> { promise, subs }
 async function loadUgoiraFrames(item, onProgress, onFrame) {
+  const key = String(item.id);
   const hit = cachedUgoira(item.id);
   if (hit) {
     if (onProgress) onProgress(hit.frames.length, hit.frames.length);
     return { frames: hit.frames, delays: hit.delays, keep: true };
   }
-  const stored = await loadUgoiraFromDB(item.id);
-  if (stored) {
-    ugoiraCache.set(String(item.id), { frames: stored.frames, delays: stored.delays, at: stored.at });
-    trimUgoiraCache(item.id);
-    if (onProgress) onProgress(stored.frames.length, stored.frames.length);
-    return { frames: stored.frames, delays: stored.delays, keep: true };
+  let job = ugoiraJobs.get(key);
+  if (!job) {
+    const subs = new Set();
+    const each = (fn) => { subs.forEach((s) => { try { fn(s); } catch (e) { /* 订阅者自己出错不影响下载 */ } }); };
+    const promise = (async () => {
+      const stored = await loadUgoiraFromDB(item.id);
+      if (stored) {
+        ugoiraCache.set(key, { frames: stored.frames, delays: stored.delays, at: stored.at });
+        trimUgoiraCache(item.id);
+        each((s) => { if (s.onProgress) s.onProgress(stored.frames.length, stored.frames.length); });
+        return { frames: stored.frames, delays: stored.delays, keep: true };
+      }
+      return buildUgoiraFrames(
+        item,
+        (done, total) => each((s) => { if (s.onProgress) s.onProgress(done, total); }),
+        (url, delay) => each((s) => { if (s.onFrame) s.onFrame(url, delay); }),
+      );
+    })();
+    job = { promise: promise, subs: subs };
+    ugoiraJobs.set(key, job);
+    const done = () => { if (ugoiraJobs.get(key) === job) ugoiraJobs.delete(key); };
+    promise.then(done, done);
   }
-  const key = String(item.id);
-  if (ugoiraPending.has(key)) return ugoiraPending.get(key);
-  const task = buildUgoiraFrames(item, onProgress, onFrame);
-  ugoiraPending.set(key, task);
-  try {
-    return await task;
-  } finally {
-    ugoiraPending.delete(key);
-  }
+  if (onProgress || onFrame) job.subs.add({ onProgress: onProgress, onFrame: onFrame });
+  return job.promise;
 }
 
 async function startUgoira(img, item) {
@@ -2186,8 +2197,8 @@ async function readDetail(start = 0) {
   const item = S.detail;
   if (!item) return;
   const ugoira = item.type === 'ugoira' || Number(item.illust_type) === 2;
-  // 动图在阅读器里也按帧播放：先把 ZIP 拆帧，播放器自己循环
-  const anim = ugoira ? { load: (onProgress) => loadUgoiraFrames(item, onProgress) } : null;
+  // 动图在阅读器里也按帧播放：帧一边下一边交给播放器，第一帧到手就开播
+  const anim = ugoira ? { load: (onProgress, onFrame) => loadUgoiraFrames(item, onProgress, onFrame) } : null;
   const works = workStripData();
   if (works) {
     prefetchWorkDetail((works.items[works.index + 1] || {}).id);

@@ -16,8 +16,8 @@ import { initBoss, refreshBoss, hotkeyFromEvent, hotkeyLabel } from './boss.js';
 import { loadSecretState, bindSecretTap, secretUnlocked } from './secret.js';
 import { bindSearchHistory } from './searchhistory.js';
 
-const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv', booru: 'Booru' });
-const APP_VERSION = '1.7.0';
+const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv', booru: 'Booru', kumo: 'Kumo' });
+const APP_VERSION = '1.7.1';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;
@@ -29,7 +29,7 @@ const idle = (fn) => {
   else setTimeout(fn, 600);
 };
 
-const SECRET_CSS = ['./assets/css/comic.css', './assets/css/pixiv.css', './assets/css/booru.css'];
+const SECRET_CSS = ['./assets/css/comic.css', './assets/css/pixiv.css', './assets/css/booru.css', './assets/css/kumo.css'];
 function loadSecretCss() {
   return Promise.all(SECRET_CSS.map((href) => new Promise((resolve) => {
     if (document.querySelector(`link[rel="stylesheet"][href="${href}"]`)) { resolve(); return; }
@@ -54,6 +54,7 @@ function ensureSecretViews() {
         import('./pixiv.js').then((m) => m.initPixivView()),
         import('./booru.js').then((m) => m.initBooruView()),
         import('./secretsync.js').then((m) => m.initSecretSync()),
+        import('./kumo.js').then((m) => m.initKumoView()),
       ]))
       .then((rs) => {
         rs.forEach((r, i) => {
@@ -226,7 +227,7 @@ function layoutSettingsCards() {
 
 function nav(view) {
   const content = $('.content');
-  const isSecret = view === 'comic' || view === 'pixiv' || view === 'booru';
+  const isSecret = view === 'comic' || view === 'pixiv' || view === 'booru' || view === 'kumo';
   if (isSecret && (!secretUnlocked() || !document.body.classList.contains('privacy-space'))) view = 'library';
   // 离开书架时记住位置，回来还停在原处
   if (currentView === 'library' && view !== 'library' && content) libraryScroll = content.scrollTop;

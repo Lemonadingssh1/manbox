@@ -2691,17 +2691,22 @@ body.is-electron .rd-top .rd-win { -webkit-app-region: no-drag; }
   object-fit: contain; background: #000; z-index: 2;
 }
 
-/* 动图覆盖层：预解码后轮换，不依赖 createImageBitmap */
-.rd-anim-layer {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: contain; z-index: 2; pointer-events: none;
+/* 动图覆盖层（canvas 不可用时的兜底）：必须压过 .rd-page img 的 opacity: 0，否则会整屏黑 */
+.rd-page img.rd-anim-layer {
+  position: absolute; inset: 0; margin: auto;
+  width: auto; height: auto; max-width: 100vw; max-height: 100vh;
+  object-fit: contain; z-index: 2; pointer-events: none; opacity: 1;
 }
 
-/* 动图画布：盖在静帧上，换帧不闪白 */
-.rd-anim-canvas {
-  position: absolute; inset: 0; width: 100%; height: 100%; display: block;
-  z-index: 2; pointer-events: none;
+/* 动图画布：盖在静帧上，换帧不闪白；像素尺寸跟帧一致，再按视口等比缩放 */
+.rd-page canvas.rd-anim-canvas {
+  position: absolute; inset: 0; margin: auto;
+  width: auto; height: auto; max-width: 100vw; max-height: 100vh;
+  display: block; z-index: 2; pointer-events: none; opacity: 1;
 }
+
+.rd-page.fit-width canvas.rd-anim-canvas,
+.rd-page.fit-width img.rd-anim-layer { width: 100%; max-width: 100%; height: auto; max-height: none; }
 
 /* 阅读器底部：作者作品胶片条 */
 .rd-works {

@@ -7,6 +7,7 @@ const http = require('node:http');
 const https = require('node:https');
 const { spawn } = require('node:child_process');
 const { createTools } = require('./secret-tools.cjs');
+const { createKumo } = require('./kumo.cjs');
 
 // AI 上色的 ONNX Runtime 用多线程 WASM，需要 SharedArrayBuffer（桌面版默认放开）
 app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer');
@@ -801,8 +802,14 @@ function netRequestBuffer(url, { method = 'GET', headers = {}, body = null, body
    Chromium 的网络栈把 Referer 当受限请求头，主进程直接设置会被拦掉。
    Node 默认不读系统代理，这里问一次 Chromium 的解析结果，有代理就走隧道。 */
 const proxyCache = new Map();
+let kumo = null;
 
 async function systemProxyFor(url) {
+  /* Kumo 线路开着就优先走它 */
+  if (kumo) {
+    const viaKumo = kumo.proxy();
+    if (viaKumo) return viaKumo;
+  }
   let host = '';
   try { host = new URL(url).hostname; } catch (e) { return null; }
   const hit = proxyCache.get(host);
@@ -1035,6 +1042,14 @@ app.whenReady().then(() => {
       netRequest: (url, opts) => netRequestBuffer(url, opts),
     });
   } catch (e) { console.error('[tools] 初始化失败：' + e.message); }
+  try {
+    kumo = createKumo({
+      app,
+      ipcMain,
+      session,
+      setComicProxy: (value) => (secretTools && secretTools.setComicProxy ? secretTools.setComicProxy(value) : null),
+    });
+  } catch (e) { console.error('[kumo] 初始化失败：' + e.message); }
   // 老板模式的天气伪装需要读取真实位置；只放行定位，其余权限保持默认
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback) => {
     callback(permission === 'geolocation');
@@ -1050,10 +1065,12 @@ app.whenReady().then(() => {
 app.on('before-quit', () => {
   stopCore();
   stopSyncServer();
+  if (kumo) kumo.stopAll();
   if (secretTools) secretTools.stopAll();
 });
 app.on('window-all-closed', () => {
   stopCore();
   stopSyncServer();
+  if (kumo) kumo.stopAll();
   if (process.platform !== 'darwin') app.quit();
 });

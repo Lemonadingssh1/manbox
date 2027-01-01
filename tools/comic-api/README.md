@@ -83,7 +83,7 @@ services:
       - LIBRARY_DOWNLOAD_ROOTS=${LIBRARY_DOWNLOAD_ROOTS:-/app/data/library}
       - BIKA_ACCOUNT=${BIKA_ACCOUNT:-}
       - BIKA_PASSWORD=${BIKA_PASSWORD:-}
-      - COPY_API_BASE=${COPY_API_BASE:-https://api.copy3000.com/api/v3}
+      - COPY_API_BASE=${COPY_API_BASE:-https://mapi.hotmangasd.com/api/v3}
     volumes:
       - ./data:/app/data
     restart: unless-stopped
