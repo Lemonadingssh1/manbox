@@ -71,9 +71,12 @@ contextBridge.exposeInMainWorld('manbox', {
     status: () => ipcRenderer.invoke('pixiv:status'),
     run: () => ipcRenderer.invoke('pixiv:run'),
   },
+  /* 前台保持屏幕常亮：true 申请电源锁，false 放开 */
+  keepAwake: {
+    set: (on) => ipcRenderer.invoke('keepawake:set', !!on),
+  },
   /* 线路节点（仅桌面版）：内核下载、节点列表、测速、启停 */
-  kumo: {
-    status: () => ipcRenderer.invoke('kumo:status'),
+  kumo: {    status: () => ipcRenderer.invoke('kumo:status'),
     installCore: () => ipcRenderer.invoke('kumo:install-core'),
     nodes: (subscriptions) => ipcRenderer.invoke('kumo:nodes', { subscriptions }),
     latency: (nodes) => ipcRenderer.invoke('kumo:latency', nodes),

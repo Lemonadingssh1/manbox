@@ -1,10 +1,45 @@
 package com.manbox.app;
 
+import android.os.Bundle;
+import android.view.KeyEvent;
+import android.view.WindowManager;
 import android.webkit.WebView;
 
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private long volUpAt = 0;
+    private long volDownAt = 0;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // 程序在前台时保持屏幕常亮（系统只在可见时生效，退到后台自动恢复）
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        // 同时按音量 + 与 - 触发老板模式：只旁路通知网页，不拦截系统音量
+        if (event.getAction() == KeyEvent.ACTION_DOWN && !event.isRepeat()) {
+            long now = System.currentTimeMillis();
+            if (event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP) volUpAt = now;
+            else if (event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN) volDownAt = now;
+            if (volUpAt > 0 && volDownAt > 0 && Math.abs(volUpAt - volDownAt) < 800) {
+                volUpAt = 0;
+                volDownAt = 0;
+                WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('manbox:volume-boss'))",
+                        null
+                    );
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
     @Override
     public void onBackPressed() {
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;

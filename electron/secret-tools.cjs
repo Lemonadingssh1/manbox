@@ -207,8 +207,26 @@ function createTools({ app, ipcMain, BrowserWindow, netRequest }) {
     }
   }
 
+  /* 局域网设备（手机 / 平板）要连本机服务：给 8699 端口放行入站。
+     需要管理员权限（安装包默认就是管理员运行），失败就靠用户自己放行。 */
+  async function ensureFirewallRule() {
+    if (process.platform !== 'win32') return;
+    const name = 'Manbox Comic Service ' + COMIC_PORT;
+    const run = (args) => new Promise((resolve) => {
+      execFile('netsh', args, { windowsHide: true }, (err, stdout) => resolve({ ok: !err, out: String(stdout || '') }));
+    });
+    try {
+      const has = await run(['advfirewall', 'firewall', 'show', 'rule', 'name=' + name]);
+      if (has.ok && has.out.includes(name)) return;
+      await run(['advfirewall', 'firewall', 'add', 'rule', 'name=' + name, 'dir=in', 'action=allow',
+        'protocol=TCP', 'localport=' + COMIC_PORT]);
+      log(state.comic, 'comic', '已放行 ' + COMIC_PORT + ' 端口的局域网访问');
+    } catch (e) { /* 没权限就跳过 */ }
+  }
+
   async function startComic() {
     if (await probe('http://127.0.0.1:' + COMIC_PORT + '/health')) {
+      await ensureFirewallRule();
       return { ok: true, reuse: true };
     }
     const vpy = comicPython();
@@ -217,6 +235,7 @@ function createTools({ app, ipcMain, BrowserWindow, netRequest }) {
       try { state.comic.proc.kill(); } catch (e) { /* 忽略 */ }
       state.comic.proc = null;
     }
+    await ensureFirewallRule();
     const cfg = comicConfig();
     const env = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' };
     if (cfg.proxy) {

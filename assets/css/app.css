@@ -2691,6 +2691,16 @@ body.is-electron .rd-top .rd-win { -webkit-app-region: no-drag; }
   object-fit: contain; background: #000; z-index: 2;
 }
 
+/* 视频下载进度条 */
+.rd-video-bar {
+  display: block; width: min(260px, 60vw); height: 4px; margin-top: 10px;
+  border-radius: 2px; background: rgba(255, 255, 255, .22); overflow: hidden;
+}
+.rd-video-bar span {
+  display: block; height: 100%; width: 0; background: #fff;
+  transition: width .15s linear;
+}
+
 /* 动图覆盖层（canvas 不可用时的兜底）：必须压过 .rd-page img 的 opacity: 0，否则会整屏黑 */
 .rd-page img.rd-anim-layer {
   position: absolute; inset: 0; margin: auto;

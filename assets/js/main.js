@@ -15,9 +15,10 @@ import {
 import { initBoss, refreshBoss, hotkeyFromEvent, hotkeyLabel } from './boss.js';
 import { loadSecretState, bindSecretTap, secretUnlocked } from './secret.js';
 import { bindSearchHistory } from './searchhistory.js';
+import { initKeepAwake } from './keepawake.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv', booru: 'Booru', kumo: 'Kumo' });
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.7.2';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;
@@ -1234,6 +1235,7 @@ async function boot() {
   bindGlobalKeys();
   bindPrivacyPass();
   initBoss();
+  initKeepAwake();
   await loadSecretState();
   bindSecretTap($('#settings-title'));
   /* 三个隐藏入口按需加载：之前解锁过就空闲时预热，否则等解锁那一刻再加载 */

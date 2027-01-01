@@ -14,6 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <meta name="apple-mobile-web-app-title" content="漫匣" />
 <link rel="stylesheet" href="./assets/css/app.css" />
+<link rel="stylesheet" href="./assets/css/boss.css" />
 <link rel="stylesheet" href="./assets/css/remote.css" />
 <!-- 三个隐藏入口的样式（comic / pixiv / booru）在解锁后由 main.js 按需注入，不占首屏 -->
 <link rel="stylesheet" href="./assets/css/tour.css" />
@@ -241,7 +242,7 @@
         </section>
 
         <footer class="page-foot">
-          <span id="foot-brand">漫匣 1.7.1 · 本地优先</span>
+          <span id="foot-brand">漫匣 1.7.2 · 本地优先</span>
           <span data-i18n="library.footerHint">左滑 / 右滑 / 滚动 · 三种阅读手感</span>
         </footer>
       </section>
@@ -613,6 +614,7 @@
             <div class="row">
               <span class="row-txt"><b data-i18n="private.bossStyle">伪装成</b><i data-i18n="private.bossStyleHint">选择要伪装的应用外观。</i></span>
               <select class="select" id="pref-boss-style">
+                <option value="sheet" data-i18n="private.styleSheet">表格</option>
                 <option value="notepad" data-i18n="private.styleNotepad">记事本</option>
                 <option value="calculator" data-i18n="private.styleCalculator">科学计算器</option>
                 <option value="terminal" data-i18n="private.styleTerminal">终端</option>
@@ -914,7 +916,7 @@
               <p data-i18n="about.desc">一个安静的私人漫画室：不需要账号，不投喂推荐流。把书带进来，它只记你读到哪一页。</p>
             </div>
             <ul class="about">
-              <li><b data-i18n="about.version">版本</b><span id="app-version">1.7.1</span></li>
+              <li><b data-i18n="about.version">版本</b><span id="app-version">1.7.2</span></li>
               <li><b data-i18n="about.platforms">平台</b><span data-i18n="about.platformsText">Windows / macOS / Android / iOS / Linux / HarmonyOS，共用一套书库格式</span></li>
               <li><b data-i18n="about.import">导入</b><span data-i18n="about.importText">零依赖 ZIP 解析，支持 store / deflate，中文文件名 GBK 兜底</span></li>
               <li><b data-i18n="about.trans">译制</b><span data-i18n="about.transText">Tesseract 本地 OCR → 逐句翻译 → 译文气泡悬浮在原图上</span></li>

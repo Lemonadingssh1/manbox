@@ -11,6 +11,7 @@ from urllib.parse import urlencode, urlparse
 from dotenv import load_dotenv
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -164,6 +165,15 @@ def create_app(store=None, sources=None):
 
     app = FastAPI(title="Comic · 图源与书库", version="2.0.7", lifespan=lifespan)
     app.add_middleware(SiteAuthMiddleware, auth=auth)
+    # 手机端 / 局域网设备是在 WebView 里用 fetch 调接口的，必须放行跨域；
+    # 放在鉴权中间件之后（更外层），OPTIONS 预检不会被鉴权拦掉。鉴权走 Bearer 头，不用 Cookie。
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.state.auth = auth
     app.state.store, app.state.service, app.state.downloads = store, service, downloads
     app.state.favorites, app.state.library_sync = favorites, library_sync

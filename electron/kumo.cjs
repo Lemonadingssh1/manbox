@@ -101,144 +101,14 @@ function createKumo({ app, ipcMain, session, setComicProxy }) {
     });
   }
 
-  /* ---------- 分享链接解析 ---------- */
-  const b64 = (text) => {
-    const clean = String(text || '').replace(/[-]/g, '+').replace(/[_]/g, '/');
-    try { return Buffer.from(clean + '='.repeat((4 - clean.length % 4) % 4), 'base64').toString('utf8'); } catch (e) { return ''; }
-  };
-  const decodeName = (hash) => {
-    if (!hash) return '';
-    try { return decodeURIComponent(hash); } catch (e) { return hash; }
-  };
-  const splitHostPort = (value) => {
-    const m = /^\[?([^\]]+)\]?:(\d+)$/.exec(String(value || ''));
-    if (!m) return null;
-    return { server: m[1], port: Number(m[2]) };
-  };
-  const queryOf = (search) => {
-    const out = {};
-    for (const [k, v] of new URLSearchParams(search || '')) out[k.toLowerCase()] = v;
-    return out;
-  };
-
-  function parseLink(link) {
-    const raw = String(link || '').trim();
-    const scheme = (raw.split('://')[0] || '').toLowerCase();
-    if (scheme === 'vmess') {
-      const conf = JSON.parse(b64(raw.slice('vmess://'.length).split('#')[0]) || '{}');
-      if (!conf.add || !conf.id) return null;
-      return {
-        type: 'vmess', name: conf.ps || conf.add, server: conf.add, port: Number(conf.port) || 443,
-        uuid: conf.id, security: conf.scy || 'auto', net: conf.net || 'tcp',
-        path: conf.path || '', host: conf.host || '', serviceName: conf.path || '',
-        tls: String(conf.tls || '').toLowerCase() === 'tls', sni: conf.sni || conf.host || '',
-        alpn: conf.alpn ? String(conf.alpn).split(',').filter(Boolean) : [], fingerprint: conf.fp || '',
-      };
+  /* ---------- 分享链接解析：与网页共用 assets/js/kumo-parse.js ---------- */
+  let parser = null;
+  async function getParser() {
+    if (!parser) {
+      const url = require('node:url').pathToFileURL(path.join(__dirname, '..', 'assets', 'js', 'kumo-parse.js')).href;
+      parser = await import(url);
     }
-    if (scheme === 'vless' || scheme === 'trojan' || scheme === 'hysteria2' || scheme === 'hy2') {
-      const body = raw.slice(raw.indexOf('://') + 3);
-      const [beforeHash, hash] = body.split('#');
-      const [userPart, rest] = beforeHash.split('@');
-      if (!rest) return null;
-      const [hostPart, search] = rest.split('?');
-      const hp = splitHostPort(hostPart);
-      if (!hp) return null;
-      const q = queryOf(search);
-      const security = String(q.security || '').toLowerCase();
-      const base = {
-        name: decodeName(hash) || hp.server, server: hp.server, port: hp.port,
-        net: q.type || 'tcp', path: q.path || '', host: q.host || '', serviceName: q.servicename || q.serviceName || '',
-        tls: security === 'tls' || security === 'reality' || scheme === 'trojan' || scheme === 'hysteria2' || scheme === 'hy2',
-        sni: q.sni || q.peer || '', alpn: q.alpn ? String(q.alpn).split(',').filter(Boolean) : [],
-        fingerprint: q.fp || '', insecure: q.allowinsecure === '1' || q.insecure === '1',
-        reality: security === 'reality', pbk: q.pbk || '', sid: q.sid || '',
-      };
-      if (scheme === 'vless') return { ...base, type: 'vless', uuid: decodeURIComponent(userPart), flow: q.flow || '' };
-      if (scheme === 'trojan') return { ...base, type: 'trojan', password: decodeURIComponent(userPart) };
-      return {
-        ...base, type: 'hysteria2', password: decodeURIComponent(userPart),
-        obfs: q.obfs || '', obfsPassword: q['obfs-password'] || '',
-      };
-    }
-    if (scheme === 'ss') {
-      const body = raw.slice(raw.indexOf('://') + 3);
-      const [beforeHash, hash] = body.split('#');
-      const [main, search] = beforeHash.split('?');
-      let user = '';
-      let hostPart = main;
-      if (main.includes('@')) {
-        const at = main.lastIndexOf('@');
-        user = main.slice(0, at);
-        hostPart = main.slice(at + 1);
-      } else {
-        const decoded = b64(main);
-        const at = decoded.lastIndexOf('@');
-        if (at < 0) return null;
-        user = decoded.slice(0, at);
-        hostPart = decoded.slice(at + 1);
-      }
-      if (!user.includes(':')) user = b64(user);
-      const hp = splitHostPort(hostPart);
-      if (!hp || !user.includes(':')) return null;
-      const idx = user.indexOf(':');
-      const q = queryOf(search);
-      return {
-        type: 'shadowsocks', name: decodeName(hash) || hp.server, server: hp.server, port: hp.port,
-        method: user.slice(0, idx), password: user.slice(idx + 1),
-        plugin: q.plugin ? String(q.plugin).split(';')[0] : '', pluginOpts: q.plugin || '',
-      };
-    }
-    if (scheme === 'socks' || scheme === 'http' || scheme === 'https') {
-      const body = raw.slice(raw.indexOf('://') + 3);
-      const [beforeHash, hash] = body.split('#');
-      let user = '';
-      let hostPart = beforeHash;
-      if (beforeHash.includes('@')) {
-        const at = beforeHash.lastIndexOf('@');
-        user = beforeHash.slice(0, at);
-        hostPart = beforeHash.slice(at + 1);
-      }
-      const hp = splitHostPort(hostPart.split('?')[0]);
-      if (!hp) return null;
-      if (user && !user.includes(':')) user = b64(user);
-      const [username, password] = user ? user.split(':') : ['', ''];
-      return {
-        type: scheme === 'socks' ? 'socks' : 'http', name: decodeName(hash) || hp.server,
-        server: hp.server, port: hp.port, username: username || '', password: password || '',
-        tls: scheme === 'https',
-      };
-    }
-    return null;
-  }
-
-  function extractLinks(text) {
-    const body = String(text || '');
-    const found = body.match(/(?:vmess|vless|trojan|ss|hy2|hysteria2|socks|https?):\/\/[^\s"'<>\\]+/gi) || [];
-    if (found.length) return found;
-    /* 整个订阅是 base64 的情况 */
-    const decoded = b64(body.trim());
-    if (decoded && decoded !== body) return decoded.match(/(?:vmess|vless|trojan|ss|hy2|hysteria2|socks|https?):\/\/[^\s"'<>\\]+/gi) || [];
-    return [];
-  }
-
-  function parseNodes(text, origin) {
-    const out = [];
-    const seen = new Set();
-    for (const link of extractLinks(text)) {
-      let node = null;
-      try { node = parseLink(link); } catch (e) { node = null; }
-      if (!node || !node.server || !node.port) continue;
-      const key = [node.type, node.server, node.port, node.uuid || node.password || node.method || ''].join('|');
-      if (seen.has(key)) continue;
-      seen.add(key);
-      let hash = 0;
-      for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) | 0;
-      node.id = 'n' + Math.abs(hash).toString(36) + '_' + out.length;
-      node.source = origin || '';
-      out.push(node);
-      if (out.length >= MAX_NODES) break;
-    }
-    return out;
+    return parser;
   }
 
   /* ---------- sing-box 配置 ---------- */
@@ -593,13 +463,14 @@ function createKumo({ app, ipcMain, session, setComicProxy }) {
 
   /* ---------- 节点列表 ---------- */
   async function fetchNodes(extra) {
+    const { parseNodes, nodeKey } = await getParser();
     const errors = [];
     const groups = [PUBLIC_SOURCES, ...EXTRA_LISTS];
     const all = [];
     const seen = new Set();
     const add = (nodes) => {
       for (const n of nodes) {
-        const key = [n.type, n.server, n.port, n.uuid || n.password || n.method || ''].join('|');
+        const key = nodeKey(n);
         if (seen.has(key)) continue;
         seen.add(key);
         all.push(n);

@@ -3,6 +3,7 @@
    触发是全局的，不只在隐私空间里生效。 */
 import { prefs } from './prefs.js';
 import { t } from './i18n.js';
+import { renderBossDesktop, afterBossRender, handleBossClick, handleBossKeydown, handleBossInput, BOSS_STYLE_TITLES } from './boss-ui.js';
 
 let active = false;
 let bound = false;
@@ -17,8 +18,7 @@ let calOffset = 0;
 let wxLoading = false;
 
 const STYLE_TITLES = {
-  notepad: '无标题 - 记事本',
-  calculator: '计算器',
+  ...BOSS_STYLE_TITLES,
   terminal: 'Windows PowerShell',
   code: 'main.js - Manbox - Visual Studio Code',
   weather: '天气',
@@ -73,7 +73,8 @@ function matchesHotkey(e) {
 }
 
 function isInteractive(target) {
-  return !!(target && target.closest && target.closest('button, input, textarea, select, a, [contenteditable="true"], .boss-calc button'));
+  /* 输入框里连点不该触发；按钮和链接不再拦：手机上到处都是按钮，拦掉等于永远触发不了 */
+  return !!(target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]'));
 }
 
 /* 设置快捷键时不要让原来的快捷键先触发老板模式 */
@@ -81,11 +82,22 @@ function capturing() {
   return document.body.classList.contains('is-hotkey-recording');
 }
 
-function onTap(e) {
+let lastTapAt = 0;
+
+/* 连点计数：pointerup / touchend / click 都收，靠时间戳去重。
+   iOS 上滑动与缩放会把 pointer 序列取消成 pointercancel，pointerup 根本不触发，
+   只监听 pointerup 就等于永远点不出来。 */
+function countTap(e) {
   if (capturing()) return;
   if (!prefs().bossEnabled || prefs().bossTapEnabled === false) return;
-  if (!active && isInteractive(e.target)) return;
-  if (active && isInteractive(e.target)) return;
+  if (e && e.target && e.target.closest) {
+    if (isInteractive(e.target)) return;
+    /* 伪装界面里要点交互：只有点壁纸 / 任务栏 / 标题栏才计数，退出靠连点空白处 */
+    if (active && e.target.closest('.boss-app, #boss-start')) return;
+  }
+  const now = Date.now();
+  if (now - lastTapAt < 70) return;
+  lastTapAt = now;
   const need = Math.max(3, Number(prefs().bossTapCount) || 4);
   tapCount += 1;
   clearTimeout(tapTimer);
@@ -95,6 +107,10 @@ function onTap(e) {
     clearTimeout(tapTimer);
     toggleBoss();
   }
+}
+
+function onTap(e) {
+  countTap(e);
 }
 
 function onKey(e) {
@@ -135,7 +151,7 @@ export function toggleBoss(force) {
   if (!el) return;
   if (active) {
     lastTitle = document.title;
-    currentStyle = prefs().bossStyle || 'notepad';
+    currentStyle = prefs().bossStyle || 'sheet';
     document.title = STYLE_TITLES[currentStyle] || STYLE_TITLES.notepad;
     el.innerHTML = renderDesktop(currentStyle);
     el.hidden = false;
@@ -160,7 +176,7 @@ export function refreshBoss() {
   if (!active) return;
   const el = root();
   if (!el) return;
-  currentStyle = prefs().bossStyle || 'notepad';
+  currentStyle = prefs().bossStyle || 'sheet';
   document.title = STYLE_TITLES[currentStyle] || STYLE_TITLES.notepad;
   el.innerHTML = renderDesktop(currentStyle);
   bindBossEvents();
@@ -179,44 +195,14 @@ function openBossStyle(style) {
 }
 
 function renderDesktop(style) {
-  return `
-    <div class="boss-desktop">${renderApp(style)}</div>
-    <div class="boss-taskbar">
-      <button class="boss-start-btn" type="button" data-boss-start aria-label="开始">⊞</button>
-      <div class="boss-task-apps">
-        ${['notepad', 'calculator', 'explorer', 'code', 'weather'].map((id) => {
-          const icons = { notepad: '▤', calculator: '▦', explorer: '▣', code: '◇', weather: '☀' };
-          const names = { notepad: '记事本', calculator: '计算器', explorer: '文件资源管理器', code: 'Visual Studio Code', weather: '天气' };
-          return `<button type="button" data-boss-open="${id}" title="${names[id]}" class="${style === id ? 'is-on' : ''}">${icons[id]}</button>`;
-        }).join('')}
-      </div>
-      <div class="boss-tray"><span data-boss-clock>${clockText()}</span><span>中</span><span>▮</span><span>▰</span></div>
-      <div class="boss-start" id="boss-start" hidden>
-        <div class="boss-start-head"><b>已固定</b><span>所有应用 ›</span></div>
-        <div class="boss-start-grid">
-          <button type="button" data-boss-open="notepad">▤<span>记事本</span></button>
-          <button type="button" data-boss-open="calculator">▦<span>计算器</span></button>
-          <button type="button" data-boss-open="code">◇<span>VS Code</span></button>
-          <button type="button" data-boss-open="explorer">▣<span>文件</span></button>
-          <button type="button" data-boss-open="settingsapp">⚙<span>设置</span></button>
-          <button type="button" data-boss-open="calendar">▦<span>日历</span></button>
-          <button type="button" data-boss-open="weather">☀<span>天气</span></button>
-          <button type="button" data-boss-open="terminal">▸<span>终端</span></button>
-        </div>
-      </div>
-    </div>`;
-}
-
-function clockText() {
-  return new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return renderBossDesktop(style, renderApp);
 }
 
 function afterDesktopRender(style) {
   clearInterval(clockTimer);
-  clockTimer = setInterval(() => {
-    const node = root()?.querySelector('[data-boss-clock]');
-    if (node) node.textContent = clockText();
-  }, 15000);
+  clockTimer = 0;
+  const el = root();
+  if (el) afterBossRender(el);
   if (style === 'weather') loadWeather();
 }
 
@@ -225,19 +211,38 @@ function bindBossEvents() {
   if (!el || el.dataset.bound === '1') return;
   el.dataset.bound = '1';
   el.addEventListener('keydown', onBossKeydown);
+  el.addEventListener('input', (e) => { handleBossInput(el, e); });
+  el.addEventListener('contextmenu', (e) => {
+    const ctx = el.querySelector('[data-boss-ctx]');
+    if (!ctx || e.target.closest('.boss-window') || e.target.closest('.boss-taskbar')) return;
+    e.preventDefault();
+    ctx.hidden = false;
+    ctx.style.left = Math.min(e.clientX, window.innerWidth - 180) + 'px';
+    ctx.style.top = Math.min(e.clientY, window.innerHeight - 150) + 'px';
+  });
 }
 
 export function initBoss() {
   if (bound) return;
   bound = true;
   document.addEventListener('pointerup', onTap, true);
+  document.addEventListener('touchend', onTap, { capture: true, passive: true });
+  document.addEventListener('click', onTap, true);
   document.addEventListener('keydown', onKey, true);
+  /* 手机端音量键由原生层旁路通知（Android 的 dispatchKeyEvent、iOS 的音量监听） */
+  window.addEventListener('manbox:volume-boss', () => {
+    if (capturing()) return;
+    if (!prefs().bossEnabled || !prefs().bossVolume) return;
+    toggleBoss();
+  });
   root()?.addEventListener('click', onBossClick);
 }
 
 function onBossClick(e) {
   const el = root();
   if (!el) return;
+  /* 新的外壳与三个主力应用先处理；返回 true 就不再走下面的旧逻辑 */
+  if (handleBossClick(el, e)) return;
   const start = el.querySelector('#boss-start');
   if (e.target.closest('[data-boss-start]')) {
     if (start) start.hidden = !start.hidden;
@@ -250,13 +255,6 @@ function onBossClick(e) {
     return;
   }
   if (start && !e.target.closest('#boss-start')) start.hidden = true;
-
-  const calcBtn = e.target.closest('[data-calc]');
-  if (calcBtn) {
-    const display = el.querySelector('.boss-calc-display');
-    if (display) calcStep(display, calcBtn.dataset.calc);
-    return;
-  }
   if (e.target.closest('[data-boss-wx-refresh]')) {
     loadWeather(true);
     return;
@@ -312,6 +310,8 @@ function termReply(cmd) {
 }
 
 function onBossKeydown(e) {
+  const el = root();
+  if (el && handleBossKeydown(el, e)) return;
   const input = e.target.closest('.boss-terminal-input');
   if (!input || e.key !== 'Enter') return;
   e.preventDefault();
@@ -332,98 +332,15 @@ function onBossKeydown(e) {
   body.scrollTop = body.scrollHeight;
 }
 
-/* ---------- 科学计算器 ---------- */
-function calcStep(display, key) {
-  // U+2212 只是好看，算的时候要换回普通的减号
-  if (key === '−') key = '-';
-  let expr = display.value || '';
-  if (key === 'C') { display.value = '0'; return; }
-  if (key === '⌫') { display.value = expr.length > 1 ? expr.slice(0, -1) : '0'; return; }
-  if (key === '=') {
-    try {
-      const safe = expr.replace(/×/g, '*').replace(/÷/g, '/').replace(/π/g, String(Math.PI));
-      if (!/^[0-9+\-*/().%\s]+$/.test(safe)) throw new Error('bad');
-      const value = Function(`"use strict";return (${safe})`)();
-      display.value = String(Number(value.toPrecision(12)));
-    } catch (e) {
-      display.value = '错误';
-    }
-    return;
-  }
-  if (key === 'sin' || key === 'cos' || key === 'tan' || key === '√' || key === 'x²') {
-    const num = Number(expr) || 0;
-    const map = {
-      sin: Math.sin(num * Math.PI / 180),
-      cos: Math.cos(num * Math.PI / 180),
-      tan: Math.tan(num * Math.PI / 180),
-      '√': Math.sqrt(num),
-      'x²': num * num,
-    };
-    display.value = String(Number(map[key].toPrecision(12)));
-    return;
-  }
-  if (expr === '0' && /[0-9.]/.test(key)) expr = '';
-  display.value = expr + key;
-}
-
-/* ---------- 伪装界面 ---------- */
+/* ---------- 伪装界面（表格 / 记事本 / 计算器在 boss-ui.js 里） ---------- */
 function renderApp(style) {
-  if (style === 'calculator') return calculatorApp();
   if (style === 'terminal') return terminalApp();
   if (style === 'code') return codeApp();
   if (style === 'weather') return weatherApp();
   if (style === 'explorer') return explorerApp();
   if (style === 'settingsapp') return settingsApp();
   if (style === 'calendar') return calendarApp();
-  return notepadApp();
-}
-
-function notepadApp() {
-  const now = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  return `
-  <div class="boss-app boss-notepad">
-    <div class="boss-menubar">
-      <span class="boss-appicon">▤</span>
-      <b>无标题 - 记事本</b>
-      <div class="boss-menu"><span>文件</span><span>编辑</span><span>格式</span><span>查看</span><span>帮助</span></div>
-      <div class="boss-winbtns"><i>—</i><i>▢</i><i>×</i></div>
-    </div>
-    <textarea class="boss-notepad-area" spellcheck="false">${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}
-
-今天的待办：
-- 整理本周的会议记录
-- 把报销单拍照发给财务
-- 下午三点前回复邮件
-- 下班前备份项目文件
-
-临时笔记：
-接口文档还差最后两页，明天上午补齐。会议改到周四下午，记得提前订会议室。
-
-—— 自动保存已开启</textarea>
-    <div class="boss-statusbar"><span>第 1 行，第 1 列</span><span>UTF-8</span><span>100%</span><span>Windows (CRLF)</span></div>
-  </div>`;
-}
-
-function calculatorApp() {
-  const keys = [
-    ['sin', 'cos', 'tan', 'C', '⌫'],
-    ['(', ')', '%', '÷', '√'],
-    ['7', '8', '9', '×', 'x²'],
-    ['4', '5', '6', '−', 'π'],
-    ['1', '2', '3', '+', '='],
-    ['0', '.', '±'],
-  ];
-  return `
-  <div class="boss-app boss-calc">
-    <div class="boss-calc-title"><span>计算器</span><div class="boss-winbtns"><i>—</i><i>▢</i><i>×</i></div></div>
-    <div class="boss-calc-mode">标准　科学　程序员　日期计算</div>
-    <input class="boss-calc-display" value="0" readonly aria-label="计算结果" />
-    <div class="boss-calc-grid">
-      ${keys.map((row) => row.map((k) => `<button type="button" data-calc="${k}" class="${k === '=' ? 'is-eq' : ''}${k === '0' ? ' is-zero' : ''}${/[0-9.]/.test(k) ? ' is-num' : ''}">${k}</button>`).join('')).join('')}
-    </div>
-    <div class="boss-calc-foot">记忆已清空</div>
-  </div>`;
+  return terminalApp();
 }
 
 function terminalApp() {

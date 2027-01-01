@@ -863,6 +863,10 @@ select.cx-select.csel-native { display: none; }
 .cx-field.is-gap { margin-top: 10px; }
 .cx-field-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
+/* 局域网搜索结果 */
+.cx-scan-result { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.cx-scan-result:empty { display: none; }
+
 /* ---------- 图源管理 ---------- */
 .cx-srow {
   padding: 14px;

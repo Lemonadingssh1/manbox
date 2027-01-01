@@ -40,7 +40,7 @@ export const PREFS_DEFAULT = {
   privacyIdleMode: 'blur',
   // 老板模式：全局伪装，设置入口在隐私空间
   bossEnabled: false,
-  bossStyle: 'notepad',
+  bossStyle: 'sheet',
   bossTapEnabled: true,
   bossTapCount: 4,
   bossHotkeyEnabled: true,

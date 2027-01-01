@@ -8,10 +8,11 @@ import { remoteImage } from './remote-ui.js';
 import { openRemoteReader } from './reader.js';
 import { importRemoteComic, refresh } from './library.js';
 import { bindSearchHistory } from './searchhistory.js';
+import { prefs } from './prefs.js';
 
 const CFG_KEY = 'comicapi.cfg';
 const LOCAL_BASE = 'http://127.0.0.1:8699';
-const LAN_BASE = 'http://192.168.3.9:8699';
+const LAN_BASE = 'http://192.168.3.9:8699'; // 仅作占位提示，实际地址用「搜索局域网服务」找
 
 const TABS = [
   ['discover', '发现漫画'],
@@ -1421,8 +1422,13 @@ function renderServiceSheet(body) {
     + '<div class="cx-field-acts"><button class="cx-btn is-primary" type="button" data-act="cfg-save">保存</button>'
     + '<button class="cx-btn" type="button" data-act="cfg-test">测试连接</button>'
     + '<span class="cx-hint" id="cx-cfg-hint"></span></div>'
-    + '<p class="cx-note">本机：' + LOCAL_BASE + ' · 局域网：' + LAN_BASE + '。'
-    + (svc ? '桌面版可以一键安装并启动服务，启动后地址会自动填好。' : '浏览器 / 手机版无法拉起本地服务，需要先在电脑上把服务跑起来。')
+    + '<h4>一键搜索</h4>'
+    + '<label class="cx-field"><span>网段（留空就按已知地址猜）</span><input id="cx-cfg-scan-prefix" type="text" spellcheck="false" autocomplete="off" placeholder="例如 192.168.1" /></label>'
+    + '<div class="cx-field-acts"><button class="cx-btn" type="button" data-act="cfg-scan">搜索局域网服务</button>'
+    + '<span class="cx-hint" id="cx-cfg-scan-hint"></span></div>'
+    + '<div class="cx-scan-result" id="cx-cfg-scan"></div>'
+    + '<p class="cx-note">本机：' + LOCAL_BASE + ' · 端口 8699。'
+    + (svc ? '桌面版可以一键安装并启动服务，启动后地址会自动填好。' : '手机版用「搜索局域网服务」找到电脑后点一下即可连接；电脑防火墙需要放行 8699 端口。')
     + '</p></section></div>';
   if (svc) paintService(st);
 }
@@ -1524,6 +1530,76 @@ async function autoDetectBase() {
     }
   } catch (err) { /* 探测不到就当没配 */ }
   return false;
+}
+
+/* ---------- 局域网一键搜索：扫网段找 8699 端口的服务 ---------- */
+function scanPrefixes() {
+  const out = [];
+  const add = (host) => {
+    const m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/.exec(String(host || '').trim());
+    if (!m || out.includes(m[1])) return;
+    /* 回环网段整段都是本机，扫它只会得到一堆假结果 */
+    if (m[1] === '127.0.0') return;
+    out.push(m[1]);
+  };
+  try { add(new URL(S.cfg.base || '').hostname); } catch (e) { /* 没配就跳过 */ }
+  try {
+    const host = location.hostname || '';
+    if (host && !/^(localhost|127\.|capacitor|file)/i.test(host)) add(host);
+  } catch (e) { /* 忽略 */ }
+  try { add(prefs().lanHost || ''); } catch (e) { /* 没配局域网同步就跳过 */ }
+  return out;
+}
+
+async function probeService(host, timeout = 1200) {
+  const started = performance.now();
+  try {
+    const health = await netJSON('http://' + host + ':8699/health', { timeout: timeout });
+    if (!health || health.status !== 'ok') return null;
+    /* 再确认一次确实是图源服务，免得把别的 HTTP 服务当成它 */
+    const src = await netJSON('http://' + host + ':8699/api/sources', { timeout: 3000 }).catch(() => null);
+    if (!src || !Array.isArray(src.sources)) return null;
+    return { host: host, ms: Math.round(performance.now() - started), sources: src.sources.length };
+  } catch (e) {
+    return null;
+  }
+}
+
+async function discoverServices() {
+  const box = document.getElementById('cx-cfg-scan');
+  const hint = document.getElementById('cx-cfg-scan-hint');
+  if (!box) return;
+  const prefixes = scanPrefixes();
+  const manual = ((document.getElementById('cx-cfg-scan-prefix') || {}).value || '').trim();
+  if (/^\d{1,3}(\.\d{1,3}){2}$/.test(manual) && manual !== '127.0.0' && !prefixes.includes(manual)) prefixes.unshift(manual);
+  if (!prefixes.length) {
+    if (hint) { hint.className = 'cx-hint is-bad'; hint.textContent = '先填一个网段，例如 192.168.1'; }
+    return;
+  }
+  if (hint) { hint.className = 'cx-hint'; hint.textContent = '正在搜索 ' + prefixes.join(' / ') + '.x …'; }
+  box.innerHTML = '';
+  const found = [];
+  for (const prefix of prefixes) {
+    const hosts = [];
+    for (let i = 1; i <= 254; i++) hosts.push(prefix + '.' + i);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < hosts.length) {
+        const host = hosts[cursor++];
+        const hit = await probeService(host);
+        if (hit) found.push(hit);
+      }
+    };
+    await Promise.all(Array.from({ length: 40 }, worker));
+  }
+  if (!found.length) {
+    if (hint) { hint.className = 'cx-hint is-bad'; hint.textContent = '没找到服务：确认电脑上的服务已启动，并放行了 8699 端口'; }
+    return;
+  }
+  found.sort((a, b) => a.ms - b.ms);
+  if (hint) { hint.className = 'cx-hint is-good'; hint.textContent = '找到 ' + found.length + ' 个服务，点一下连接'; }
+  box.innerHTML = found.map((f) => '<button type="button" class="cx-btn" data-act="cfg-pick" data-base="http://' + f.host + ':8699">'
+    + esc(f.host) + ' · ' + f.ms + ' ms · ' + f.sources + ' 个图源</button>').join('');
 }
 
 async function saveConfig() {
@@ -1794,6 +1870,15 @@ function onClick(e) {
   if (act === 'logout') return logoutSource(hit.dataset.src);
   if (act === 'cfg-save') return saveConfig();
   if (act === 'cfg-test') return testConfig();
+  if (act === 'cfg-scan') return discoverServices();
+  if (act === 'cfg-pick') {
+    const baseEl = document.getElementById('cx-cfg-base');
+    if (baseEl && hit.dataset.base) {
+      baseEl.value = hit.dataset.base;
+      return saveConfig();
+    }
+    return;
+  }
   if (act === 'svc-install') return svcAction('install', hit);
   if (act === 'svc-start') return svcAction('start', hit);
   if (act === 'svc-stop') return svcAction('stop', hit);

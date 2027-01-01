@@ -78,6 +78,14 @@
 }
 .km-empty { color: var(--text-3); font-size: 13px; padding: 18px 0; text-align: center; }
 
+/* 手机端说明与分享链接 */
+.km-note { font-size: 12.5px; line-height: 1.65; color: var(--text-2); margin-bottom: 10px; }
+.km-link {
+  margin-top: 10px; padding: 8px 10px; border-radius: var(--r);
+  background: var(--surface-sunken); color: var(--text-2);
+  font: 11.5px/1.5 var(--mono); word-break: break-all; cursor: pointer;
+}
+
 @media (max-width: 640px) {
   .km-meta { display: none; }
   .km-stat { grid-template-columns: repeat(2, 1fr); }

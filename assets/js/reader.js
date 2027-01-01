@@ -9,7 +9,7 @@ import { openWatermark, closeWatermark, isWatermarkOpen, setWatermarkPagePicker,
 import { rebuildCover } from './cover.js';
 import { t, tf } from './i18n.js';
 import { displayTitle, isTitlePending } from './titles.js';
-import { netRequest } from './net.js';
+import { netRequest, streamDownload } from './net.js';
 import { remoteImage } from './remote-ui.js';
 
 const S = {
@@ -1289,34 +1289,124 @@ function paintPageReady(page, img, idx) {
   if (!S.colorShown.has(idx)) maybeColorPage(page, img, idx).catch(() => {});
 }
 
-/* ---------- 远程视频：下载成 blob 后交给 <video> 循环播放 ---------- */
+/* ---------- 远程视频：带进度条下载，播起来之后才收起静帧（播不了就留静帧，不会黑屏） ---------- */
+function videoType(url, header) {
+  const ext = (/\.(mp4|webm|m4v|mov)(\?|$)/i.exec(String(url)) || [])[1];
+  const byExt = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' }[String(ext || '').toLowerCase()];
+  const clean = String(header || '').split(';')[0].trim().toLowerCase();
+  if (clean.startsWith('video/')) return clean;
+  return byExt || 'video/mp4';
+}
+
+function fetchVideoBlob(url, headers, onProgress) {
+  const parts = [];
+  let got = 0;
+  let total = 0;
+  let ctype = '';
+  return new Promise((resolve, reject) => {
+    const finish = () => resolve(new Blob(parts, { type: videoType(url, ctype) }));
+    /* 桌面端走流式通道：边下边报进度 */
+    const handle = streamDownload(url, { headers: headers, timeout: 180000 }, {
+      onHead: (head) => {
+        const h = head || {};
+        ctype = h['content-type'] || h['Content-Type'] || '';
+        total = Number(h['content-length'] || h['Content-Length'] || 0);
+        onProgress(0, total);
+      },
+      onData: (chunk) => {
+        parts.push(chunk);
+        got += chunk.length;
+        onProgress(got, total);
+      },
+      onEnd: finish,
+      onError: (msg) => reject(new Error(String(msg || '下载失败'))),
+    });
+    if (handle) return;
+    /* 手机端没有流式通道：fetch 之后按块读，同样给进度 */
+    netRequest(url, { headers: headers, timeout: 180000 }).then(async (res) => {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      ctype = (res.headers && (res.headers['content-type'] || res.headers['Content-Type'])) || '';
+      total = Number((res.headers && (res.headers['content-length'] || res.headers['Content-Length'])) || 0);
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        for (;;) {
+          const step = await reader.read();
+          if (step.done) break;
+          parts.push(step.value);
+          got += step.value.length;
+          onProgress(got, total);
+        }
+        finish();
+        return;
+      }
+      const buf = new Uint8Array(await res.arrayBuffer());
+      parts.push(buf);
+      onProgress(buf.length, buf.length);
+      finish();
+    }).catch(reject);
+  });
+}
+
 async function loadRemoteVideo(page, idx) {
   const zoom = page.querySelector('.rd-zoom');
   if (!zoom) { renderMissing(page, idx); return; }
   const busy = document.createElement('div');
   busy.className = 'rd-anim-busy';
-  busy.innerHTML = '<i></i><em>视频加载中…</em>';
+  busy.innerHTML = '<i></i><em>视频加载中…</em><b class="rd-video-bar"><span></span></b>';
   zoom.appendChild(busy);
+  const bar = busy.querySelector('.rd-video-bar span');
+  const label = busy.querySelector('em');
+  const setProgress = (done, total) => {
+    if (!busy.isConnected) return;
+    if (total > 0) {
+      const pct = Math.min(100, Math.round((done / total) * 100));
+      if (bar) bar.style.width = pct + '%';
+      if (label) label.textContent = '视频加载中 ' + pct + '%（' + (done / 1048576).toFixed(1) + ' / ' + (total / 1048576).toFixed(1) + ' MB）';
+    } else if (label) {
+      label.textContent = '视频加载中 ' + (done / 1048576).toFixed(1) + ' MB';
+    }
+  };
   try {
-    const res = await netRequest(REMOTE.images[idx], { headers: REMOTE.headers, timeout: 120000 });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const type = (res.headers && res.headers['content-type']) || 'video/mp4';
-    const url = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: type }));
-    if (!page.isConnected || !S.active) { URL.revokeObjectURL(url); busy.remove(); return; }
-    busy.remove();
+    const blob = await fetchVideoBlob(REMOTE.images[idx], REMOTE.headers, setProgress);
+    if (!page.isConnected || !S.active) { busy.remove(); return; }
+    const url = URL.createObjectURL(blob);
     S.urls.set(idx, { url: url, promise: Promise.resolve(url) });
-    const img = page.querySelector('img');
-    if (img) img.style.visibility = 'hidden';
     const video = document.createElement('video');
     video.className = 'rd-video';
+    video.preload = 'auto';
     video.autoplay = true;
     video.loop = true;
     video.muted = true;
     video.playsInline = true;
     video.controls = true;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    let shown = false;
+    const show = () => {
+      if (shown) return;
+      shown = true;
+      const img = page.querySelector('img');
+      if (img) img.style.visibility = 'hidden';
+      page.classList.add('is-ready');
+      busy.remove();
+    };
+    video.addEventListener('loadeddata', show);
+    video.addEventListener('playing', show);
+    video.addEventListener('error', () => {
+      /* 播不了（编码不支持等）就退回静帧，别留一块黑 */
+      busy.remove();
+      video.remove();
+      renderMissing(page, idx);
+    });
+    const tryPlay = () => {
+      const p = video.play();
+      if (p && p.catch) p.catch(() => { /* 自动播放被拦：点一下画面即可播放 */ });
+    };
+    video.addEventListener('canplay', tryPlay);
+    video.addEventListener('click', () => { if (video.paused) tryPlay(); });
     video.src = url;
     zoom.appendChild(video);
-    page.classList.add('is-ready');
+    tryPlay();
   } catch (e) {
     busy.remove();
     renderMissing(page, idx);

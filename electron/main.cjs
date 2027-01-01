@@ -1,5 +1,5 @@
 /* Electron 主进程：无边框 Fluent 窗口 + 自绘标题栏 + 内置译制核心 */
-const { app, BrowserWindow, ipcMain, Menu, shell, screen, dialog, net, session } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, screen, dialog, net, session, powerSaveBlocker } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -8,6 +8,23 @@ const https = require('node:https');
 const { spawn } = require('node:child_process');
 const { createTools } = require('./secret-tools.cjs');
 const { createKumo } = require('./kumo.cjs');
+
+/* ---------- 前台保持屏幕常亮 ---------- */
+let keepAwakeId = null;
+function setKeepAwake(on) {
+  try {
+    if (on && keepAwakeId === null) {
+      keepAwakeId = powerSaveBlocker.start('prevent-display-sleep');
+    } else if (!on && keepAwakeId !== null) {
+      powerSaveBlocker.stop(keepAwakeId);
+      keepAwakeId = null;
+    }
+  } catch (e) { /* 拿不到电源锁不影响使用 */ }
+}
+ipcMain.handle('keepawake:set', (_e, on) => {
+  setKeepAwake(!!on);
+  return { ok: true };
+});
 
 // AI 上色的 ONNX Runtime 用多线程 WASM，需要 SharedArrayBuffer（桌面版默认放开）
 app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer');
@@ -346,6 +363,13 @@ function createWindow() {
       backgroundThrottling: false,
     },
   });
+
+  /* 前台保持屏幕常亮：窗口有焦点且可见时才申请电源锁，最小化 / 失焦立刻放开 */
+  const syncKeepAwake = () => {
+    const on = !!(win && !win.isDestroyed() && win.isFocused() && win.isVisible() && !win.isMinimized());
+    setKeepAwake(on);
+  };
+  ['focus', 'blur', 'show', 'hide', 'minimize', 'restore'].forEach((evt) => win.on(evt, syncKeepAwake));
 
   if (process.platform === 'darwin') {
     // macOS 需要保留应用菜单，否则 Cmd+C / Cmd+V / Cmd+Q 这些系统快捷键会失效
@@ -1063,6 +1087,7 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  setKeepAwake(false);
   stopCore();
   stopSyncServer();
   if (kumo) kumo.stopAll();
