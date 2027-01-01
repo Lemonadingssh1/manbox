@@ -2729,11 +2729,18 @@ function bindToolbar() {
     const apop = $('#author-pop');
     if (apop && !apop.hidden) closeAuthorPop();
   });
-  document.querySelector('.content')?.addEventListener('scroll', () => {
-    closeSortPop();
-    placeTagPop();
-    placeAuthorPop();
-  }, { passive: true });
+  // 滚动时每帧最多重排一次弹出层，弹出层没开时什么都不做
+  let popRaf = 0;
+  const placePops = () => {
+    if (popRaf) return;
+    popRaf = requestAnimationFrame(() => {
+      popRaf = 0;
+      closeSortPop();
+      placeTagPop();
+      placeAuthorPop();
+    });
+  };
+  document.querySelector('.content')?.addEventListener('scroll', placePops, { passive: true });
   window.addEventListener('resize', () => {
     placeTagPop();
     placeAuthorPop();

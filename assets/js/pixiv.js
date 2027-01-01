@@ -1785,103 +1785,10 @@ function cachedUgoira(id) {
 }
 
 /* ---------- 边下边播：按 ZIP 本地头顺序读取，第一帧到就开播 ---------- */
-async function fetchZipRange(url, start, end) {
-  const res = await netRequest(url, {
-    headers: Object.assign({ Range: 'bytes=' + start + '-' + end }, imageHeaders()),
-    timeout: 45000,
-  });
-  if (res.status === 206) return new Uint8Array(await res.arrayBuffer());
-  if (res.status === 200) {
-    const all = new Uint8Array(await res.arrayBuffer());
-    return all.slice(start, end + 1);
-  }
-  throw new Error('HTTP ' + res.status);
-}
-
 async function inflateRawBytes(bytes) {
   if (typeof DecompressionStream !== 'function') throw new Error('no deflate');
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
-function framesFromEntries(entries, wanted, onProgress, onFrame) {
-  const urls = [];
-  const delays = [];
-  wanted.forEach((meta, name) => {
-    const data = entries[name];
-    if (!data) return;
-    const url = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
-    urls.push(url);
-    delays.push(meta.delay);
-    if (onFrame) onFrame(url, meta.delay);
-    if (onProgress) onProgress(urls.length, wanted.size);
-  });
-  return { frames: urls, delays: delays };
-}
-
-async function extractZipStream(url, wanted, onProgress, onFrame) {
-  const probe = await netRequest(url, {
-    headers: Object.assign({ Range: 'bytes=0-0' }, imageHeaders()),
-    timeout: 30000,
-  });
-  if (probe.status !== 206) {
-    /* 服务器不认 Range 就退回整包（这里已经拿到完整内容，不浪费） */
-    const entries = await unzipEntries(new Uint8Array(await probe.arrayBuffer()));
-    return framesFromEntries(entries, wanted, onProgress, onFrame);
-  }
-  const range = String(probe.headers['content-range'] || '');
-  const m = /\/(\d+)\s*$/.exec(range);
-  const total = m ? Number(m[1]) : 0;
-  if (!total) return null;
-  let buf = new Uint8Array(0);
-  let base = 0;
-  const ensure = async (end) => {
-    const have = base + buf.length;
-    if (have >= end) return;
-    const chunk = Math.max(1 << 20, end - have);
-    const to = Math.min(total, have + chunk);
-    const bytes = await fetchZipRange(url, have, to - 1);
-    const merged = new Uint8Array(buf.length + bytes.length);
-    merged.set(buf, 0);
-    merged.set(bytes, buf.length);
-    buf = merged;
-  };
-  const consume = (n) => {
-    const part = buf.subarray(0, n);
-    buf = buf.subarray(n);
-    base += n;
-    return part;
-  };
-  const urls = [];
-  const delays = [];
-  while (base + 30 <= total) {
-    await ensure(base + 30);
-    const head = buf.subarray(0, 30);
-    const dv = new DataView(head.buffer, head.byteOffset, head.byteLength);
-    if (dv.getUint32(0, true) !== 0x04034b50) break;
-    const flags = dv.getUint16(6, true);
-    const method = dv.getUint16(8, true);
-    const compSize = dv.getUint32(18, true);
-    const nameLen = dv.getUint16(26, true);
-    const extraLen = dv.getUint16(28, true);
-    if (flags & 0x08) return null;
-    const headLen = 30 + nameLen + extraLen;
-    await ensure(base + headLen + compSize);
-    const name = new TextDecoder().decode(buf.subarray(30, 30 + nameLen));
-    consume(headLen);
-    const data = consume(compSize).slice();
-    if (!wanted.has(name)) continue;
-    let raw = data;
-    if (method === 8) raw = await inflateRawBytes(data);
-    else if (method !== 0) continue;
-    const url = URL.createObjectURL(new Blob([raw], { type: 'image/jpeg' }));
-    urls.push(url);
-    delays.push(wanted.get(name).delay);
-    if (onFrame) onFrame(url, wanted.get(name).delay);
-    if (onProgress) onProgress(urls.length, wanted.size);
-    if (urls.length >= wanted.size) break;
-  }
-  return { frames: urls, delays: delays };
 }
 
 /* 边下边拆：一条连接顺序读取 ZIP，第一帧到就交给播放器 */

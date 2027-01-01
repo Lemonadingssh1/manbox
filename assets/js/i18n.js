@@ -1,8 +1,13 @@
 /* 轻量多语言：静态文案走 data-i18n，动态文案走 t() */
 
-/* jshint ignore:start */
-import ja from './i18n.ja.js';
-/* jshint ignore:end */
+/* 日语词典按需加载：只有选了日语才下载解析，其余语言启动时少解析一份词典 */
+let jaLoading = null;
+function loadJa() {
+  if (!jaLoading) {
+    jaLoading = import('./i18n.ja.js').then((m) => { DICT.ja = m.default; });
+  }
+  return jaLoading;
+}
 
 const DICT = {
   zh: {
@@ -1855,15 +1860,36 @@ const DICT = {
   },
 };
 
-DICT.ja = ja;
-
 let current = 'zh';
+let wanted = 'zh';
 
 export function currentLang() {
   return current;
 }
 
+/** 启动前先把词典准备好：选了日语就等它下载完，避免首屏先闪一下中文 */
+export async function ensureLang(lang) {
+  if (lang === 'ja' && !DICT.ja) {
+    try { await loadJa(); } catch (e) { /* 下载失败就继续用中文 */ }
+  }
+}
+
 export function setLang(lang) {
+  wanted = lang;
+  if (lang === 'ja' && !DICT.ja) {
+    // 设置里现切日语：先用中文顶上，词典到了自动切过去并刷新界面
+    current = 'zh';
+    document.documentElement.lang = 'zh-CN';
+    applyI18n();
+    loadJa().then(() => {
+      if (wanted !== 'ja') return;
+      current = 'ja';
+      document.documentElement.lang = 'ja';
+      applyI18n();
+      window.dispatchEvent(new CustomEvent('manbox:lang'));
+    }).catch(() => { /* 保持中文 */ });
+    return;
+  }
   current = DICT[lang] ? lang : 'zh';
   document.documentElement.lang = current === 'en' ? 'en' : current === 'ja' ? 'ja' : 'zh-CN';
   applyI18n();

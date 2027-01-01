@@ -479,7 +479,7 @@ function paintVolSentinel() {
     const top = document.createElement('button');
     top.type = 'button';
     top.className = 'rd-next-vol rd-prev-vol';
-    top.innerHTML = `<span>${escapeHtml(t('reader.prevVolume'))}</span><b>${escapeHtml(String(prev.serial || prev.title || ''))}</b>`;
+    top.innerHTML = `<span>${esc(t('reader.prevVolume'))}</span><b>${esc(String(prev.serial || prev.title || ''))}</b>`;
     top.addEventListener('click', (e) => {
       e.stopPropagation();
       goVolume(-1, true);
@@ -490,7 +490,7 @@ function paintVolSentinel() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'rd-next-vol';
-    btn.innerHTML = `<span>${escapeHtml(t('reader.nextVolume'))}</span><b>${escapeHtml(String(next.serial || next.title || ''))}</b>`;
+    btn.innerHTML = `<span>${esc(t('reader.nextVolume'))}</span><b>${esc(String(next.serial || next.title || ''))}</b>`;
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       goVolume(1);
@@ -687,7 +687,7 @@ function showColorBusy(page) {
   if (!zoom) return { remove() {} };
   const busy = document.createElement('div');
   busy.className = 'rd-color-busy';
-  busy.innerHTML = `<span class="ink" aria-hidden="true"><i></i><i></i><i></i></span><em>${escapeHtml(t('color.inferring'))}</em>`;
+  busy.innerHTML = `<span class="ink" aria-hidden="true"><i></i><i></i><i></i></span><em>${esc(t('color.inferring'))}</em>`;
   zoom.appendChild(busy);
   return busy;
 }
@@ -1152,9 +1152,9 @@ function makePage(idx, { lazy = false } = {}) {
 function renderMissing(page, idx) {
   page.classList.add('is-missing');
   page.innerHTML = `<div class="rd-missing">
-    <b>${escapeHtml(tf('reader.missingTitle', { n: idx + 1 }))}</b>
-    <p>${escapeHtml(t('reader.missingText'))}</p>
-    <button type="button">${escapeHtml(t('reader.retry'))}</button>
+    <b>${esc(tf('reader.missingTitle', { n: idx + 1 }))}</b>
+    <p>${esc(t('reader.missingText'))}</p>
+    <button type="button">${esc(t('reader.retry'))}</button>
   </div>`;
   page.querySelector('button').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1872,7 +1872,7 @@ async function clearTxLayer() {
   updateTrToggle();
   if (S.transOpen) {
     el.transMeta.textContent = t('trans.sub');
-    el.transBody.innerHTML = `<p class="trans-empty">${escapeHtml(t('trans.noTr'))}</p>`;
+    el.transBody.innerHTML = `<p class="trans-empty">${esc(t('trans.noTr'))}</p>`;
   }
   toast(t('trans.cleared'), 2000);
 }
@@ -2244,7 +2244,7 @@ function maybeCachedTranslation() {
       updateTxToggle();
       if (S.transOpen) {
         el.transMeta.textContent = t('trans.sub');
-        el.transBody.innerHTML = `<p class="trans-empty">${escapeHtml(t('trans.noTr'))}</p>`;
+        el.transBody.innerHTML = `<p class="trans-empty">${esc(t('trans.noTr'))}</p>`;
       }
       return;
     }
@@ -2264,7 +2264,7 @@ function setTransStatus(html) {
 function renderTransBody(tr, cached = false) {
   const body = el.transBody;
   if (!tr || !tr.lines || !tr.lines.length) {
-    body.innerHTML = `<p class="trans-empty">${escapeHtml(t('trans.noLines'))}</p>`;
+    body.innerHTML = `<p class="trans-empty">${esc(t('trans.noLines'))}</p>`;
     return;
   }
   const engineName = {
@@ -2278,8 +2278,8 @@ function renderTransBody(tr, cached = false) {
     <div class="trans-item">
       <span class="ti-index">${String(i + 1).padStart(2, '0')}</span>
       <div class="ti-txt">
-        <div class="ti-src">${escapeHtml(l.src)}</div>
-        <div class="ti-dst" style="${l.dst ? '' : 'opacity:.5'}">${escapeHtml(l.dst || t('trans.untranslated'))}</div>
+        <div class="ti-src">${esc(l.src)}</div>
+        <div class="ti-dst" style="${l.dst ? '' : 'opacity:.5'}">${esc(l.dst || t('trans.untranslated'))}</div>
       </div>
     </div>`).join('');
   body.innerHTML = rows;
@@ -2287,10 +2287,6 @@ function renderTransBody(tr, cached = false) {
     const page = currentPageEl();
     if (page) paintOverlay(page, tr);
   });
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function setTransProg(pct) {
@@ -2317,7 +2313,7 @@ async function runTranslate(indices) {
   S.translating = true;
   el.transRun.disabled = true;
   el.transRun.textContent = t('trans.working');
-  setTransStatus(`<span class="spinner"></span> ${escapeHtml(t('trans.preparing'))}`);
+  setTransStatus(`<span class="spinner"></span> ${esc(t('trans.preparing'))}`);
   setTransProg(2);
 
   const id = seg0.comic.id;
@@ -2329,14 +2325,14 @@ async function runTranslate(indices) {
   try {
     for (let n = 0; n < list.length; n++) {
       const idx = list[n];
-      setTransStatus(`<span class="spinner"></span> ${escapeHtml(tf('trans.pageWorking', { i: n + 1, n: list.length }))}`);
+      setTransStatus(`<span class="spinner"></span> ${esc(tf('trans.pageWorking', { i: n + 1, n: list.length }))}`);
       setTransProg((n / list.length) * 96 + 2);
       try {
         const blob = await getPage(id, idx);
         if (!blob) throw new Error(t('core.noPage'));
         const tr = await translatePage(id, idx, blob, {
           onStatus: (s) => {
-            if (s.msg) setTransStatus(`<span class="spinner"></span> ${escapeHtml(s.msg)}`);
+            if (s.msg) setTransStatus(`<span class="spinner"></span> ${esc(s.msg)}`);
           },
         });
         await putTr(id, idx, tr);
@@ -2370,10 +2366,10 @@ async function runTranslate(indices) {
       if (page) paintOverlay(page, currentTr);
     }
     if (!done && fail) {
-      setTransStatus(`<span style="color:#ff8f7a">⚠</span> ${escapeHtml(lastMsg)}`);
+      setTransStatus(`<span style="color:#ff8f7a">⚠</span> ${esc(lastMsg)}`);
       toast(lastMsg, 4200);
     } else {
-      setTransStatus(escapeHtml(tf('trans.multiDone', { n: done, l: lines })));
+      setTransStatus(esc(tf('trans.multiDone', { n: done, l: lines })));
       if (!lines) toast(t('trans.offlineBlankToast'), 4200);
       else toast(tf('trans.multiDoneToast', { n: done, l: lines }), 3200);
       if (fail) toast(tf('trans.multiFail', { n: fail, msg: lastMsg }), 4600);
@@ -2395,7 +2391,7 @@ async function runLocal(indices) {
   S.localRunning = true;
   el.localRun.disabled = true;
   el.localRun.textContent = t('trans.localWorking');
-  setTransStatus(`<span class="spinner"></span> ${escapeHtml(t('trans.waking'))}`);
+  setTransStatus(`<span class="spinner"></span> ${esc(t('trans.waking'))}`);
   setTransProg(2);
 
   const id = seg0.comic.id;
@@ -2406,13 +2402,13 @@ async function runLocal(indices) {
   try {
     for (let n = 0; n < list.length; n++) {
       const idx = list[n];
-      setTransStatus(`<span class="spinner"></span> ${escapeHtml(tf('trans.localPage', { i: n + 1, n: list.length }))}`);
+      setTransStatus(`<span class="spinner"></span> ${esc(tf('trans.localPage', { i: n + 1, n: list.length }))}`);
       try {
         const result = await translatePageLocal(id, idx, {
           onStatus: (s) => {
             if (s.pct != null) setTransProg((n / list.length) * 96 + (s.pct / list.length));
-            if (s.reason) setTransStatus(`<span style="color:#ff8f7a">⚠</span> ${escapeHtml(s.text)}：${escapeHtml(s.reason)}`);
-            else if (s.text) setTransStatus(`<span class="spinner"></span> ${escapeHtml(s.text)}`);
+            if (s.reason) setTransStatus(`<span style="color:#ff8f7a">⚠</span> ${esc(s.text)}：${esc(s.reason)}`);
+            else if (s.text) setTransStatus(`<span class="spinner"></span> ${esc(s.text)}`);
           },
         });
         S.trPages.add(seg0.offset + idx);
@@ -2432,10 +2428,10 @@ async function runLocal(indices) {
       updateHud();
     }
     if (!done && fail) {
-      setTransStatus(`<span style="color:#ff8f7a">⚠</span> ${escapeHtml(lastMsg)}`);
+      setTransStatus(`<span style="color:#ff8f7a">⚠</span> ${esc(lastMsg)}`);
       toast(lastMsg, 4600);
     } else {
-      setTransStatus(escapeHtml(tf('trans.multiDone', { n: done, l: lines })));
+      setTransStatus(esc(tf('trans.multiDone', { n: done, l: lines })));
       toast(tf('trans.multiDoneToast', { n: done, l: lines }), 3400);
       if (fail) toast(tf('trans.multiFail', { n: fail, msg: lastMsg }), 4800);
     }
@@ -2476,7 +2472,7 @@ function openTrans(open) {
         if (page) paintOverlay(page, tr);
       } else if (S.transOpen) {
         el.transMeta.textContent = t('trans.sub');
-        el.transBody.innerHTML = `<p class="trans-empty">${escapeHtml(t('trans.openEmpty'))}</p>`;
+        el.transBody.innerHTML = `<p class="trans-empty">${esc(t('trans.openEmpty'))}</p>`;
       }
     });
   } else {
@@ -2765,8 +2761,8 @@ function paintSampleResult() {
   if (comics) comics.textContent = tf('sample.comics', { n: books });
   if (list) {
     const preview = SMP.matches.slice(0, 6);
-    list.innerHTML = preview.map((m) => `<span>${escapeHtml(m.comicTitle || t('common.untitled'))} · P.${m.idx + 1}</span>`).join('')
-      + (total > preview.length ? `<span>${escapeHtml(tf('sample.listMore', { n: total - preview.length }))}</span>` : '');
+    list.innerHTML = preview.map((m) => `<span>${esc(m.comicTitle || t('common.untitled'))} · P.${m.idx + 1}</span>`).join('')
+      + (total > preview.length ? `<span>${esc(tf('sample.listMore', { n: total - preview.length }))}</span>` : '');
   }
   if (hint) hint.textContent = total ? t('sample.ready') : t('sample.none');
 }
@@ -3184,20 +3180,20 @@ async function renderEditor() {
     const ratio = clamp(rawRatio, 0.6, 2.2);
     const longPage = rawRatio > 2.2 ? ' data-long="1"' : '';
     E.cards.push(`
-      <div class="rd-card${E.sel.has(i) ? ' is-on' : ''}" style="--ar:${ratio.toFixed(3)}"${longPage} data-pidx="${i}" data-thumb="${i}" draggable="true" role="checkbox" aria-checked="${E.sel.has(i)}" aria-label="${escapeHtml(tf('edit2.pageNo', { n: i + 1 }))}">
+      <div class="rd-card${E.sel.has(i) ? ' is-on' : ''}" style="--ar:${ratio.toFixed(3)}"${longPage} data-pidx="${i}" data-thumb="${i}" draggable="true" role="checkbox" aria-checked="${E.sel.has(i)}" aria-label="${esc(tf('edit2.pageNo', { n: i + 1 }))}">
         <span class="rd-card-shade"></span>
         <span class="rd-card-no">P.${String(i + 1).padStart(2, '0')}</span>
         <span class="rd-card-mark">${CHECK_SVG}</span>
         <span class="rd-card-badges">
-          <i data-badge="color" class="${colorSet.has(i) ? 'is-on' : ''}">${escapeHtml(t('edit2.badgeColor'))}</i>
-          <i data-badge="tr" class="${trSet.has(i) ? 'is-on' : ''}">${escapeHtml(t('edit2.badgeTr'))}</i>
-          <i data-badge="wm" class="${wmSet.has(i) ? 'is-on' : ''}">${escapeHtml(t('edit2.badgeWm'))}</i>
+          <i data-badge="color" class="${colorSet.has(i) ? 'is-on' : ''}">${esc(t('edit2.badgeColor'))}</i>
+          <i data-badge="tr" class="${trSet.has(i) ? 'is-on' : ''}">${esc(t('edit2.badgeTr'))}</i>
+          <i data-badge="wm" class="${wmSet.has(i) ? 'is-on' : ''}">${esc(t('edit2.badgeWm'))}</i>
         </span>
         <span class="rd-card-foot">
           <span class="rd-card-size" data-size>—</span>
           <span class="rd-card-move">
-            <button type="button" data-pact="left" data-pidx="${i}" ${i === 0 ? 'disabled' : ''} title="${escapeHtml(t('edit2.moveLeft'))}" aria-label="${escapeHtml(t('edit2.moveLeft'))}">‹</button>
-            <button type="button" data-pact="right" data-pidx="${i}" ${i === total - 1 ? 'disabled' : ''} title="${escapeHtml(t('edit2.moveRight'))}" aria-label="${escapeHtml(t('edit2.moveRight'))}">›</button>
+            <button type="button" data-pact="left" data-pidx="${i}" ${i === 0 ? 'disabled' : ''} title="${esc(t('edit2.moveLeft'))}" aria-label="${esc(t('edit2.moveLeft'))}">‹</button>
+            <button type="button" data-pact="right" data-pidx="${i}" ${i === total - 1 ? 'disabled' : ''} title="${esc(t('edit2.moveRight'))}" aria-label="${esc(t('edit2.moveRight'))}">›</button>
           </span>
         </span>
       </div>`);
@@ -3654,7 +3650,7 @@ function openPagePicker({ title, initial = [], confirmText, scope = 'volume' } =
     if (sub) sub.textContent = tf('edit2.pages', { n: P.total });
     if (ok) ok.textContent = confirmText || t('edit2.pickOk');
     body.innerHTML = Array.from({ length: P.total }, (_, i) => `
-      <div class="rd-card${P.selected.has(i) ? ' is-on' : ''}" data-pidx="${i}" data-thumb="${i}" role="checkbox" aria-checked="${P.selected.has(i)}" aria-label="${escapeHtml(tf('edit2.pageNo', { n: i + 1 }))}">
+      <div class="rd-card${P.selected.has(i) ? ' is-on' : ''}" data-pidx="${i}" data-thumb="${i}" role="checkbox" aria-checked="${P.selected.has(i)}" aria-label="${esc(tf('edit2.pageNo', { n: i + 1 }))}">
         <span class="rd-card-shade"></span>
         <span class="rd-card-no">P.${String(i + 1).padStart(2, '0')}</span>
         <span class="rd-card-mark">${CHECK_SVG}</span>
@@ -3922,7 +3918,7 @@ function bind() {
       if (S.tr && S.trIdx === S.index) renderTransBody(S.tr, true);
       else {
         el.transMeta.textContent = t('trans.sub');
-        el.transBody.innerHTML = `<p class="trans-empty">${escapeHtml(t('trans.noTr'))}</p>`;
+        el.transBody.innerHTML = `<p class="trans-empty">${esc(t('trans.noTr'))}</p>`;
       }
     }
   });

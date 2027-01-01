@@ -1,5 +1,5 @@
 /* 漫匣 Service Worker —— 外壳缓存，离线可用；优先取新版本，避免升级后还跑旧界面 */
-const VERSION = 'manbox-v1.6.22';
+const VERSION = 'manbox-v1.7.0';
 const SHELL = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const SHELL = [
   './assets/css/remote.css',
   './assets/css/comic.css',
   './assets/css/pixiv.css',
+  './assets/css/booru.css',
   './assets/css/tour.css',
   './assets/js/main.js',
   './assets/js/net.js',
@@ -15,6 +16,7 @@ const SHELL = [
   './assets/js/secret.js',
   './assets/js/comicapi.js',
   './assets/js/pixiv.js',
+  './assets/js/booru.js',
   './assets/js/ui.js',
   './assets/js/db.js',
   './assets/js/prefs.js',

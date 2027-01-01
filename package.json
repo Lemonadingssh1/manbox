@@ -1,7 +1,7 @@
 {
   "name": "manbox",
   "productName": "漫匣",
-  "version": "1.6.22",
+  "version": "1.7.0",
   "description": "Manbox — a quiet private comic reader: ZIP import, three reading flows, page translation, cross-device sync.",
   "author": "Manbox",
   "license": "MIT",
@@ -10,6 +10,7 @@
   "scripts": {
     "start": "electron .",
     "dev": "node server.js",
+    "bump": "node tools/bump-version.mjs",
     "icons": "node tools/make-icons.mjs",
     "web:sync": "node tools/sync-web.mjs",
     "build:win": "node tools/build-win.mjs",

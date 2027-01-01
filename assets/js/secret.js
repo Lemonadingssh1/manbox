@@ -23,6 +23,8 @@ async function toggleSecret() {
   unlocked = !unlocked;
   applySecretState();
   await setKV(KEY, unlocked).catch(() => {});
+  // 入口模块按需加载：解锁那一刻通知外面把模块和样式拉起来
+  window.dispatchEvent(new CustomEvent('manbox:secret', { detail: { unlocked } }));
   toast(unlocked ? '已显示隐藏入口' : '已隐藏入口', 1800);
 }
 

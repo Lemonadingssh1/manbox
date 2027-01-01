@@ -3,33 +3,67 @@ import { $, $$, toast, setSelector, confirmDialog, enhanceSelects, busyStart, bu
 import { loadPrefs, prefs, savePrefs, PREFS_DEFAULT } from './prefs.js';
 import { initLibrary, refresh, isDetailOpen, closeDetail, applyReadingProgress, refreshTitles, setLibrarySpace, refreshSettingsData, invalidateLibraryCache } from './library.js';
 import { initReader, isReaderOpen, closeReader } from './reader.js';
-import { initSync } from './sync.js';
 import { clearAll, clearColorPages } from './db.js';
-import { exportLibrary, importLibrary } from './backup.js';
-import { checkUpdate, initUpdateDialog } from './update.js';
 import { detectCore, coreAvailable } from './core.js';
 import { modelStatus, ensureModel, modelSizeLabel } from './colorize.js';
-import { setLang, t, tf } from './i18n.js';
+import { setLang, ensureLang, t, tf } from './i18n.js';
 import {
   bindPrivacyPass, ensurePrivacyPassword, initPrivacySession, initPrivacyIdle,
   refreshPrivacyIdle, setSpace as setPrivacySpace, getSpace,
   changePrivacyPassword, verifyPrivacyPassword,
 } from './privacy.js';
 import { initBoss, refreshBoss, hotkeyFromEvent, hotkeyLabel } from './boss.js';
-import { initComicView } from './comicapi.js';
-import { initPixivView } from './pixiv.js';
-import { initBooruView } from './booru.js';
 import { loadSecretState, bindSecretTap, secretUnlocked } from './secret.js';
-import { initTours } from './tour.js';
-import { initSecretSync } from './secretsync.js';
 import { bindSearchHistory } from './searchhistory.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv', booru: 'Booru' });
-const APP_VERSION = '1.6.22';
+const APP_VERSION = '1.7.0';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;
 let settingsResizeTimer = 0;
+
+/* 非首屏模块按需加载：同步、备份、更新、教程和三个隐藏入口都不该拖慢启动 */
+const idle = (fn) => {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn(), { timeout: 1500 });
+  else setTimeout(fn, 600);
+};
+
+const SECRET_CSS = ['./assets/css/comic.css', './assets/css/pixiv.css', './assets/css/booru.css'];
+function loadSecretCss() {
+  return Promise.all(SECRET_CSS.map((href) => new Promise((resolve) => {
+    if (document.querySelector(`link[rel="stylesheet"][href="${href}"]`)) { resolve(); return; }
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    link.addEventListener('load', () => resolve(), { once: true });
+    link.addEventListener('error', () => resolve(), { once: true });
+    document.head.appendChild(link);
+  })));
+}
+
+/* 三个隐藏入口各管各的：任何一个初始化慢或失败，都不能拖着另外两个空白。
+   解锁后才加载一次，样式先到位再渲染，切过去不会闪一下没样式的界面 */
+let secretViews = null;
+let secretViewsReady = false;
+function ensureSecretViews() {
+  if (!secretViews) {
+    secretViews = loadSecretCss()
+      .then(() => Promise.allSettled([
+        import('./comicapi.js').then((m) => m.initComicView()),
+        import('./pixiv.js').then((m) => m.initPixivView()),
+        import('./booru.js').then((m) => m.initBooruView()),
+        import('./secretsync.js').then((m) => m.initSecretSync()),
+      ]))
+      .then((rs) => {
+        rs.forEach((r, i) => {
+          if (r.status === 'rejected') console.warn('[secret-view] 初始化失败 ' + i + '：', r.reason);
+        });
+        secretViewsReady = true;
+      });
+  }
+  return secretViews;
+}
 
 /* 隐私模式：模糊封面 / 标题 / 隐藏标签 */
 function applyPrivacy() {
@@ -192,8 +226,8 @@ function layoutSettingsCards() {
 
 function nav(view) {
   const content = $('.content');
-  if ((view === 'comic' || view === 'pixiv' || view === 'booru')
-    && (!secretUnlocked() || !document.body.classList.contains('privacy-space'))) view = 'library';
+  const isSecret = view === 'comic' || view === 'pixiv' || view === 'booru';
+  if (isSecret && (!secretUnlocked() || !document.body.classList.contains('privacy-space'))) view = 'library';
   // 离开书架时记住位置，回来还停在原处
   if (currentView === 'library' && view !== 'library' && content) libraryScroll = content.scrollTop;
   currentView = view;
@@ -213,6 +247,12 @@ function nav(view) {
     refreshSettingsData();
   }
   window.dispatchEvent(new CustomEvent('manbox:view', { detail: { view } }));
+  if (isSecret && view !== 'library' && !secretViewsReady) {
+    // 入口模块第一次加载要等一会儿：加载完补发一次切页事件，页面自己接着渲染
+    ensureSecretViews().then(() => {
+      if (currentView === view) window.dispatchEvent(new CustomEvent('manbox:view', { detail: { view } }));
+    });
+  }
 }
 
 function bindNav() {
@@ -879,6 +919,7 @@ async function runMboxExport() {
   closeMboxDialog();
   busyStart(t('manbox.exporting'), t('manbox.exportWait'));
   try {
+    const { exportLibrary } = await import('./backup.js');
     const res = await exportLibrary({
       password,
       options,
@@ -923,6 +964,7 @@ async function runMboxImport() {
   closeMboxDialog();
   busyStart(t('manbox.importing'), t('manbox.importWait'));
   try {
+    const { importLibrary } = await import('./backup.js');
     const res = await importLibrary(file, password, {
       onProgress: (done, total) => busyProgress(total ? (done / total) * 100 : 0, tf('manbox.importProgress', { done, total })),
     });
@@ -1151,6 +1193,7 @@ async function boot() {
   }
 
   // 语言与主题：默认跟随系统
+  await ensureLang(prefs().lang || 'zh');
   setLang(prefs().lang || 'zh');
   applyTheme(resolveTheme(prefs().themeMode || 'system'));
   applyMotion(prefs().motion !== false);
@@ -1174,7 +1217,10 @@ async function boot() {
     const s = $('#search');
     if (s) s.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  initSync();
+  // 同步页不在首屏：等界面出来再加载模块，别让局域网扫描抢启动
+  idle(() => {
+    import('./sync.js').then((m) => m.initSync()).catch((e) => console.warn('[sync] 初始化失败：', e));
+  });
   bindNav();
   bindTheme();
   bindSettings();
@@ -1189,13 +1235,14 @@ async function boot() {
   initBoss();
   await loadSecretState();
   bindSecretTap($('#settings-title'));
-  /* 三个隐藏入口各管各的：任何一个初始化慢或失败，都不能拖着另外两个空白 */
-  const secretInits = await Promise.allSettled([initComicView(), initPixivView(), initBooruView()]);
-  secretInits.forEach((r, i) => {
-    if (r.status === 'rejected') console.warn('[secret-view] 初始化失败 ' + i + '：', r.reason);
+  /* 三个隐藏入口按需加载：之前解锁过就空闲时预热，否则等解锁那一刻再加载 */
+  if (secretUnlocked()) idle(ensureSecretViews);
+  window.addEventListener('manbox:secret', (e) => {
+    if (e.detail && e.detail.unlocked) ensureSecretViews();
   });
-  initSecretSync();
-  initTours().catch(() => { /* 教程失败不影响使用 */ });
+  idle(() => {
+    import('./tour.js').then((m) => m.initTours()).catch(() => { /* 教程失败不影响使用 */ });
+  });
   initPrivacySession(() => { if (getSpace() === 'private') exitPrivacySpace(true); });
   initPrivacyIdle();
   registerSW();
@@ -1204,10 +1251,12 @@ async function boot() {
   installBackHandler();
 
   // 更新检查：等书架、同步都就绪后再问一次 GitHub，别抢首屏
-  initUpdateDialog(APP_VERSION);
-  if (prefs().updateCheck !== false) {
-    setTimeout(() => { checkUpdate(APP_VERSION); }, 2800);
-  }
+  idle(() => {
+    import('./update.js').then((m) => {
+      m.initUpdateDialog(APP_VERSION);
+      if (prefs().updateCheck !== false) setTimeout(() => { m.checkUpdate(APP_VERSION); }, 2800);
+    }).catch(() => { /* 更新模块加载失败不影响使用 */ });
+  });
 
   // Esc 关闭抽屉（阅读器打开时保留）
   document.addEventListener('keydown', (e) => {

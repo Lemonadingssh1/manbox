@@ -1,6 +1,7 @@
 /* 搜索历史：各页面共用一套，按 scope 分开存，输入框聚焦时列出最近搜过的词。
    存的是查询词本身，不含任何作品数据。 */
 import { getKV, setKV } from './db.js';
+import { esc } from './ui.js';
 
 const KEY = 'search.recent';
 const MAX = 12;
@@ -87,15 +88,10 @@ async function paint() {
   const list = Array.isArray(all[popScope]) ? all[popScope] : [];
   if (!list.length) { pop.hidden = true; return; }
   pop.innerHTML = '<div class="sh-head"><span>搜索历史</span><button type="button" data-sh="clear">清空</button></div>'
-    + list.map((q) => '<button type="button" class="sh-item" data-q="' + escapeAttr(q) + '">' + ICO.clock + '<span>' + escapeHtml(q) + '</span></button>').join('');
+    + list.map((q) => '<button type="button" class="sh-item" data-q="' + esc(q) + '">' + ICO.clock + '<span>' + esc(q) + '</span></button>').join('');
   pop.hidden = false;
   place();
 }
-
-function escapeHtml(t) {
-  return String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-function escapeAttr(t) { return escapeHtml(t); }
 
 function hide() { if (pop) pop.hidden = true; }
 

@@ -2,6 +2,10 @@
    第三方接口和图片通常没有 CORS 头，桌面 / App 可以直连，浏览器只能靠对方允许跨域。 */
 
 function base64ToBytes(b64) {
+  // 新内核自带原生解码，比 atob + 逐字节循环快得多；没有就退回老办法
+  if (typeof Uint8Array.fromBase64 === 'function') {
+    try { return Uint8Array.fromBase64(String(b64 || '')); } catch (e) { /* 退回逐字节解析 */ }
+  }
   const bin = atob(String(b64 || ''));
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
