@@ -105,8 +105,12 @@ function createKumo({ app, ipcMain, session, setComicProxy }) {
   let parser = null;
   async function getParser() {
     if (!parser) {
-      const url = require('node:url').pathToFileURL(path.join(__dirname, '..', 'assets', 'js', 'kumo-parse.js')).href;
-      parser = await import(url);
+      /* 这个文件是 ES Module（带 export），主进程却是 CommonJS：
+         直接按文件地址 import 会被当成 CJS 解析，报 Unexpected token 'export'。
+         改成把源码读出来走 data: 地址导入，扩展名就无所谓了。 */
+      const file = path.join(__dirname, '..', 'assets', 'js', 'kumo-parse.js');
+      const src = fs.readFileSync(file, 'utf8');
+      parser = await import('data:text/javascript;base64,' + Buffer.from(src, 'utf8').toString('base64'));
     }
     return parser;
   }

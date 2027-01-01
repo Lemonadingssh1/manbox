@@ -975,6 +975,9 @@
   animation: pxIn .24s var(--px-ease);
 }
 .px-dl-float[hidden] { display: none !important; }
+/* 存完停一下再整条向右滑出去 */
+.px-dl-float { transition: transform .42s cubic-bezier(.3, 0, .2, 1), opacity .32s ease; }
+.px-dl-float.is-leaving { transform: translateX(calc(100% + 28px)); opacity: 0; pointer-events: none; }
 .px-dl-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .px-dl-ico {
   flex: 0 0 auto;

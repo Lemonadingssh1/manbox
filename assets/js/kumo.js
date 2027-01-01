@@ -26,6 +26,8 @@ const S = {
 };
 
 const SETTINGS_KEY = 'kumo.settings';
+/* 图标直接内联：不再依赖外部图片 + 蒙版，手机上个别 WebView 会把蒙版图吞掉 */
+const KUMO_ICON = '<svg viewBox="0 0 24 24" fill="none"><circle cx="5.6" cy="12" r="2.1" stroke="currentColor" stroke-width="1.5"/><circle cx="18.4" cy="6.2" r="2.1" stroke="currentColor" stroke-width="1.5"/><circle cx="18.4" cy="17.8" r="2.1" stroke="currentColor" stroke-width="1.5"/><path d="M7.6 11.2 16.3 7.1M7.6 12.8l8.7 4.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 const api = () => (window.manbox && window.manbox.kumo) || null;
 const shell = () => document.getElementById('kumo-shell');
 const pick = (sel) => { const el = shell(); return el ? el.querySelector(sel) : null; };
@@ -307,7 +309,7 @@ function paint() {
   el.innerHTML = `
     <div class="km">
       <div class="km-head">
-        <i class="km-ico" aria-hidden="true"></i>
+        <span class="km-ico" aria-hidden="true">${KUMO_ICON}</span>
         <div>
           <div class="km-title">Kumo</div>
           <div class="km-sub">${connected && cur ? '已连接 · ' + esc(cur.name || cur.server) : (cur ? '已选 · ' + esc(cur.name || cur.server) : '未连接 · 当前直连')}</div>
@@ -318,7 +320,7 @@ function paint() {
       ${S.desktop ? '' : `
       <section class="km-card">
         <h3>手机端怎么连</h3>
-        <div class="km-note">应用内起不了内核：Android 需要 sing-box 的 libbox 与 VPN 服务，iOS 需要 NetworkExtension 能力（未签名包带不了）。这里负责订阅、节点、测速与选路，连接交给系统里的 VPN 客户端，连上后程序的流量会跟着系统 VPN 走。</div>
+        <div class="km-note">这里负责订阅、节点、测速与选路；连接交给系统里的 VPN 客户端（v2rayNG / Shadowrocket / sing-box 等），连上后程序的流量会跟着系统 VPN 走。应用内直接起内核还没做：Android 需要把 sing-box 的 libbox 与 VpnService 一起打进包里（要单独做原生服务并在真机上验证），iOS 的 NetworkExtension 必须用付费开发者账号签名才能携带，未签名包带不了。</div>
         <div class="km-row">
           <button class="km-btn is-primary" data-act="open-client" ${cur ? '' : 'disabled'}>用系统客户端打开</button>
           <button class="km-btn" data-act="copy-link" ${cur ? '' : 'disabled'}>复制链接</button>

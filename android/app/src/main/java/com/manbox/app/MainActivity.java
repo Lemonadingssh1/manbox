@@ -3,6 +3,7 @@ package com.manbox.app;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
 import com.getcapacitor.BridgeActivity;
@@ -14,8 +15,32 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // 程序在前台时保持屏幕常亮（系统只在可见时生效，退到后台自动恢复）
+        // 默认在前台保持屏幕常亮；设置里的开关会通过 ManboxNative.setKeepAwake 改掉
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView != null) {
+            webView.addJavascriptInterface(new KeepAwakeBridge(this), "ManboxNative");
+        }
+    }
+
+    /* 网页设置里的「前台保持屏幕常亮」开关 */
+    private static class KeepAwakeBridge {
+        private final MainActivity act;
+
+        KeepAwakeBridge(MainActivity act) {
+            this.act = act;
+        }
+
+        @JavascriptInterface
+        public void setKeepAwake(final boolean on) {
+            act.runOnUiThread(() -> {
+                if (on) {
+                    act.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    act.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            });
+        }
     }
 
     @Override

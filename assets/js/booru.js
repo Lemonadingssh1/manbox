@@ -3,9 +3,10 @@
    网络统一走 netRequest，桌面走 Electron、手机走 CapacitorHttp。 */
 import { esc, toast, fmtNum } from './ui.js';
 import { getKV, setKV } from './db.js';
-import { netRequest } from './net.js';
+import { netRequest, streamDownload } from './net.js';
 import { importRemoteComic, refresh, invalidateLibraryCache, setLibrarySpace } from './library.js';
 import { openRemoteReader } from './reader.js';
+import { createVideoPlayer, sniffVideoMime } from './vplayer.js';
 import { bindSearchHistory } from './searchhistory.js';
 
 const CFG_KEY = 'booru.cfg';
@@ -556,6 +557,15 @@ function imgHeaders() {
   };
 }
 
+/* 视频条目：别用图片的 Accept，有些图床会按 Accept 回错东西 */
+function videoHeaders() {
+  return {
+    'User-Agent': UA,
+    'Accept': 'video/mp4,video/webm,video/*;q=0.9,*/*;q=0.8',
+    'Referer': base() + '/',
+  };
+}
+
 function imgCandidates(url) {
   const src = String(url || '');
   if (!/^https?:\/\/img\d*\.gelbooru\.com\//i.test(src)) return [src];
@@ -756,11 +766,33 @@ function openReaderFor(item) {
   });
 }
 
-async function fetchImageBlob(url) {
-  const res = await netRequest(url, { headers: imgHeaders(), timeout: 60000 });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  const type = (res.headers && res.headers['content-type']) || 'image/jpeg';
-  return new Blob([await res.arrayBuffer()], { type: type });
+/* 桌面端走流式通道，边下边报进度；手机端整包下载，只在拿到后报一次 */
+function fetchBlob(url, headers, onProgress, onAbort) {
+  return new Promise((resolve, reject) => {
+    const parts = [];
+    let got = 0;
+    let total = 0;
+    let ctype = '';
+    const handle = streamDownload(url, { headers: headers, timeout: 180000 }, {
+      onHead: (head) => {
+        const h = head || {};
+        ctype = h['content-type'] || h['Content-Type'] || '';
+        total = Number(h['content-length'] || h['Content-Length'] || 0);
+        onProgress(0, total);
+      },
+      onData: (chunk) => { parts.push(chunk); got += chunk.length; onProgress(got, total); },
+      onEnd: () => resolve(new Blob(parts, { type: ctype || 'application/octet-stream' })),
+      onError: (msg) => reject(new Error(String(msg || '下载失败'))),
+    });
+    if (handle) { onAbort(() => handle.abort()); return; }
+    netRequest(url, { headers: headers, timeout: 180000 }).then(async (res) => {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const type = (res.headers && (res.headers['content-type'] || res.headers['Content-Type'])) || 'application/octet-stream';
+      const buf = await res.arrayBuffer();
+      onProgress(buf.byteLength, buf.byteLength);
+      resolve(new Blob([buf], { type: type }));
+    }).catch(reject);
+  });
 }
 
 async function openDetail(id) {
@@ -783,12 +815,11 @@ async function openDetail(id) {
   const media = card.querySelector('.bo-detail-media');
   try {
     if (item.video) {
-      const res = await netRequest(item.file, { headers: imgHeaders(), timeout: 60000 });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const type = (res.headers && res.headers['content-type']) || 'video/mp4';
-      const url = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: type }));
-      media.innerHTML = '<video controls autoplay loop playsinline></video>';
-      media.querySelector('video').src = url;
+      const blob = await fetchBlob(item.file, videoHeaders(), () => {}, () => {});
+      const url = URL.createObjectURL(blob);
+      media.innerHTML = '';
+      /* 弹窗里的预览也用自制播放器：原生控件的缓冲转圈和样式各端都不一样 */
+      media.appendChild(createVideoPlayer({ src: url, autoplay: true, loop: true, muted: true }).el);
     } else {
       media.innerHTML = '<img alt="" />';
       /* 弹窗里只用缩略图 / sample，原图交给阅读器：世纪长图不会把弹窗拉成几万像素 */
@@ -804,30 +835,156 @@ async function openDetail(id) {
   }
 }
 
-async function saveItem(btn) {
+/* ---------- 保存到隐私书架：模块级任务 + 右下角浮条（关弹窗 / 切页都还在） ---------- */
+const saveTask = { state: 'idle', title: '', got: 0, total: 0, error: '', seq: 0, abort: null };
+let saveLeaveTimer = 0;
+let saveHideTimer = 0;
+
+const saveRunning = () => saveTask.state === 'downloading' || saveTask.state === 'writing';
+
+function saveFloat() {
+  let box = document.getElementById('bo-dl-float');
+  if (box) return box;
+  box = document.createElement('div');
+  box.id = 'bo-dl-float';
+  box.className = 'bo-dl-float';
+  box.hidden = true;
+  box.addEventListener('click', (e) => {
+    const hit = e.target.closest('[data-bo-dl]');
+    if (!hit) return;
+    if (hit.dataset.boDl === 'cancel') cancelSave();
+    else if (hit.dataset.boDl === 'close') resetSave();
+  });
+  document.body.appendChild(box);
+  return box;
+}
+
+function saveStateText() {
+  if (saveTask.state === 'done') return '已保存到隐私书架';
+  if (saveTask.state === 'error') return saveTask.error || '保存失败';
+  if (saveTask.state === 'writing') return '写入书架…';
+  if (saveTask.total > 0) {
+    const pct = Math.min(100, Math.round((saveTask.got / saveTask.total) * 100));
+    return '下载中 ' + (saveTask.got / 1048576).toFixed(1) + ' / ' + (saveTask.total / 1048576).toFixed(1) + ' MB · ' + pct + '%';
+  }
+  return saveTask.got > 0 ? '下载中 ' + (saveTask.got / 1048576).toFixed(1) + ' MB' : '正在下载…';
+}
+
+function paintSave() {
+  const box = saveFloat();
+  const btn = document.querySelector('#bo-detail [data-act="save"]');
+  if (btn) {
+    btn.disabled = saveRunning() || saveTask.state === 'done';
+    btn.textContent = saveTask.state === 'done' ? '✓ 已存到隐私书架' : (saveRunning() ? '保存中…' : '保存到隐私书架');
+  }
+  if (saveTask.state === 'idle') { box.hidden = true; return; }
+  box.hidden = false;
+  box.dataset.state = saveTask.state;
+  const pct = saveTask.total > 0 ? Math.min(100, Math.round((saveTask.got / saveTask.total) * 100)) : 0;
+  box.innerHTML =
+    '<div class="bo-dl-head"><b>' + esc(saveTask.title || 'Booru') + '</b>'
+    + (saveRunning()
+      ? '<button class="bo-dl-x" type="button" data-bo-dl="cancel">取消</button>'
+      : '<button class="bo-dl-x" type="button" data-bo-dl="close" aria-label="关闭">✕</button>')
+    + '</div>'
+    + '<div class="bo-dl-state">' + esc(saveStateText()) + '</div>'
+    + (saveTask.state === 'done' ? ''
+      : '<div class="bo-dl-bar' + (saveTask.total > 0 ? '' : ' is-indeterminate') + '"><i style="width:' + pct + '%"></i></div>');
+}
+
+/* 存完先停一下，再整条向右滑出去 */
+function leaveSave() {
+  const box = saveFloat();
+  clearTimeout(saveLeaveTimer);
+  clearTimeout(saveHideTimer);
+  saveLeaveTimer = setTimeout(() => {
+    box.classList.add('is-leaving');
+    saveHideTimer = setTimeout(resetSave, 460);
+  }, 1500);
+}
+
+function resetSave() {
+  clearTimeout(saveLeaveTimer);
+  clearTimeout(saveHideTimer);
+  saveTask.state = 'idle';
+  saveTask.got = 0;
+  saveTask.total = 0;
+  saveTask.error = '';
+  saveTask.abort = null;
+  const box = document.getElementById('bo-dl-float');
+  if (box) box.classList.remove('is-leaving');
+  paintSave();
+}
+
+function cancelSave() {
+  if (!saveRunning()) return;
+  saveTask.seq += 1;
+  if (saveTask.abort) { try { saveTask.abort(); } catch (e) { /* 忽略 */ } }
+  saveTask.state = 'error';
+  saveTask.error = '已取消';
+  paintSave();
+  toast('已取消保存', 1800);
+}
+
+function saveItem() {
   const item = S.items.find((it) => it.id === String(S.detailId));
   if (!item) return;
-  btn.disabled = true;
-  try {
-    /* 书架只收 Blob：先把原图取回来，再写进隐私书架 */
-    const blob = await fetchImageBlob(item.file || item.sample);
-    await importRemoteComic({
-      title: 'Booru #' + item.id,
-      author: site().name,
-      tags: item.tags.slice(0, 12),
-      desc: '来源：' + site().name,
-      images: [blob],
-      cover: blob,
-    });
-    setLibrarySpace('private');
-    invalidateLibraryCache();
-    await refresh();
-    toast('已保存到隐私书架', 2200);
-  } catch (err) {
-    toast(errText(err), 2600);
-  } finally {
-    btn.disabled = false;
-  }
+  if (saveRunning()) { toast('还有一个内容在保存，先等它完成或取消', 2200); return; }
+  const seq = (saveTask.seq += 1);
+  const alive = () => saveTask.seq === seq;
+  saveTask.state = 'downloading';
+  saveTask.title = site().name + ' #' + item.id;
+  saveTask.got = 0;
+  saveTask.total = 0;
+  saveTask.error = '';
+  saveTask.abort = null;
+  paintSave();
+  toast('正在保存到隐私书架…', 1600);
+  const isVideo = !!item.video || /\.(mp4|webm|m4v|mov)(\?|$)/i.test(String(item.file || ''));
+  (async () => {
+    try {
+      /* 书架只收 Blob：先把原文件取回来，再写进隐私书架 */
+      const main = await fetchBlob(item.file || item.sample, isVideo ? videoHeaders() : imgHeaders(),
+        (got, total) => { if (!alive()) return; saveTask.got = got; saveTask.total = total; paintSave(); },
+        (fn) => { if (alive()) saveTask.abort = fn; });
+      if (!alive()) return;
+      saveTask.state = 'writing';
+      paintSave();
+      /* 视频条目：封面得用缩略图，直接拿视频当封面书架里会是一片空白 */
+      let cover = main;
+      let stored = main;
+      if (isVideo) {
+        const mime = await sniffVideoMime(main);
+        if (mime && !/^video\//i.test(String(main.type || ''))) stored = new Blob([main], { type: mime });
+        const thumb = item.preview || item.sample;
+        cover = thumb ? await fetchBlob(thumb, imgHeaders(), () => {}, () => {}).catch(() => null) : null;
+      }
+      if (!alive()) return;
+      await importRemoteComic({
+        title: 'Booru #' + item.id,
+        author: site().name,
+        tags: item.tags.slice(0, 12),
+        desc: '来源：' + site().name,
+        images: [stored],
+        cover: cover || null,
+      });
+      if (!alive()) return;
+      setLibrarySpace('private');
+      invalidateLibraryCache();
+      await refresh();
+      if (!alive()) return;
+      saveTask.state = 'done';
+      paintSave();
+      leaveSave();
+      toast('已保存到隐私书架', 2200);
+    } catch (err) {
+      if (!alive()) return;
+      saveTask.state = 'error';
+      saveTask.error = errText(err);
+      paintSave();
+      toast(errText(err), 2600);
+    }
+  })();
 }
 
 /* ---------- 站点设置：字段随站点类型走，每个站点各存一份 ---------- */

@@ -3,10 +3,10 @@
 
 .km-head { display: flex; align-items: center; gap: 12px; }
 .km-ico {
-  width: 34px; height: 34px; flex: 0 0 auto; background: var(--accent);
-  -webkit-mask: url(../icons/secret-kumo.png) center / contain no-repeat;
-  mask: url(../icons/secret-kumo.png) center / contain no-repeat;
+  width: 34px; height: 34px; flex: 0 0 auto;
+  display: grid; place-items: center; color: var(--accent);
 }
+.km-ico svg { width: 26px; height: 26px; display: block; }
 .km-title { font: 600 18px/1.2 var(--font-display); }
 .km-sub { color: var(--text-3); font-size: 12px; margin-top: 3px; }
 .km-pill {

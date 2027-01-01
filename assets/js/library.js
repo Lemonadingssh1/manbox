@@ -14,6 +14,7 @@ import { openReader, isReaderOpen } from './reader.js';
 import { prefs, savePrefs } from './prefs.js';
 import { parseAlbumFile } from './album.js';
 import { makeCover, rebuildCover } from './cover.js';
+import { sniffVideoMime } from './vplayer.js';
 import { t, tf } from './i18n.js';
 import { displayTitle, ensureTitles, loadTitleCache, isTitlePending } from './titles.js';
 
@@ -1425,7 +1426,11 @@ export async function importRemoteComic({ title, author, tags, desc, publishedAt
   const name = stripTitleNoise(cleanTitle(title || t('import.untitled')));
   const id = (crypto.randomUUID && crypto.randomUUID()) || 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2);
   let coverBlob = null;
-  try { coverBlob = await makeCover(cover || list[0]); } catch (e) { coverBlob = null; }
+  /* 视频不能当封面：makeCover 解不出来会把原 Blob 原样退回来，书架里就是一片空白 */
+  const coverSrc = cover || list[0];
+  if (coverSrc && !(await sniffVideoMime(coverSrc))) {
+    try { coverBlob = await makeCover(coverSrc); } catch (e) { coverBlob = null; }
+  }
   let bytes = 0;
   for (let i = 0; i < list.length; i++) {
     await putPage(id, i, list[i]);

@@ -15,10 +15,10 @@ import {
 import { initBoss, refreshBoss, hotkeyFromEvent, hotkeyLabel } from './boss.js';
 import { loadSecretState, bindSecretTap, secretUnlocked } from './secret.js';
 import { bindSearchHistory } from './searchhistory.js';
-import { initKeepAwake } from './keepawake.js';
+import { initKeepAwake, setKeepAwake } from './keepawake.js';
 
 const PAGE_NAMES = () => ({ library: t('page.library'), sync: t('page.sync'), backup: t('page.backup'), settings: t('page.settings'), comic: 'Comic', pixiv: 'Pixiv', booru: 'Booru', kumo: 'Kumo' });
-const APP_VERSION = '1.7.3';
+const APP_VERSION = '1.7.4';
 let currentView = 'library';
 let libraryScroll = 0;
 let settingsOrder = null;
@@ -558,6 +558,15 @@ function bindSettings() {
   if (updateCheck) {
     updateCheck.checked = prefs().updateCheck !== false;
     updateCheck.addEventListener('change', () => savePrefs({ updateCheck: updateCheck.checked }));
+  }
+
+  const keepAwakeBox = $('#pref-keep-awake');
+  if (keepAwakeBox) {
+    keepAwakeBox.checked = prefs().keepAwake !== false;
+    keepAwakeBox.addEventListener('change', async () => {
+      await savePrefs({ keepAwake: keepAwakeBox.checked });
+      setKeepAwake(keepAwakeBox.checked);
+    });
   }
 
   setSelector($('#pref-mode'), prefs().mode || 'ltr');

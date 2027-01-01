@@ -1,5 +1,6 @@
 /* 封面生成：所有入口统一用「铺满裁剪」，避免书架出现白边 */
 import { getPage, getComic, putComic } from './db.js';
+import { sniffVideoMime } from './vplayer.js';
 
 export async function makeCover(blob) {
   try {
@@ -27,7 +28,8 @@ export async function rebuildCover(comicId) {
   const comic = await getComic(comicId);
   if (!comic) return null;
   const first = await getPage(comicId, 0).catch(() => null);
-  if (!first) {
+  /* 视频页做不出封面：直接清掉，免得书架里留着一块空白 */
+  if (!first || (await sniffVideoMime(first))) {
     // 第一页已经删掉了，不能再留着旧封面假装这本书还有封面
     if (comic.cover) {
       comic.cover = null;

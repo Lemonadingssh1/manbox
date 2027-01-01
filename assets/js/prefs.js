@@ -51,6 +51,8 @@ export const PREFS_DEFAULT = {
   translateTitles: false,
   // 启动时检查更新
   updateCheck: true,
+  // 程序在前台时保持屏幕常亮（默认开启）
+  keepAwake: true,
   ocrLang: 'jpn+eng',
   mtProvider: 'auto',
   trCover: true,

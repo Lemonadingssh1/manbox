@@ -67,23 +67,23 @@
   /* ---------- 按当前系统指向对应的安装包 ---------- */
   const files = {
     windows: {
-      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.7.3/Manbox-Setup-1.7.3.exe',
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.7.4/Manbox-Setup-1.7.4.exe',
       label: 'Windows 安装包 · 约 100 MB',
     },
     mac: {
-      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.7.3/Manbox-1.7.3-arm64.dmg',
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.7.4/Manbox-1.7.4-arm64.dmg',
       label: 'macOS 安装包（Apple Silicon）· 约 100 MB',
     },
     macX64: {
-      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.7.3/Manbox-1.7.3-x64.dmg',
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.7.4/Manbox-1.7.4-x64.dmg',
       label: 'macOS 安装包（Intel）· 约 100 MB',
     },
     android: {
-      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.7.3/Manbox-1.7.3.apk',
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.7.4/Manbox-1.7.4.apk',
       label: 'Android 安装包 · 约 3.8 MB',
     },
     ios: {
-      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.7.3/Manbox-1.7.3.ipa',
+      url: 'https://github.com/Lemonadingssh1/manbox/releases/download/v1.7.4/Manbox-1.7.4.ipa',
       label: 'iOS 安装包 · 约 2.2 MB',
     },
   };

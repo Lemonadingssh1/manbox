@@ -1053,6 +1053,9 @@ select.cx-select.csel-native { display: none; }
   animation: cxRise .26s var(--cx-ease) both;
 }
 .cx-dl-float[hidden] { display: none; }
+/* 存完停一下再整条向右滑出去 */
+.cx-dl-float { transition: transform .42s cubic-bezier(.3, 0, .2, 1), opacity .32s ease; }
+.cx-dl-float.is-leaving { transform: translateX(calc(100% + 28px)); opacity: 0; pointer-events: none; }
 .cx-dl-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .cx-dl-head b {
   flex: 1 1 auto;

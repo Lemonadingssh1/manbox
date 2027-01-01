@@ -20,7 +20,6 @@ body.secret-on.privacy-space .tabbar .tab span { white-space: nowrap; }
 .nav-ico-comic { --nav-ico: url(../icons/secret-comic.png); }
 .nav-ico-pixiv { --nav-ico: url(../icons/secret-pixiv.png); }
 .nav-ico-booru { --nav-ico: url(../icons/secret-booru.png); }
-.nav-ico-kumo { --nav-ico: url(../icons/secret-kumo.png); }
 .nav-item .nav-ico { color: var(--text-2); }
 .nav-item.is-active .nav-ico { color: var(--accent); }
 .tab.is-active .nav-ico { color: var(--accent); }
@@ -270,6 +269,8 @@ body.reader-remote #rd-trans { display: none !important; }
 
 /* 远程页在图片回来之前先转一个圈，别让整页空着 */
 body.reader-remote .rd-page { position: relative; }
+/* 视频页有自己的加载层（下载进度 / 播放器内转圈），不要再叠一个 */
+body.reader-remote .rd-page.is-video::after { display: none; }
 body.reader-remote .rd-page:not(.is-ready)::after {
   content: '';
   position: absolute;

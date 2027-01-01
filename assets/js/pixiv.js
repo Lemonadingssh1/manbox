@@ -2262,9 +2262,34 @@ function dlStateText() {
   return prefix + S.dl.done + '/' + S.dl.total + ' · ' + dlPercent() + '%';
 }
 
+let floatLeaveTimer = 0;
+let floatHideTimer = 0;
+
+/* 存完先停一下，再整条向右滑出去 */
+function scheduleFloatLeave() {
+  clearTimeout(floatLeaveTimer);
+  clearTimeout(floatHideTimer);
+  floatLeaveTimer = setTimeout(() => {
+    const node = document.getElementById('px-dl-float');
+    if (!node || node.hidden) return;
+    node.classList.add('is-leaving');
+    floatHideTimer = setTimeout(() => {
+      const el = document.getElementById('px-dl-float');
+      if (el) el.classList.remove('is-leaving');
+      if (S.dl.state === 'done') dismissFloat();
+    }, 460);
+  }, 1500);
+}
+
 function renderFloat() {
   const el = ensureFloat();
   if (S.dl.state === 'idle') { el.hidden = true; return; }
+  if (S.dl.state === 'done') scheduleFloatLeave();
+  else {
+    clearTimeout(floatLeaveTimer);
+    clearTimeout(floatHideTimer);
+    el.classList.remove('is-leaving');
+  }
   const pct = dlPercent();
   const icon = S.dl.state === 'done' ? '✓' : (S.dl.state === 'error' ? '!' : '↓');
   el.hidden = false;

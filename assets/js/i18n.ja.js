@@ -304,6 +304,8 @@ export default {
   'settings.clear': 'この端末のデータを消去',
   'settings.updateCheck': 'アップデートを確認',
   'settings.updateCheckHint': '起動時に確認し、更新があればアプリ内でダウンロードします。Windows ではそのままインストーラーを起動します。手動確認もできます。',
+  'settings.keepAwake': '画面を常時点灯',
+  'settings.keepAwakeHint': 'アプリが前面にある間は画面が消えません。背面に移るかフォーカスを外すとすぐに解除します。',
   'settings.updateNow': '今すぐ確認',
   'settings.updateIdle': '現在のバージョン {v}',
   'manbox.exportTitle': '.manbox を書き出す',

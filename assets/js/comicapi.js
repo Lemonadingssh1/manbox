@@ -1118,6 +1118,25 @@ function ensureDlFloat() {
   return el;
 }
 
+let dlLeaveTimer = 0;
+let dlHideTimer = 0;
+
+/* 存完先停一下，再整条向右滑出去 */
+function scheduleDlLeave() {
+  clearTimeout(dlLeaveTimer);
+  clearTimeout(dlHideTimer);
+  dlLeaveTimer = setTimeout(() => {
+    const node = document.getElementById('cx-dl-float');
+    if (!node || node.hidden) return;
+    node.classList.add('is-leaving');
+    dlHideTimer = setTimeout(() => {
+      const el = document.getElementById('cx-dl-float');
+      if (el) el.classList.remove('is-leaving');
+      if (S.dl && S.dl.state === 'done') { S.dl.dismissed = true; paintDlFloat(); }
+    }, 460);
+  }, 1500);
+}
+
 function paintDlFloat() {
   const task = S.dl;
   const existing = document.getElementById('cx-dl-float');
@@ -1130,6 +1149,12 @@ function paintDlFloat() {
   const el = existing || ensureDlFloat();
   const view = shelfView(task);
   const running = taskRunning(task);
+  if (task.state === 'done') scheduleDlLeave();
+  else {
+    clearTimeout(dlLeaveTimer);
+    clearTimeout(dlHideTimer);
+    el.classList.remove('is-leaving');
+  }
   const mode = running ? 'run' : 'end';
   el.hidden = false;
   if (el.dataset.mode !== mode || !el.firstChild) {
