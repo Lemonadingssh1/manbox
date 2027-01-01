@@ -21,7 +21,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         // 同时按音量 + 与 - 触发老板模式：只旁路通知网页，不拦截系统音量
-        if (event.getAction() == KeyEvent.ACTION_DOWN && !event.isRepeat()) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
             long now = System.currentTimeMillis();
             if (event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP) volUpAt = now;
             else if (event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN) volDownAt = now;
